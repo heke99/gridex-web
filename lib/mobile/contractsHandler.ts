@@ -35,6 +35,10 @@ export function createContractsHandler(deps: Dependencies, resource: 'contracts'
       const binding = error instanceof OpsError ? portalBindingProblem(error.code) : null;
       if (binding) return reply(409, { code: binding.code, error: binding.message });
       if (resource === 'notifications' && error instanceof CustomerMessageError) return reply(error.status, { code: error.code, error: error.message });
+      if ((resource === 'support' || resource === 'supportDetail') && query.has('cursor') &&
+        error instanceof OpsError && error.status === 400 && error.code === 'invalid_cursor') {
+        return reply(400, { code: 'invalid_cursor', error: 'Sidmarkören är ogiltig. Hämta listan igen.' });
+      }
       if (resource === 'invoiceDetail' && error instanceof OpsError && [403, 404].includes(error.status)) {
         return reply(404, { code: 'invoice_not_found', error: 'Fakturan hittades inte.' });
       }

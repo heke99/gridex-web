@@ -51,6 +51,23 @@ test('support cursor paging accepts only one bounded cursor and returns explicit
  for(const suffix of ['?cursor=a&cursor=b','?cursor=','?cursor=a&customerId=foreign'])assert.equal((await handler(req(suffix))).status,400);
 });
 
+test('a rejected support cursor is a sanitized 400 while provider outages remain unavailable', async () => {
+  const { OpsError } = await import('../lib/ops/errors.ts');
+  for (const resource of ['support', 'supportDetail']) {
+    for (const status of [400, 503]) {
+      const handler = createContractsHandler({ enabled: () => true, authenticate: async () => 'verified',
+        contracts: async () => { throw new OpsError('private upstream detail ' + token, status, { code: 'invalid_cursor' }); },
+      }, resource, true);
+      const response = await handler(req('?cursor=wrong-customer'));
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.deepEqual(await response.json(), status === 400
+        ? { code: 'invalid_cursor', error: 'Sidmarkören är ogiltig. Hämta listan igen.' }
+        : { error: 'Kunduppgifterna kan inte hämtas just nu.' });
+    }
+  }
+});
+
 test('foreign invoice denial is a sanitized 404; other OPS failures stay unavailable', async () => {
   const { OpsError } = await import('../lib/ops/errors.ts');
   for (const status of [403, 404, 401, 500, 503]) {
