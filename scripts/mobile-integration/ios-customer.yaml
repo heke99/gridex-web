@@ -493,7 +493,9 @@ appId: se.gridex.el.dev
       id: "customer-notifications-idle"
     timeout: 60000
 - scrollUntilVisible:
-    element: "Läst: [0-9]{4}-.*"
+    element:
+      text: '^Läst$'
+      below: ${NOTICE_B}
     direction: DOWN
 - runScript:
     file: ios-control.js
@@ -509,7 +511,14 @@ appId: se.gridex.el.dev
       CUSTOMER_RESOURCE: notifications
       CUSTOMER_TARGET: ${NOTICE_B}
 - scrollUntilVisible:
-    element: "Läst: [0-9]{4}-.*"
+    element:
+      text: '^Läst$'
+      below: ${NOTICE_B}
+    direction: DOWN
+- scrollUntilVisible:
+    element:
+      text: '^[0-9]{1,2} [a-zåäö]+ [0-9]{4}$'
+      below: '^Läst$'
     direction: DOWN
 - runScript:
     file: ios-control.js
@@ -807,7 +816,7 @@ appId: se.gridex.el.dev
 # The visible multiline control has no name match in this driver snapshot.
 # Match its actual logical-size rectangle between the two real text anchors.
 - scrollUntilVisible:
-    element: "0 / 8 000 tecken"
+    element: '0 / 8[ \u00a0\u202f]000 tecken'
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
@@ -815,7 +824,7 @@ appId: se.gridex.el.dev
       height: 100
       tolerance: 15
       below: "Svara i ärendet"
-      above: "0 / 8 000 tecken"
+      above: '0 / 8[ \u00a0\u202f]000 tecken'
       enabled: true
     direction: UP
     timeout: 60000
@@ -826,7 +835,7 @@ appId: se.gridex.el.dev
     height: 100
     tolerance: 15
     below: "Svara i ärendet"
-    above: "0 / 8 000 tecken"
+    above: '0 / 8[ \u00a0\u202f]000 tecken'
     enabled: true
     retryTapIfNoChange: false
 - waitForAnimationToEnd:
@@ -834,7 +843,7 @@ appId: se.gridex.el.dev
 - inputText: "Synthetic iOS reply B"
 - runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
-    element: "21 / 8 000 tecken"
+    element: '21 / 8[ \u00a0\u202f]000 tecken'
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
@@ -866,7 +875,7 @@ appId: se.gridex.el.dev
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
-    element: "0 / 8 000 tecken"
+    element: '0 / 8[ \u00a0\u202f]000 tecken'
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
@@ -938,7 +947,7 @@ appId: se.gridex.el.dev
 - takeScreenshot: "customer-resource-target"
 - runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
-    element: "0 / 8 000 tecken"
+    element: '0 / 8[ \u00a0\u202f]000 tecken'
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
@@ -946,7 +955,7 @@ appId: se.gridex.el.dev
       height: 100
       tolerance: 15
       below: "Nytt ärende"
-      above: "0 / 8 000 tecken"
+      above: '0 / 8[ \u00a0\u202f]000 tecken'
       enabled: true
     direction: UP
     timeout: 60000
@@ -957,7 +966,7 @@ appId: se.gridex.el.dev
     height: 100
     tolerance: 15
     below: "Nytt ärende"
-    above: "0 / 8 000 tecken"
+    above: '0 / 8[ \u00a0\u202f]000 tecken'
     enabled: true
     retryTapIfNoChange: false
 - waitForAnimationToEnd:
@@ -965,7 +974,7 @@ appId: se.gridex.el.dev
 - inputText: "Synthetic iOS first message B"
 - runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
-    element: "29 / 8 000 tecken"
+    element: '29 / 8[ \u00a0\u202f]000 tecken'
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
@@ -997,7 +1006,7 @@ appId: se.gridex.el.dev
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
-    element: "0 / 8 000 tecken"
+    element: '0 / 8[ \u00a0\u202f]000 tecken'
     direction: DOWN
     timeout: 60000
 - scrollUntilVisible:
@@ -1054,8 +1063,17 @@ appId: se.gridex.el.dev
 - takeScreenshot: "support-native-create-readback"
 - tapOn: "Förbrukning"
 - scrollUntilVisible:
+    element: "Din förbrukning"
+    direction: DOWN
+    timeout: 60000
+- scrollUntilVisible:
+    element: ${SITE_B}
+    direction: DOWN
+    timeout: 60000
+- scrollUntilVisible:
     element: ".*Leveransperioden måste kunna verifieras.*"
     direction: DOWN
+    timeout: 60000
 - takeScreenshot: "consumption-fails-closed"
 - runScript: ios-market-dates.js
 - tapOn: "Elpriser"

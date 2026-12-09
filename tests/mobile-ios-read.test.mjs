@@ -11,6 +11,7 @@ import {ANDROID_REFERENCE as ref} from '../scripts/mobile-integration/qualified-
 import {IOS_PRODUCTION_REFERENCE as iosRef,canReuseIosProduction,assertIosProductionMetadata} from '../scripts/mobile-integration/production-ios-reuse.mjs';
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const commands=text=>{const docs=[];yaml.loadAll(text,value=>docs.push(value));return docs[1];};
+const supportCounter=count=>`${count} / 8[ \\u00a0\\u202f]000 tecken`;
 
 test('iOS read refresh preserves original writes, full fresh readback and isolation while requiring stable native success',()=>{
  const path='scripts/mobile-integration/ios-customer.yaml',old=commands(execFileSync('git',['show',ref.source+':'+path],{encoding:'utf8'})),current=commands(read(path));
@@ -49,11 +50,11 @@ test('iOS read refresh preserves original writes, full fresh readback and isolat
   if(c.assertVisible?.text==='Synthetic iOS new B'){assert.equal(c.assertVisible.below,'Nytt ärende');continue;}
   if(['customer-resource-target','support-detail-web-return'].includes(c.takeScreenshot))continue;
   if(c.scrollUntilVisible?.element==='Rensa sökning och filter'&&c.scrollUntilVisible.direction==='DOWN'&&input[i+3]?.scrollUntilVisible?.element==='Mina sidor'&&input[i+4]?.scrollUntilVisible?.element==='Sök bland hämtade ärenden'){assert.equal(input[i+2]?.tapOn?.text,'Rensa sökning och filter');i+=2;continue;}
-  if(c.scrollUntilVisible?.element?.height===100){assert.equal(c.scrollUntilVisible.element.tolerance,15);assert.equal(c.scrollUntilVisible.element.above,'0 / 8 000 tecken');assert.equal(c.scrollUntilVisible.element.enabled,true);assert.ok(['Svara i ärendet','Nytt ärende'].includes(c.scrollUntilVisible.element.below));out.push({requiredVisible:'Meddelande till kundservice'});continue;}
-  if(c.tapOn?.height===100){assert.equal(c.tapOn.tolerance,15);assert.equal(c.tapOn.above,'0 / 8 000 tecken');assert.equal(c.tapOn.enabled,true);out.push({tapOn:{text:'Meddelande till kundservice',retryTapIfNoChange:false}});continue;}
-  if(['0 / 8 000 tecken','21 / 8 000 tecken','29 / 8 000 tecken'].includes(c.scrollUntilVisible?.element))continue;
+  if(c.scrollUntilVisible?.element?.height===100){assert.equal(c.scrollUntilVisible.element.tolerance,15);assert.equal(c.scrollUntilVisible.element.above,supportCounter(0));assert.equal(c.scrollUntilVisible.element.enabled,true);assert.ok(['Svara i ärendet','Nytt ärende'].includes(c.scrollUntilVisible.element.below));out.push({requiredVisible:'Meddelande till kundservice'});continue;}
+  if(c.tapOn?.height===100){assert.equal(c.tapOn.tolerance,15);assert.equal(c.tapOn.above,supportCounter(0));assert.equal(c.tapOn.enabled,true);out.push({tapOn:{text:'Meddelande till kundservice',retryTapIfNoChange:false}});continue;}
+  if([0,21,29].map(supportCounter).includes(c.scrollUntilVisible?.element))continue;
   if(['Synthetic iOS reply B','Synthetic iOS first message B'].includes(c.assertVisible))continue;
-  if(c.runFlow==='ios-dismiss-keyboard.yaml'&&input[i+1]?.scrollUntilVisible?.element==='0 / 8 000 tecken'&&input[i-1]?.takeScreenshot==='customer-resource-target')continue;
+  if(c.runFlow==='ios-dismiss-keyboard.yaml'&&input[i+1]?.scrollUntilVisible?.element===supportCounter(0)&&input[i-1]?.takeScreenshot==='customer-resource-target')continue;
   if(c.repeat?.times===8){assert.deepEqual(c.repeat.commands,[{swipe:{direction:'DOWN',duration:300}}]);continue;}
   if(['Svara i ärendet','Nytt ärende'].includes(c.scrollUntilVisible?.element))continue;
   if(['Skicka svar','Skapa ärende'].includes(c.scrollUntilVisible?.element?.text)&&c.scrollUntilVisible.element.enabled===false)continue;
@@ -74,6 +75,13 @@ test('iOS read refresh preserves original writes, full fresh readback and isolat
   if(c.tapOn?.id==='customer-login-submit'){out.push({tapOn:{text:'Logga in',retryTapIfNoChange:c.tapOn.retryTapIfNoChange}});continue;}
   if(c.scrollUntilVisible){
    const e=c.scrollUntilVisible.element;
+   if(e?.text==='^Läst$'&&e.below==='${NOTICE_B}'){out.push({requiredVisible:'Läst: [0-9]{4}-.*'});continue;}
+   if(e?.text==='^[0-9]{1,2} [a-zåäö]+ [0-9]{4}$'&&e.below==='^Läst$')continue;
+   if(e==='Din förbrukning'&&input[i-1]?.tapOn==='Förbrukning'){
+    assert.deepEqual(input[i+1],{scrollUntilVisible:{element:'${SITE_B}',direction:'DOWN',timeout:60000}});
+    assert.deepEqual(input[i+2],{scrollUntilVisible:{element:'.*Leveransperioden måste kunna verifieras.*',direction:'DOWN',timeout:60000}});
+    i++;continue;
+   }
    if(['Mina sidor','Spotpriser','52 hämtade ärenden'].includes(e))continue;
    if(e?.text==='Synthetic iOS new B'&&e.below==='Visar [0-9]+ av [0-9]+ hämtade poster')continue;
    if(['${SUPPORT_B}','${SUPPORT_LAST_B}'].includes(e?.text)){assert.equal(e.below,'Visar 1 av 52 hämtade poster');out.push({requiredVisible:e.text});continue;}
@@ -203,8 +211,9 @@ test('iOS read refresh suite writes explicit NOT_RUN diagnostics for missing JUn
 
 test('iOS multiline Support input uses real bounded element geometry and exact typed-count plus full persisted readback',()=>{
  const flow=commands(read('scripts/mobile-integration/ios-customer.yaml'));
+ assert.match(`0 / ${(8000).toLocaleString('sv-SE')} tecken`,new RegExp(`^${supportCounter(0)}$`));
  for(const [heading,value,count]of [['Svara i ärendet','Synthetic iOS reply B',21],['Nytt ärende','Synthetic iOS first message B',29]]){
-  const i=flow.findIndex(c=>c?.tapOn?.below===heading&&c.tapOn.height===100);assert.ok(i>0);assert.deepEqual(flow[i].tapOn,{height:100,tolerance:15,below:heading,above:'0 / 8 000 tecken',enabled:true,retryTapIfNoChange:false});assert.deepEqual(flow[i+1],{waitForAnimationToEnd:{timeout:5000}});assert.deepEqual(flow[i+2],{inputText:value});assert.deepEqual(flow[i+3],{runFlow:'ios-dismiss-keyboard.yaml'});assert.deepEqual(flow[i+4],{scrollUntilVisible:{element:count+' / 8 000 tecken',direction:'DOWN',timeout:60000}});
+  const i=flow.findIndex(c=>c?.tapOn?.below===heading&&c.tapOn.height===100);assert.ok(i>0);assert.deepEqual(flow[i].tapOn,{height:100,tolerance:15,below:heading,above:supportCounter(0),enabled:true,retryTapIfNoChange:false});assert.deepEqual(flow[i+1],{waitForAnimationToEnd:{timeout:5000}});assert.deepEqual(flow[i+2],{inputText:value});assert.deepEqual(flow[i+3],{runFlow:'ios-dismiss-keyboard.yaml'});assert.deepEqual(flow[i+4],{scrollUntilVisible:{element:supportCounter(count),direction:'DOWN',timeout:60000}});
  }
  assert.ok(flow.some(c=>c?.runFlow?.env?.CUSTOMER_TARGET==='Synthetic iOS reply B'));assert.ok(flow.some(c=>c?.scrollUntilVisible?.element==='Synthetic iOS first message B'));
  assert.equal(flow.filter(c=>c?.tapOn?.text==='Skicka svar').length,1);assert.equal(flow.filter(c=>c?.tapOn?.text==='Skapa ärende').length,1);assert.equal(flow.some(c=>c?.tapOn?.point),false);
@@ -214,7 +223,7 @@ test('iOS multiline Support input uses real bounded element geometry and exact t
 test('iOS Support success requires stable cleared composer and disabled submit plus full fresh readback after one POST',()=>{
  const flow=commands(read('scripts/mobile-integration/ios-customer.yaml'));
  for(const [label,heading]of [['Skicka svar','Svara i ärendet'],['Skapa ärende','Nytt ärende']]){
-  const i=flow.findIndex(c=>c?.tapOn?.text===label);assert.ok(i>0);const stable=flow.slice(i+1,i+10);assert.equal(stable[0].waitForAnimationToEnd.timeout,5000);assert.equal(stable[1].takeScreenshot,'customer-resource-target');assert.equal(stable[2].repeat.times,8);assert.equal(stable[3].scrollUntilVisible.element,heading);assert.equal(stable[4].scrollUntilVisible.element,'0 / 8 000 tecken');assert.deepEqual(stable[5].scrollUntilVisible.element,{text:label,enabled:false});assert.equal(stable[5].scrollUntilVisible.timeout,60000);
+  const i=flow.findIndex(c=>c?.tapOn?.text===label);assert.ok(i>0);const stable=flow.slice(i+1,i+10);assert.equal(stable[0].waitForAnimationToEnd.timeout,5000);assert.equal(stable[1].takeScreenshot,'customer-resource-target');assert.equal(stable[2].repeat.times,8);assert.equal(stable[3].scrollUntilVisible.element,heading);assert.equal(stable[4].scrollUntilVisible.element,supportCounter(0));assert.deepEqual(stable[5].scrollUntilVisible.element,{text:label,enabled:false});assert.equal(stable[5].scrollUntilVisible.timeout,60000);
  }
  assert.equal(flow.some(c=>c?.scrollUntilVisible?.element==='Meddelandet har sparats.*'||c?.extendedWaitUntil?.visible==='Meddelandet har sparats.*'),false);
  assert.ok(flow.some(c=>c?.runFlow?.env?.CUSTOMER_RESOURCE==='supportDetail'&&c.runFlow.env.CUSTOMER_TARGET==='Synthetic iOS reply B'));assert.ok(flow.some(c=>c?.scrollUntilVisible?.element==='Synthetic iOS first message B'));
