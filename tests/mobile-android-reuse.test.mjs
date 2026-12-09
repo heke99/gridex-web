@@ -14,14 +14,16 @@ test('Android proof reuse requires unchanged product inputs and gateway outside 
  const path='scripts/mobile-integration/device-gateway.mjs',old=execFileSync('git',['show',ref.source+':'+path],{encoding:'utf8'}),current=readFileSync(new URL('../'+path,import.meta.url),'utf8');
  const workflow='.github/workflows/mobile-customer-qualification.yml',referenceWorkflow=execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow=readFileSync(new URL('../'+workflow,import.meta.url),'utf8');
  const reviewedWorkflow=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+workflow],{encoding:'utf8'});
- const input={paths:[path,'scripts/mobile-integration/document-control.mjs'],referenceGateway:old,currentGateway:current,referenceWorkflow,currentWorkflow:reviewedWorkflow,ops:ref.ops};
+ const reviewedGateway=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+path],{encoding:'utf8'});
+ const input={paths:[path,'scripts/mobile-integration/document-control.mjs'],referenceGateway:old,currentGateway:reviewedGateway,referenceWorkflow,currentWorkflow:reviewedWorkflow,ops:ref.ops};
  assert.equal(canReuseAndroid(input),true);
  assert.equal(canReuseAndroid({...input,currentWorkflow}),false);
+ assert.equal(canReuseAndroid({...input,currentGateway:current}),false);
  for(const changed of ['apps/mobile/src/useCustomerAccount.ts','packages/mobile-foundation/src/brand.ts','lib/mobile/customerRuntime.ts','scripts/mobile-integration/android-features.py','package-lock.json'])assert.equal(canReuseAndroid({...input,paths:[changed]}),false);
  assert.equal(canReuseAndroid({...input,ops:'changed-ops'}),false);
  for(const changedWorkflow of [reviewedWorkflow.replace('api-level: 36','api-level: 35'),reviewedWorkflow.replace('arch: x86_64','arch: arm64-v8a'),reviewedWorkflow.replace("java-version: '17'","java-version: '21'"),reviewedWorkflow+'\n# unreviewed configuration change\n'])assert.equal(canReuseAndroid({...input,currentWorkflow:changedWorkflow}),false);
- assert.equal(canReuseAndroid({...input,currentGateway:current.replace('server.listen(','different.listen(')}),false);
- assert.equal(canReuseAndroid({...input,currentGateway:current+'\nimport "unreviewed-side-effect";\n'}),false);
+ assert.equal(canReuseAndroid({...input,currentGateway:reviewedGateway.replace('server.listen(','different.listen(')}),false);
+ assert.equal(canReuseAndroid({...input,currentGateway:reviewedGateway+'\nimport "unreviewed-side-effect";\n'}),false);
 });
 
 test('Android proof reuse requires every passed scenario, source, scope and credential check',()=>{

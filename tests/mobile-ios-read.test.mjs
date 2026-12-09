@@ -88,10 +88,12 @@ test('iOS production reuse requires unchanged runtime and the exact reviewed pro
  const input={paths:['scripts/mobile-integration/ios-customer.yaml','scripts/mobile-integration/ios-customer-refresh.yaml','.github/workflows/mobile-ios-qualification.yml'],referenceGateway:execFileSync('git',['show',ref.source+':'+gateway],{encoding:'utf8'}),currentGateway:read(gateway),referenceWorkflow:execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow:read(workflow),referenceIosSmoke:execFileSync('git',['show',ref.source+':scripts/mobile-integration/ios-smoke.sh'],{encoding:'utf8'}),currentIosSmoke:read('scripts/mobile-integration/ios-smoke.sh'),ops:ref.ops};
  const production=read('.github/workflows/mobile-ios-qualification.yml');
  const reviewedWorkflow=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+workflow],{encoding:'utf8'});
- assert.equal(canReuseIosProduction({...input,currentWorkflow:reviewedWorkflow},production),true);
+ const reviewedGateway=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+gateway],{encoding:'utf8'});
+ const reviewed={...input,currentWorkflow:reviewedWorkflow,currentGateway:reviewedGateway};
+ assert.equal(canReuseIosProduction(reviewed,production),true);
  assert.equal(canReuseIosProduction(input,production),false);
- for(const path of ['apps/mobile/App.tsx','scripts/mobile-integration/ios-build.sh','scripts/mobile-integration/ios-smoke.yaml'])assert.equal(canReuseIosProduction({...input,paths:[path]},production),false);
- assert.equal(canReuseIosProduction(input,production.replace('https://gridex.se','https://unapproved.invalid')),false);
+ for(const path of ['apps/mobile/App.tsx','scripts/mobile-integration/ios-build.sh','scripts/mobile-integration/ios-smoke.yaml'])assert.equal(canReuseIosProduction({...reviewed,paths:[path]},production),false);
+ assert.equal(canReuseIosProduction(reviewed,production.replace('https://gridex.se','https://unapproved.invalid')),false);
 });
 
 test('iOS production reuse rejects failed, expired, foreign and substituted reference metadata',()=>{
@@ -161,7 +163,8 @@ test('iOS read refresh suite preserves the complete production guest recipe and 
  assert.equal(jobConfig['ios-customer']['timeout-minutes'],90);assert.equal(jobConfig['customer-stack']['timeout-minutes'],105);
  assert.equal(jobConfig['ios-customer'].needs,'ios-proof');assert.equal(jobConfig['customer-stack'].needs,'ios-proof');
  const reviewedWorkflow=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+workflow],{encoding:'utf8'});
- const input={paths:['scripts/mobile-integration/ios-smoke.sh','scripts/mobile-integration/ios-customer-suite.mjs','scripts/mobile-integration/await-artifact.mjs'],ops:ref.ops,referenceGateway:execFileSync('git',['show',ref.source+':'+gateway],{encoding:'utf8'}),currentGateway:read(gateway),referenceWorkflow:execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow:reviewedWorkflow,referenceIosSmoke:reference,currentIosSmoke:current};
+ const reviewedGateway=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+gateway],{encoding:'utf8'});
+ const input={paths:['scripts/mobile-integration/ios-smoke.sh','scripts/mobile-integration/ios-customer-suite.mjs','scripts/mobile-integration/await-artifact.mjs'],ops:ref.ops,referenceGateway:execFileSync('git',['show',ref.source+':'+gateway],{encoding:'utf8'}),currentGateway:reviewedGateway,referenceWorkflow:execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow:reviewedWorkflow,referenceIosSmoke:reference,currentIosSmoke:current};
  const prod=read('.github/workflows/mobile-ios-qualification.yml');assert.equal(canReuseIosProduction(input,prod),true);
  assert.equal(canReuseIosProduction({...input,currentIosSmoke:current.replace('--format junit','--format broken')},prod),false);
 });
