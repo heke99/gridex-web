@@ -29,6 +29,10 @@ export default async function Customers({
     throw error;
   }
   const { customers, pagination } = result.data;
+  const total = "total" in pagination ? pagination.total : null;
+  const hasNextPage = pagination.has_more ?? (
+    "total_pages" in pagination && pagination.page < pagination.total_pages
+  );
   return (
     <>
       <div className="heading">
@@ -55,7 +59,7 @@ export default async function Customers({
       <section className="panel">
         <div className="row">
           <h2>Kundregister</h2>
-          <span className="small muted">{pagination.total} kunder</span>
+          {total !== null ? <span className="small muted">{total} kunder</span> : null}
         </div>
         <div className="table-wrap">
           <table>
@@ -98,7 +102,7 @@ export default async function Customers({
               ← Föregående
             </Link>
           ) : null}
-          {pagination.page < pagination.total_pages ? (
+          {hasNextPage ? (
             <Link
               className="button"
               href={`/customers?${new URLSearchParams({ q: search.q ?? "", page: String(pagination.page + 1) })}`}

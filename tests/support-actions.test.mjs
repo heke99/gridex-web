@@ -8,6 +8,7 @@ import { createSupportAuthClient, requireSupportSession } from '../apps/support/
 import { createCase, caseCommand, customerContact, inviteUser, userCommand } from '../apps/support/app/actions.ts'
 import { signIn, signOut, updatePassword } from '../apps/support/app/login/actions.ts'
 import NewCase from '../apps/support/app/(workspace)/cases/new/page.tsx'
+import Customers from '../apps/support/app/(workspace)/customers/page.tsx'
 import staffContract from '../lib/staff-api/contract.json'
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -43,7 +44,7 @@ function pageElements(node, predicate) {
 function customerSelection(page) {
   return pageElements(page, node => node.type === 'select' && node.props.name === 'customer_reference')[0]
 }
-function syntheticSearchPage(runtime, includeSelected = false) {
+function syntheticSearchPage(runtime, includeSelected = false, pagination = { page: 1, page_size: 50, total: 51, total_pages: 2 }) {
   // Only the search response DTO is replaced after real RSA/Auth/tenant checks.
   // Detail lookup, session, API schema validation and request attestation stay real.
   const keys = staffContract.components.schemas.StaffCustomerSummary.required
@@ -59,10 +60,26 @@ function syntheticSearchPage(runtime, includeSelected = false) {
     if (url.pathname !== '/api/v1/staff/customers' || !response.ok) return response
     const payload = await response.json()
     payload.data.customers = rows
-    payload.data.pagination = { page: 1, page_size: 50, total: 51, total_pages: 2 }
+    payload.data.pagination = pagination
     return new Response(JSON.stringify(payload), { status: response.status, headers: response.headers })
   }
 }
+
+test('customer register paginates with a legacy total or a continuation flag', async t => {
+  const runtime = setup(t)
+  const render = async (pagination, expectedLinks, expectedTotals) => {
+    syntheticSearchPage(runtime, false, pagination)
+    const page = await Customers({ searchParams: Promise.resolve({ q: 'Anna & Bo', page: String(pagination.page) }) })
+    const pager = pageElements(page, node => node.props.className === 'pager')[0]
+    const links = pageElements(pager, node => typeof node.props.href === 'string').map(node => node.props.href)
+    const totals = pageElements(page, node => node.type === 'span' && node.props.className === 'small muted')
+    assert.deepEqual(links, expectedLinks)
+    assert.deepEqual(totals.map(node => node.props.children.join('')), expectedTotals)
+  }
+  await render({ page: 1, page_size: 50, total: 51, total_pages: 2 }, ['/customers?q=Anna+%26+Bo&page=2'], ['51 kunder'])
+  await render({ page: 1, page_size: 50, has_more: true }, ['/customers?q=Anna+%26+Bo&page=2'], [])
+  await render({ page: 2, page_size: 50, has_more: false }, ['/customers?q=Anna+%26+Bo&page=1'], [])
+})
 
 test('actual new-case page selects a scoped customer absent from its first50 search rows', async t => {
   const runtime = setup(t); syntheticSearchPage(runtime)
