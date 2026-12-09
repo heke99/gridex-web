@@ -30,6 +30,7 @@ export NEXT_PUBLIC_SUPABASE_URL="$(jq -er .API_URL <<< "$status")"
 export NEXT_PUBLIC_SUPABASE_ANON_KEY="$(jq -er .ANON_KEY <<< "$status")"
 export SUPABASE_SERVICE_ROLE_KEY="$(jq -er .SERVICE_ROLE_KEY <<< "$status")"
 node scripts/mobile-ops-fixtures.mjs "$RUNNER_TEMP/mobile-fixtures"
+bash gridex-web/scripts/mobile-integration/web-profile-fixture.sh
 node gridex-web/scripts/mobile-integration/fixtures.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json"
 export GRIDEX_PORTAL_IDENTITY_ENFORCEMENT=enforce
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
@@ -59,18 +60,18 @@ start_web
 curl --silent --retry 20 --retry-connrefused --retry-delay 3 --max-time 60 http://127.0.0.1:3100/api/mobile/customer/contracts --output /dev/null
 node gridex-web/scripts/check-mobile-http.mjs http://127.0.0.1:3100 "$RUNNER_TEMP/mobile-http.json"
 node scripts/mobile-ops-fixtures.mjs "$RUNNER_TEMP/mobile-fixtures" --refresh
-node scripts/mobile-ops-customer-acceptance.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json" "$RUNNER_TEMP/mobile-acceptance.json"
+node gridex-web/scripts/mobile-integration/http-core.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json" "$RUNNER_TEMP/mobile-acceptance.json"
 node gridex-web/scripts/mobile-integration/http-features.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json" "$RUNNER_TEMP/mobile-features.json"
 kill "$bridge_pid"; wait "$bridge_pid" || true
 node scripts/mobile-ops-fixtures.mjs "$RUNNER_TEMP/mobile-fixtures" --refresh
-node scripts/mobile-ops-customer-acceptance.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json" --outage
+node gridex-web/scripts/mobile-integration/http-core.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json" --outage
 node -e 'const fs=require("node:fs");require("node:https").createServer({key:fs.readFileSync(process.env.RUNNER_TEMP+"/ops.key"),cert:fs.readFileSync(process.env.RUNNER_TEMP+"/ops.crt")},()=>{}).listen(3443,"127.0.0.1")' &
 stall_pid=$!; owned_pids+=("$stall_pid")
 node gridex-web/scripts/mobile-integration/http-timeout.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json" "$RUNNER_TEMP/mobile-resilience.json"
 kill "$stall_pid"; wait "$stall_pid" || true
 start_bridge
 node scripts/mobile-ops-fixtures.mjs "$RUNNER_TEMP/mobile-fixtures" --refresh
-node scripts/mobile-ops-customer-acceptance.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json"
+node gridex-web/scripts/mobile-integration/http-core.mjs "$RUNNER_TEMP/mobile-fixtures/customers.json"
 export GRIDEX_QUALIFICATION_CONTROL_KEY="$(openssl rand -hex 32)"
 node gridex-web/scripts/mobile-integration/device-gateway.mjs &
 owned_pids+=("$!")

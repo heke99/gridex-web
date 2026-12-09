@@ -16,7 +16,7 @@ async function call(u,path,body,key){
  for(const secret of [...f.secrets,bearer,...f.customers.map(c=>c.login.password)])assert.ok(!text.includes(secret),'Credential leak');
  return {status:r.status,body:JSON.parse(text)};
 }
-async function scenario(id,run){try{await run();results.push({id,result:'PASS'});console.log('PASS '+id);}catch{results.push({id,result:'FAIL'});console.error('FAIL '+id+' (payload suppressed)');}}
+async function scenario(id,run){try{await run();results.push({id,result:'PASS'});console.log('PASS '+id);}catch(error){results.push({id,result:'FAIL'});const status=Number.isInteger(error?.actual)&&error.actual>=100&&error.actual<=599?` HTTP ${error.actual}`:'';console.error(`FAIL ${id}${status} (payload suppressed)`);}}
 for(const [i,u]of f.customers.entries()){
  const other=f.customers[1-i];
  for(const [resource,key]of [['profile',null],['notifications','notification'],['documents','document'],['powers','power_of_attorney'],['acceptances','acceptance']])await scenario(u.label+':'+resource,async()=>{
@@ -61,7 +61,7 @@ for(const [i,u]of f.customers.entries()){
   const reply=u.number+'-REPLY',replyKey=randomUUID();
   for(let n=0;n<2;n++){const r=await call(u,'/support/'+reference+'/messages',{message:reply},replyKey);assert.equal(r.status,201);}
   const detail=await call(u,'/support/'+reference);assert.equal(detail.status,200);const content=JSON.stringify(detail.body);assert.ok(content.includes(reply));assert.ok(content.includes(staff));assert.ok(!content.includes(internal));assert.ok(!content.includes(other.number));assert.equal(detail.body.data.supportDetail[0].messages.filter(m=>m.body===reply).length,1);
-  const denied=await call(other,'/support/'+reference);assert.ok([403,404,503].includes(denied.status));assert.deepEqual(Object.keys(denied.body),['error']);
+  const denied=await call(other,'/support/'+reference);assert.equal(denied.status,404);assert.equal(denied.body.code,'support_case_not_found');assert.deepEqual(Object.keys(denied.body).sort(),['code','error']);
   const foreignMessage='FOREIGN-WRITE-'+randomUUID();const forbidden=await call(other,'/support/'+reference+'/messages',{message:foreignMessage});assert.ok([403,404,503].includes(forbidden.status));assert.deepEqual(Object.keys(forbidden.body),['error']);
   assert.ok(!JSON.stringify((await call(u,'/support/'+reference)).body).includes(foreignMessage));
  });
