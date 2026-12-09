@@ -109,8 +109,8 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
       {a.signedOut && !a.busy && !password && !customerLinks?.pending && !pendingPush && signedOutNotice}
       {customerLinks?.pending && <Text style={{ color: t.muted }}>Logga in för att öppna länken.</Text>}
       <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel="E-post" placeholder="E-post" placeholderTextColor={t.muted} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" textContentType="username" value={email} onChangeText={setEmail} editable={!a.busy} style={input} />
-      <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel="Lösenord" placeholder="Lösenord" placeholderTextColor={t.muted} secureTextEntry autoComplete="current-password" returnKeyType="go" onSubmitEditing={submitLogin} textContentType="password" value={password} onChangeText={setPassword} editable={!a.busy} style={input} />
-      <Pressable accessibilityRole="button" disabled={!canLogin} onPress={submitLogin} style={[button, { opacity: canLogin ? 1 : 0.5 }]}>
+      <TextInput testID="customer-login-password" inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel="Lösenord" placeholder="Lösenord" placeholderTextColor={t.muted} secureTextEntry autoComplete="current-password" returnKeyType="go" onSubmitEditing={submitLogin} textContentType="password" value={password} onChangeText={setPassword} editable={!a.busy} style={input} />
+      <Pressable testID="customer-login-submit" accessibilityRole="button" disabled={!canLogin} onPress={submitLogin} style={[button, { opacity: canLogin ? 1 : 0.5 }]}>
         <Text style={{ color: t.accentText, textAlign: 'center', fontWeight: '700' }}>Logga in</Text>
       </Pressable>
       <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openRecovery()} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: t.accent }}>Glömt lösenord? Återställ på hemsidan</Text></Pressable>

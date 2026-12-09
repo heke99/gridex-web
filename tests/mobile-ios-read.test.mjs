@@ -30,10 +30,10 @@ test('iOS read refresh preserves original writes, full fresh readback and isolat
  function normalize(input){const out=[];for(let i=0;i<input.length;i++){
   const c=input[i];if(typeof c!=='object'||c===null){out.push(c);continue;}
   if(c.extendedWaitUntil?.visible?.id==='customer-contracts-idle'&&input[i+1]?.scrollUntilVisible?.element==='E-post'){assert.equal(c.extendedWaitUntil.timeout,60000);continue;}
-  if(c.scrollUntilVisible?.element==='Lösenord'){
-   assert.equal(c.scrollUntilVisible.centerElement,true);assert.equal(c.scrollUntilVisible.timeout,60000);assert.deepEqual(input[i+1],{waitForAnimationToEnd:{timeout:5000}});assert.deepEqual(input[i+2],{tapOn:{text:'Lösenord',retryTapIfNoChange:false}});out.push({tapOn:'Lösenord'});i+=2;continue;
+  if(c.scrollUntilVisible?.element?.id==='customer-login-password'){
+   assert.equal(c.scrollUntilVisible.centerElement,true);assert.equal(c.scrollUntilVisible.timeout,60000);assert.deepEqual(input[i+1],{waitForAnimationToEnd:{timeout:5000}});assert.deepEqual(input[i+2],{tapOn:{id:'customer-login-password',retryTapIfNoChange:false}});out.push({tapOn:'Lösenord'});i+=2;continue;
   }
-  if(c.extendedWaitUntil?.visible?.text==='Logga in'){assert.deepEqual(c.extendedWaitUntil,{visible:{text:'Logga in',enabled:true},timeout:30000});assert.equal(input[i+1]?.tapOn?.text,'Logga in');continue;}
+  if(c.extendedWaitUntil?.visible?.id==='customer-login-submit'){assert.deepEqual(c.extendedWaitUntil,{visible:{id:'customer-login-submit',enabled:true},timeout:30000});assert.equal(input[i+1]?.tapOn?.id,'customer-login-submit');continue;}
   if(c.extendedWaitUntil?.visible?.id?.startsWith('customer-(')&&input[i+1]?.assertNotVisible==='Försök logga ut igen'&&input[i+2]==='stopApp'){assert.equal(c.extendedWaitUntil.timeout,60000);i++;continue;}
   if(['Skicka svar','Skapa ärende'].includes(c.extendedWaitUntil?.visible?.text)){assert.equal(c.extendedWaitUntil.visible.enabled,true);assert.equal(c.extendedWaitUntil.timeout,30000);assert.equal(input[i+1]?.tapOn?.text,c.extendedWaitUntil.visible.text);continue;}
   if(['${SUPPORT_B}','${SUPPORT_LAST_B}','Synthetic iOS new B'].includes(c.assertVisible))continue;
@@ -62,17 +62,18 @@ test('iOS read refresh preserves original writes, full fresh readback and isolat
   if(c.runFlow?.file==='ios-customer-refresh.yaml'){out.push({read:'refresh'});continue;}
   if(c.runFlow?.file==='ios-customer-resource.yaml'&&input[i-1]?.runScript?.env?.ACTION==='snapshot'){out.push({read:'refresh'});assert.equal(input[i+1]?.runScript?.env?.ACTION,'assert-fresh');i++;continue;}
   if(c.waitForAnimationToEnd)continue;
+  if(c.tapOn?.id==='customer-login-submit'){out.push({tapOn:{text:'Logga in',retryTapIfNoChange:c.tapOn.retryTapIfNoChange}});continue;}
   if(c.scrollUntilVisible){
    const e=c.scrollUntilVisible.element;
    if(['Mina sidor','Spotpriser','52 hämtade ärenden'].includes(e))continue;
    if(e?.text==='Synthetic iOS new B'&&e.below==='Visar [0-9]+ av [0-9]+ hämtade poster')continue;
    if(['${SUPPORT_B}','${SUPPORT_LAST_B}'].includes(e?.text)){assert.equal(e.below,'Visar 1 av 52 hämtade poster');out.push({requiredVisible:e.text});continue;}
-   out.push({requiredVisible:e});continue;
+   out.push({requiredVisible:e?.id==='customer-login-submit'?'Logga in':e});continue;
   }
   out.push(c);
  }return out;}
  assert.deepEqual(normalize(current.toSpliced(selectedHelp,7)),normalize(old.toSpliced(oldHelp,6)));
- assert.equal(current.filter(c=>c?.extendedWaitUntil?.visible?.id==='customer-contracts-idle').length,2);assert.equal(current.filter(c=>c?.extendedWaitUntil?.visible?.text==='Logga in').length,2);assert.equal(current.filter(c=>c?.scrollUntilVisible?.element==='Lösenord').length,2);
+ assert.equal(current.filter(c=>c?.extendedWaitUntil?.visible?.id==='customer-contracts-idle').length,2);assert.equal(current.filter(c=>c?.extendedWaitUntil?.visible?.id==='customer-login-submit').length,2);assert.equal(current.filter(c=>c?.scrollUntilVisible?.element?.id==='customer-login-password').length,2);
  assert.deepEqual(current.filter((c,i)=>c?.runFlow?.file==='ios-customer-refresh.yaml'||c?.runFlow?.file==='ios-customer-resource.yaml'&&current[i-1]?.runScript?.env?.ACTION==='snapshot').map(c=>c.runFlow.env.CUSTOMER_RESOURCE),['invoiceDetail','invoiceDetail','profile','notifications','documents','supportDetail','support']);
 });
 

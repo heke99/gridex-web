@@ -12,15 +12,20 @@ appId: se.gridex.el.dev
 - tapOn: "E-post"
 - inputText: "synthetic-ui-only@example.invalid"
 - scrollUntilVisible:
-    element: "Lösenord"
+    element:
+      id: "customer-login-password"
     direction: DOWN
-- tapOn: "Lösenord"
+- tapOn:
+    id: "customer-login-password"
 - inputText: "synthetic-ui-only-no-login"
 - runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
-    element: "Logga in"
+    element:
+      id: "customer-login-submit"
     direction: DOWN
-- assertVisible: "Logga in"
+- assertVisible:
+    id: "customer-login-submit"
+    enabled: true
 - takeScreenshot: "keyboard-login-accessible"
 - tapOn: "Elpriser"
 - assertVisible: "Följ elpriset"

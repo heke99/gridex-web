@@ -19,30 +19,32 @@ appId: se.gridex.el.dev
 - inputText: ${LOGIN_A_EMAIL}
 - assertVisible: ${LOGIN_A_EMAIL}
 - scrollUntilVisible:
-    element: "Lösenord"
+    element:
+      id: "customer-login-password"
     direction: DOWN
     centerElement: true
     timeout: 60000
 - waitForAnimationToEnd:
     timeout: 5000
 - tapOn:
-    text: "Lösenord"
+    id: "customer-login-password"
     retryTapIfNoChange: false
 - inputText: ${LOGIN_A_PASSWORD}
 - runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
-    element: "Logga in"
+    element:
+      id: "customer-login-submit"
     centerElement: true
     direction: DOWN
 - waitForAnimationToEnd:
     timeout: 5000
 - extendedWaitUntil:
     visible:
-      text: "Logga in"
+      id: "customer-login-submit"
       enabled: true
     timeout: 30000
 - tapOn:
-    text: "Logga in"
+    id: "customer-login-submit"
     retryTapIfNoChange: false
 - scrollUntilVisible:
     element: ${CONTRACT_A}
@@ -173,30 +175,32 @@ appId: se.gridex.el.dev
 - inputText: ${LOGIN_B_EMAIL}
 - assertVisible: ${LOGIN_B_EMAIL}
 - scrollUntilVisible:
-    element: "Lösenord"
+    element:
+      id: "customer-login-password"
     direction: DOWN
     centerElement: true
     timeout: 60000
 - waitForAnimationToEnd:
     timeout: 5000
 - tapOn:
-    text: "Lösenord"
+    id: "customer-login-password"
     retryTapIfNoChange: false
 - inputText: ${LOGIN_B_PASSWORD}
 - runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
-    element: "Logga in"
+    element:
+      id: "customer-login-submit"
     centerElement: true
     direction: DOWN
 - waitForAnimationToEnd:
     timeout: 5000
 - extendedWaitUntil:
     visible:
-      text: "Logga in"
+      id: "customer-login-submit"
       enabled: true
     timeout: 30000
 - tapOn:
-    text: "Logga in"
+    id: "customer-login-submit"
     retryTapIfNoChange: false
 - scrollUntilVisible:
     element: ${CONTRACT_B}
