@@ -39,6 +39,20 @@ assert.match(websiteTypes, new RegExp(`Contract version: ${release.release_versi
 assert.match(websiteTypes, new RegExp(`Source SHA-256: ${sha(websiteRaw)}`))
 assert.match(portalTypes, new RegExp(`Contract version: ${release.release_version.replaceAll('.', '\\.')}`))
 assert.match(portalTypes, new RegExp(`Source SHA-256: ${sha(portalRaw)}`))
+
+const notificationList = portal.paths['/api/v1/customer/notifications'].get
+const notificationQuery = notificationList.parameters
+  .map(parameter => parameter.$ref?.startsWith('#/components/parameters/')
+    ? portal.components.parameters[parameter.$ref.split('/').at(-1)]
+    : parameter)
+  .filter(parameter => parameter?.in === 'query')
+  .map(parameter => parameter.name)
+assert.ok(notificationQuery.includes('cursor'), 'the customer inbox must accept an OPS continuation cursor')
+assert.ok(notificationQuery.includes('limit'), 'the customer inbox must support a bounded page size')
+const portalPage = portal.components.schemas.PortalPage
+assert.ok(portalPage.required.includes('has_more'))
+assert.ok(portalPage.required.includes('next_cursor'))
+
 assert.match(syncScript, /GRIDEX_WEBSITE_OPENAPI_SHA256/)
 assert.match(syncScript, /GRIDEX_CUSTOMER_PORTAL_OPENAPI_SHA256/)
 assert.match(syncScript, /websiteSpecification\.sha256/)
