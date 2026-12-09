@@ -5,16 +5,16 @@ import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {timingSafeEqual} from 'node:crypto';
 import {recordControlObservation} from './control-observations.mjs';
 import {observeAuthRequest} from './auth-observations.mjs';
-import {awaitBrowserObservation,invoicePdfMatcher,handoffMatcher} from './browser-observations.mjs';
+import {awaitBrowserObservation,invoicePdfMatcher,handoffMatcher,validHandoffRequest} from './browser-observations.mjs';
 import {documentSnapshot} from './document-control.mjs';
 const auth=new Map([['/auth/v1/token',['POST']],['/auth/v1/user',['GET']],['/auth/v1/logout',['POST']]]);
 const platform=agent=>/Android|okhttp/i.test(agent??'')?'android':/iPhone|iPad|CFNetwork|Darwin/.test(agent??'')?'ios':'other';
 let disconnected=false,marketDisconnected=false,disabledDocumentState=null;
 const server=createServer(async(incoming,outgoing)=>{
- const path=new URL(incoming.url,'http://127.0.0.1').pathname;
+ const requestUrl=new URL(incoming.url,'http://127.0.0.1'),path=requestUrl.pathname;
  if(['/login/forgot-password','/teckna','/dashboard/contracts','/dashboard/support'].includes(path)&&incoming.method==='GET'){
   const report=process.env.RUNNER_TEMP+'/mobile-handoff-requests.json',rows=existsSync(report)?JSON.parse(readFileSync(report,'utf8')):[];
-  const invalid=Boolean(incoming.headers.authorization)||new URL(incoming.url,'http://127.0.0.1').search!=='';
+  const invalid=!validHandoffRequest(requestUrl,incoming.headers.authorization);
   rows.push({path,platform:platform(incoming.headers['user-agent']),credentialPresent:invalid});writeFileSync(report,JSON.stringify(rows));
   if(invalid){outgoing.writeHead(400).end();return;}
   outgoing.writeHead(303,{location:'https://gridex.se'+path,'cache-control':'no-store'}).end();return;

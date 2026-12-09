@@ -497,3 +497,15 @@ test('future publication probe uses the same phase date and cannot supply native
  assert.equal(output.futureEntries,0);assert.deepEqual(calls,[{url:'https://synthetic.invalid/api/elpris/day?area=SE4&date=2027-01-01',options:{headers:{'user-agent':'GridexQualificationDateProbe/1'}}}]);
  assert.throws(()=>run({get:()=>{throw Error('Unexpected network');}},'https://synthetic.invalid',{},JSON.parse),/Missing canonical future market date/);
 });
+test('staging support handoff accepts an opaque case while rejecting credentials and other queries', async () => {
+ const {validHandoffRequest}=await import('../scripts/mobile-integration/browser-observations.mjs');
+ const origin='https://qualification.example.invalid';
+ const reference='support_case_'+'A'.repeat(32);
+ const path=`/dashboard/support?case=${reference}`;
+ assert.equal(validHandoffRequest(new URL(path,origin)),true);
+ assert.equal(validHandoffRequest(new URL('/dashboard/support',origin)),true);
+ assert.equal(validHandoffRequest(new URL(path,origin),'Bearer synthetic-test-token'),false);
+ for(const candidate of [path+'&case='+reference,path+'&access_token=secret','/dashboard/contracts?case='+reference,'/dashboard/support?case=internal-id']){
+  assert.equal(validHandoffRequest(new URL(candidate,origin)),false);
+ }
+});

@@ -1,4 +1,9 @@
 const handoffPaths=new Set(['/login/forgot-password','/teckna','/dashboard/contracts','/dashboard/support']);
+export function validHandoffRequest(url, authorization){
+ if(!handoffPaths.has(url.pathname)||authorization)return false;
+ if(!url.search)return true;
+ return url.pathname==='/dashboard/support'&&url.searchParams.size===1&&/^support_case_[A-Za-z0-9_-]{32}$/.test(url.searchParams.get('case')??'');
+}
 export function invoicePdfMatcher(reference){
  if(typeof reference!=='string'||!/^document_[A-Za-z0-9_-]{32}$/.test(reference))throw Error('Invalid synthetic invoice reference');
  return row=>row?.reference===reference&&row.platform==='ios'&&row.authorizationPresent===false;
