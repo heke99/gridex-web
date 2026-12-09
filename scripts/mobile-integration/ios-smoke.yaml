@@ -11,14 +11,19 @@ appId: se.gridex.el.dev
     direction: DOWN
 - tapOn: "E-post"
 - inputText: "synthetic-ui-only@example.invalid"
+- runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
     element:
       id: "customer-login-password"
     direction: DOWN
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 5000
 - tapOn:
     id: "customer-login-password"
 - inputText: "synthetic-ui-only-no-login"
 - runFlow: ios-dismiss-keyboard.yaml
+- assertVisible: "synthetic-ui-only@example.invalid"
 - scrollUntilVisible:
     element:
       id: "customer-login-submit"

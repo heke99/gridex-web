@@ -30,6 +30,15 @@ test('iOS read refresh preserves original writes, full fresh readback and isolat
  function normalize(input){const out=[];for(let i=0;i<input.length;i++){
   const c=input[i];if(typeof c!=='object'||c===null){out.push(c);continue;}
   if(c.extendedWaitUntil?.visible?.id==='customer-contracts-idle'&&input[i+1]?.scrollUntilVisible?.element==='E-post'){assert.equal(c.extendedWaitUntil.timeout,60000);continue;}
+  if(c.runFlow==='ios-dismiss-keyboard.yaml'&&input[i+1]?.scrollUntilVisible?.element?.id==='customer-login-password'){
+   const email=input[i-1].inputText;
+   assert.ok(['${LOGIN_A_EMAIL}','${LOGIN_B_EMAIL}'].includes(email));
+   assert.deepEqual(input[i+4],{inputText:email.replace('_EMAIL','_PASSWORD')});
+   assert.deepEqual(input[i+5],{runFlow:'ios-dismiss-keyboard.yaml'});
+   assert.deepEqual(input[i+6],{assertVisible:email});
+   out.push({assertVisible:email});continue;
+  }
+  if(['${LOGIN_A_EMAIL}','${LOGIN_B_EMAIL}'].includes(c.assertVisible)&&input[i-2]?.inputText===c.assertVisible.replace('_EMAIL','_PASSWORD'))continue;
   if(c.scrollUntilVisible?.element?.id==='customer-login-password'){
    assert.equal(c.scrollUntilVisible.centerElement,true);assert.equal(c.scrollUntilVisible.timeout,60000);assert.deepEqual(input[i+1],{waitForAnimationToEnd:{timeout:5000}});assert.deepEqual(input[i+2],{tapOn:{id:'customer-login-password',retryTapIfNoChange:false}});out.push({tapOn:'Lösenord'});i+=2;continue;
   }

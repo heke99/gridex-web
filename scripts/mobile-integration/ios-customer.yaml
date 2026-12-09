@@ -17,7 +17,7 @@ appId: se.gridex.el.dev
     text: "E-post"
     retryTapIfNoChange: false
 - inputText: ${LOGIN_A_EMAIL}
-- assertVisible: ${LOGIN_A_EMAIL}
+- runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
     element:
       id: "customer-login-password"
@@ -31,6 +31,7 @@ appId: se.gridex.el.dev
     retryTapIfNoChange: false
 - inputText: ${LOGIN_A_PASSWORD}
 - runFlow: ios-dismiss-keyboard.yaml
+- assertVisible: ${LOGIN_A_EMAIL}
 - scrollUntilVisible:
     element:
       id: "customer-login-submit"
@@ -173,7 +174,7 @@ appId: se.gridex.el.dev
     text: "E-post"
     retryTapIfNoChange: false
 - inputText: ${LOGIN_B_EMAIL}
-- assertVisible: ${LOGIN_B_EMAIL}
+- runFlow: ios-dismiss-keyboard.yaml
 - scrollUntilVisible:
     element:
       id: "customer-login-password"
@@ -187,6 +188,7 @@ appId: se.gridex.el.dev
     retryTapIfNoChange: false
 - inputText: ${LOGIN_B_PASSWORD}
 - runFlow: ios-dismiss-keyboard.yaml
+- assertVisible: ${LOGIN_B_EMAIL}
 - scrollUntilVisible:
     element:
       id: "customer-login-submit"
