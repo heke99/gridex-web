@@ -24,7 +24,8 @@ globalThis.__mobileReadFixture = {
     if (resource === 'documents' && cursor instanceof URLSearchParams) {
       calls.push('ops-document-reference');
       const ownReference = `ref-${identity.userId}`;
-      return { data: cursor.get('document_reference') === ownReference ? [{ document_reference: ownReference, secure_url: documentUrl }] : [] };
+      assert.deepEqual([...cursor.keys()], []);
+      return { data: [{ document_reference: ownReference, secure_url: documentUrl }] };
     }
     if (resource !== 'invoices') { const ref = `ref-${identity.userId}`; const row = { customer_reference: ref, notification_reference: ref, document_reference: ref, power_of_attorney_reference: ref, acceptance_reference: ref, display_name: 'Own name', title: 'Own title', message: 'Own message', scope: ['read'], secure_url: documentUrl, portal_identity: 'must-not-leak' }; return { data: resource === 'me' ? row : [row] }; }
     if (!reference) {

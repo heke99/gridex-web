@@ -20,8 +20,11 @@ test('invoice detail accepts only a single canonical attachment reference as pro
   }
 });
 
-test('the documents lookup accepts one public reference without customer overrides', () => {
-  const path = '/api/v1/customer/documents?document_reference=document_' + 'B'.repeat(32);
+test('the document list accepts a continuation and rejects undocumented filters', () => {
+  const path = '/api/v1/customer/documents';
   assert.doesNotThrow(() => assertCustomerPortalOperationRequest(path, 'get', undefined, headers));
-  assert.throws(() => assertCustomerPortalOperationRequest(path + '&customer_number=other', 'get', undefined, headers));
+  assert.doesNotThrow(() => assertCustomerPortalOperationRequest(path + '?cursor=sample-page', 'get', undefined, headers));
+  for (const query of ['document_reference=document_' + 'B'.repeat(32), 'cursor=sample-page&customer_number=other']) {
+    assert.throws(() => assertCustomerPortalOperationRequest(path + '?' + query, 'get', undefined, headers));
+  }
 });

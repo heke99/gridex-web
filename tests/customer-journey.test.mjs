@@ -486,7 +486,7 @@ test('published documents show availability of the file separately from publicat
   assert.doesNotMatch(html, /files\.example\.test/)
 })
 
-test('opening a document or invoice attachment requests only the owned reference and verifies the returned version', async () => {
+test('opening a document or invoice attachment uses the verified customer and checks the requested reference and version', async () => {
   const { invoiceId, documentId } = await import('./mobile-detail-fixtures.mjs')
   const previous = process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS
   process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS = 'https://files.example.test'
@@ -503,7 +503,7 @@ test('opening a document or invoice attachment requests only the owned reference
     assert.equal(result.status, 302)
     assert.equal(result.headers.get('location'), url)
     assert.equal(result.headers.get('cache-control'), 'private, no-store')
-    assert.deepEqual(calls[0], [state.user.id, 'documents', undefined, documentId])
+    assert.deepEqual(calls[0], [state.user.id, 'documents', undefined, null])
     assert.equal((await openDocument(request('v2'), { params: Promise.resolve({ reference: documentId }) })).headers.get('location'), null)
 
     const pdf = () => openInvoiceDocument(new Request('https://gridex.invalid/api/web/customer/invoices'), { params: Promise.resolve({ id: invoiceId, documentRef: documentId }) })
@@ -558,7 +558,7 @@ test('historical document opening uses the same customer and reference on all th
     assert.equal(identity.userId, state.user.id)
     assert.equal(resource, 'documents')
     assert.equal(id, undefined)
-    assert.equal(query.get('document_reference'), reference)
+    assert.ok([...query.keys()].every(key => key === 'cursor'))
     const cursor = query.get('cursor')
     visited.push(cursor)
     if (cursor === null) return { data: [{ document_reference: reference, version: 'v3', secure_url: 'https://files.example.test/new.pdf', status: 'published' }],

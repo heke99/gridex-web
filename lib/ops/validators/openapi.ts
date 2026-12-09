@@ -301,7 +301,7 @@ function assertOperationQuery(contract: ContractName, path: string, method: stri
     : `/api/v1${path.startsWith('/') ? path : `/${path}`}`
   const parsed = new URL(rawPath, 'https://gridex.invalid')
   if (contract === 'customer-portal' && method.toLowerCase() === 'get' &&
-      (parsed.pathname === '/api/v1/customer/documents' || /^\/api\/v1\/customer\/invoices\/[^/]+$/.test(parsed.pathname)) &&
+      /^\/api\/v1\/customer\/invoices\/[^/]+$/.test(parsed.pathname) &&
       queryParameters.length === 0 &&
       parsed.searchParams.size === 1 && /^document_[A-Za-z0-9_-]{32}$/.test(parsed.searchParams.get('document_reference') ?? '')) return
   // OPS supports the contract view's projection before the frozen spec does.

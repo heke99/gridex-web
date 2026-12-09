@@ -12,7 +12,9 @@ export async function loadCustomerDocumentLink(identity: OpsPortalIdentity, refe
   let cursor: string | null = null
   do {
     signal.throwIfAborted()
-    const query = new URLSearchParams({ document_reference: reference })
+    // The published document list accepts paging options. Match the requested
+    // reference and version within the verified customer's results.
+    const query = new URLSearchParams()
     if (cursor) query.set('cursor', cursor)
     const payload = await fetchOpsCustomerResource(identity, 'documents', undefined, query, signal)
     signal.throwIfAborted()

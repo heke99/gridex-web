@@ -45,7 +45,7 @@ test('mobile opens the chosen document version and rejects an unrelated newer ve
    from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{customer_number:'owned-number'}})})}),
   async resource(identity,resource,_reference,query) {
    assert.equal(identity.userId,'owned-user');assert.equal(resource,'documents');
-   assert.equal(query.get('document_reference'),'owned');visited.push(query.get('cursor'));
+   assert.ok([...query.keys()].every(key=>key==='cursor'));visited.push(query.get('cursor'));
    if(!query.has('cursor'))return {data:[{document_reference:'owned',version:'new',secure_url:'https://files.test/new.pdf'}],
     page:{has_more:true,next_cursor:'old-page'}};
    return {data:[{document_reference:'owned',version:'old',secure_url:'https://files.test/old.pdf'}],page:{has_more:false,next_cursor:null}};
