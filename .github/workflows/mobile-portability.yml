@@ -8,6 +8,8 @@ on:
       - 'packages/mobile-foundation/**'
       - 'packages/customer-backend/**'
       - 'scripts/check-mobile-readiness.mjs'
+      - 'scripts/consumption-integration/**'
+      - 'scripts/mobile-integration/**'
       - 'apps/mobile/**'
       - 'scripts/export-mobile-foundation.mjs'
       - 'scripts/export-mobile-app.mjs'

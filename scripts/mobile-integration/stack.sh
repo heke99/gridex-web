@@ -16,6 +16,14 @@ qualification_cleanup() {
   node gridex-web/scripts/mobile-integration/sanitize-evidence.mjs log "$RUNNER_TEMP/mobile-stack.log" "$RUNNER_TEMP/mobile-stack-sanitized.log" || true
   node gridex-web/scripts/mobile-integration/sanitize-evidence.mjs log "$RUNNER_TEMP/ops-runtime.log" "$RUNNER_TEMP/mobile-ops-sanitized.log" || true
   node gridex-web/scripts/mobile-integration/sanitize-evidence.mjs log "$RUNNER_TEMP/web-runtime.log" "$RUNNER_TEMP/mobile-web-sanitized.log" || true
+  for protocol in http2 auto; do
+    local tunnel_log="$RUNNER_TEMP/gridex-tunnel-$protocol.log"
+    local tunnel_evidence="$RUNNER_TEMP/mobile-tunnel-$protocol-sanitized.log"
+    if test -f "$tunnel_log"; then
+      node gridex-web/scripts/mobile-integration/sanitize-evidence.mjs log "$tunnel_log" "$tunnel_evidence" &&
+        sed -i -E 's/[a-z0-9-]+\.trycloudflare\.com/[redacted-tunnel-host]/g' "$tunnel_evidence" || true
+    fi
+  done
   rm -rf "$RUNNER_TEMP/mobile-fixtures"
   rm -f "$RUNNER_TEMP/ops.key" "$RUNNER_TEMP/ops.crt"
   rm -f "$RUNNER_TEMP/mobile-runtime.env"
@@ -75,16 +83,34 @@ node gridex-web/scripts/mobile-integration/http-core.mjs "$RUNNER_TEMP/mobile-fi
 export GRIDEX_QUALIFICATION_CONTROL_KEY="$(openssl rand -hex 32)"
 node gridex-web/scripts/mobile-integration/device-gateway.mjs &
 owned_pids+=("$!")
+curl --fail --silent --retry 8 --retry-connrefused --retry-delay 1 --max-time 2 \
+  http://127.0.0.1:3445/qualification-health | grep -Fxq synthetic-test-stack
 curl -fsSL --retry 3 https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-linux-amd64 -o "$RUNNER_TEMP/gridex-cloudflared"
 printf '%s  %s\n' 1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872 "$RUNNER_TEMP/gridex-cloudflared" | sha256sum -c -
 chmod 700 "$RUNNER_TEMP/gridex-cloudflared"
-"$RUNNER_TEMP/gridex-cloudflared" tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:3445 > "$RUNNER_TEMP/gridex-tunnel.log" 2>&1 &
-owned_pids+=("$!")
 healthy=false
-for attempt in $(seq 1 90); do
-  GRIDEX_DEVICE_PUBLIC_ORIGIN="$(sed -n 's/.*\(https:\/\/[a-z0-9-]*\.trycloudflare\.com\).*/\1/p' "$RUNNER_TEMP/gridex-tunnel.log" | head -1)"
-  if test -n "$GRIDEX_DEVICE_PUBLIC_ORIGIN" && curl --fail --silent --max-time 3 "$GRIDEX_DEVICE_PUBLIC_ORIGIN/qualification-health" > "$RUNNER_TEMP/mobile-health.txt" && grep -Fxq synthetic-test-stack "$RUNNER_TEMP/mobile-health.txt"; then healthy=true; break; fi
-  sleep 2
+for protocol in http2 auto; do
+  tunnel_log="$RUNNER_TEMP/gridex-tunnel-$protocol.log"
+  "$RUNNER_TEMP/gridex-cloudflared" tunnel --no-autoupdate --protocol "$protocol" \
+    --url http://127.0.0.1:3445 > "$tunnel_log" 2>&1 &
+  tunnel_pid=$!
+  owned_pids+=("$tunnel_pid")
+  GRIDEX_DEVICE_PUBLIC_ORIGIN=''
+  health_status=000
+  for attempt in $(seq 1 45); do
+    kill -0 "$tunnel_pid" 2>/dev/null || break
+    GRIDEX_DEVICE_PUBLIC_ORIGIN="$(sed -n 's/.*\(https:\/\/[a-z0-9-]*\.trycloudflare\.com\).*/\1/p' "$tunnel_log" | head -1)"
+    if test -n "$GRIDEX_DEVICE_PUBLIC_ORIGIN"; then
+      health_status="$(curl --silent --max-time 3 --output "$RUNNER_TEMP/mobile-health.txt" --write-out '%{http_code}' \
+        "$GRIDEX_DEVICE_PUBLIC_ORIGIN/qualification-health" || true)"
+      if test "$health_status" = 200 && grep -Fxq synthetic-test-stack "$RUNNER_TEMP/mobile-health.txt"; then healthy=true; break; fi
+    fi
+    sleep 2
+  done
+  if test "$healthy" = true; then break; fi
+  printf 'Disposable tunnel using %s failed health verification (last HTTP status %s).\n' "$protocol" "${health_status:-000}"
+  kill "$tunnel_pid" 2>/dev/null || true
+  wait "$tunnel_pid" 2>/dev/null || true
 done
 export GRIDEX_DEVICE_PUBLIC_ORIGIN
 test "$healthy" = true

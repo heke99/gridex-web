@@ -148,7 +148,7 @@ jobs:
         if: ${{ failure() && steps.backend.outcome != 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/mobile-backend-failure"
-          for file in "$RUNNER_TEMP/mobile-stack-sanitized.log" "$RUNNER_TEMP/mobile-ops-sanitized.log" "$RUNNER_TEMP/mobile-web-sanitized.log" "$RUNNER_TEMP/mobile-features.json"; do
+          for file in "$RUNNER_TEMP/mobile-stack-sanitized.log" "$RUNNER_TEMP/mobile-ops-sanitized.log" "$RUNNER_TEMP/mobile-web-sanitized.log" "$RUNNER_TEMP"/mobile-tunnel-*-sanitized.log "$RUNNER_TEMP/mobile-features.json"; do
             if test -f "$file"; then cp "$file" "$RUNNER_TEMP/mobile-backend-failure/"; fi
           done
           printf '%s\n' '{"backend":"failed"}' > "$RUNNER_TEMP/mobile-backend-failure/result.json"
