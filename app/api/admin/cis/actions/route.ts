@@ -5,6 +5,8 @@ import {
   type CisActionOperation,
 } from '@/lib/integrations/cisActions'
 import { supabaseService } from '@/lib/supabase/service'
+import { readWebJson } from '@/lib/api/webBoundary'
+import { object } from '@/lib/customerPortal/writeValidation'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -27,20 +29,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const body = await req.json()
-    const actionId = String(body.actionId ?? '').trim()
+    const parsed = await readWebJson<unknown>(req)
+    if (!parsed.ok) return parsed.response
+    const body = object(parsed.value) ?? {}
+    const actionId = typeof body.actionId === 'string' ? body.actionId.trim() : ''
 
-    if (!actionId || !isOperation(body.operation)) {
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(actionId) || !isOperation(body.operation) ||
+        (body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 240))) {
       return NextResponse.json(
         { error: 'Missing actionId or invalid operation.' },
         { status: 400 }
       )
     }
-
     const result = await runCisActionOperation(supabaseService, {
       actionId,
       operation: body.operation,
       actorId: ctx.userId,
+      reason: body.reason,
     })
 
     return NextResponse.json(result)

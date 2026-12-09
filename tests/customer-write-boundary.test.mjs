@@ -88,6 +88,9 @@ function harness(route, { authenticated = true, clock = Date, syncSummary } = {}
     '@/lib/customerPortal/existingCustomerLink': {
       async linkExistingPortalCustomer() { throw new Error('Existing-account recovery must not enter first-link activation') },
     },
+    '@/lib/customerPortal/profileChange': {
+      async submitCustomerProfileChange(input) { return { result: await mutate('profile-update', input), projectionPending: false } },
+    },
     '@/lib/customerPortal/syncReceipt': {
       async prepareCustomerSyncReceipt() { throw new Error('Profile-only sync must not create a consent receipt') },
       async completeCustomerSyncReceipt() { throw new Error('Profile-only sync must not complete a consent receipt') },
@@ -116,7 +119,7 @@ function harness(route, { authenticated = true, clock = Date, syncSummary } = {}
         if (Object.hasOwn(boundaries, specifier)) return boundaries[specifier]
         if (specifier === 'next/server') return nativeRequire('next/server.js')
         if (specifier === 'node:net') return { isIP: nativeRequire('node:net').isIP }
-        if (specifier === 'node:async_hooks') return nativeRequire(specifier)
+        if (specifier === 'node:async_hooks' || specifier === 'node:crypto') return nativeRequire(specifier)
         if (specifier.startsWith('@/') || specifier.startsWith('.')) {
           const candidate = specifier.startsWith('@/')
             ? resolve(root, specifier.slice(2)) : resolve(dirname(file), specifier)

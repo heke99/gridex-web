@@ -65,6 +65,7 @@ const failedCanonicalStart = signup.indexOf('if (!verifiedQuote.ok)')
 const failedCanonicalEnd = signup.indexOf('if (!matchesGridexWebsiteCheckoutPolicy', failedCanonicalStart)
 const failedCanonicalBlock = signup.slice(failedCanonicalStart, failedCanonicalEnd)
 assert.ok(failedCanonicalBlock.includes('step: 1'))
-assert.equal(failedCanonicalBlock.includes('requiresQuoteRefresh'), false)
+assert.match(failedCanonicalBlock, /reason === 'price_option_terms_unverified'[\s\S]*requiresQuoteRefresh: true/)
+assert.equal(failedCanonicalBlock.slice(failedCanonicalBlock.lastIndexOf('return fail(')).includes('requiresQuoteRefresh'), false)
 
 console.log('Customer pricing copy and automatic renewal checks passed')

@@ -111,6 +111,20 @@ export async function prepare(root=process.cwd()){
   const report=validateEvidence(...base,proof,resolve(root,'scripts/mobile-integration'));report.marketEvidence=validateMarketEvidence(...market,proof,resolve(root,'scripts/mobile-integration'));assertReferenceReport(report,proof);assertMarketEvidence(report.marketEvidence,proof.phaseSHA256.market);writeFileSync(path,JSON.stringify(report,null,2)+'\n',{mode:0o600});return report;
  }finally{rmSync(directory,{recursive:true,force:true});}
 }
+export async function selectReuse(loadProof = prepare) {
+ const reportPath=join(process.env.RUNNER_TEMP,'ios-case-reuse.json');
+ rmSync(reportPath,{force:true});
+ if(process.env.GRIDEX_IOS_REUSE_REQUESTED!=='true') return false;
+ try {
+  assert.equal(process.env.GRIDEX_OPS_COMMIT,REFERENCE.ops,'OPS revision differs from the reference');
+  await loadProof();
+  return true;
+ } catch(error) {
+  rmSync(reportPath,{force:true});
+  console.log(`Fresh iOS qualification selected: ${error instanceof Error ? error.message.split('\n')[0] : 'reference unavailable'}`);
+  return false;
+ }
+}
 export function compose(xml,plan,source,reference){
  assertReferenceReport(reference,{source,phaseSHA256:reference.phaseSHA256,generatorKernelSHA256:reference.generatorKernelSHA256});assertMarketEvidence(reference.marketEvidence,reference.phaseSHA256.market);
  const inspected=inspectSuiteJUnit(xml,plan,source),fresh=inspected.results.filter(x=>FRESH.includes(x.case));

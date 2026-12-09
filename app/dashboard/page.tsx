@@ -2,8 +2,10 @@ import { formatCustomerDate } from '@/lib/customerPortal/display'
 import Link from 'next/link'
 import OverviewCards from '@/components/dashboard/OverviewCards'
 import CustomerPortalSelfService from '@/components/customer/CustomerPortalSelfService'
-import ContractPricing from '@/components/customer/ContractPricing'
+import ContractOverview from '@/components/customer/ContractOverview'
 import { getCustomerPortalOverview } from '@/lib/customerPortal/service'
+import { isOpsError } from '@/lib/ops/errors'
+import { portalBindingProblem } from '@/lib/customerPortal/identityReferences'
 import type { Metadata } from 'next'
 
 // Private dashboard pages should not be indexed by search engines
@@ -50,10 +52,23 @@ function getCustomerLabel(
   return profile.customer_number ? `Kundnummer ${profile.customer_number}` : null
 }
 
-export default async function DashboardPage() {
-  const overview = await getCustomerPortalOverview()
+export default async function DashboardPage({ searchParams }: { searchParams?: Promise<{ flytt?: string | string[] }> } = {}) {
+  const moveOutParameter = (await searchParams)?.flytt
+  const moveOutReference = typeof moveOutParameter === 'string' && moveOutParameter.length <= 200 ? moveOutParameter : undefined
+  const overview = await getCustomerPortalOverview('summary').catch((error: unknown) => {
+    if (isOpsError(error) && (error.status >= 500 || portalBindingProblem(error.code))) return error
+    throw error
+  })
+  if (isOpsError(overview)) {
+    const binding = portalBindingProblem(overview.code)
+    return <section className="space-y-3 rounded-3xl border border-white/10 bg-white/5 p-6">
+      <h1 className="text-2xl font-semibold">Översikt</h1>
+      <p role="status">{binding?.message ?? 'Kunduppgifterna kan inte hämtas just nu.'}</p>
+      {binding ? <Link href="/kundservice" className="text-cyan-300 underline">Kontakta kundservice</Link> :
+        <a href="" className="text-cyan-300 underline">Försök igen</a>}
+    </section>
+  }
   const unavailable = overview.unavailableSections ?? []
-  const latestContract = overview.contracts[0] ?? null
   const latestNotification = unavailable.includes('notifications') ? null : overview.notifications[0] ?? null
   const latestSite = unavailable.includes('sites') ? null : overview.sites[0] ?? null
   const displayName = getDisplayName(overview.profile)
@@ -76,6 +91,7 @@ export default async function DashboardPage() {
               {customerLabel}
             </div>
           ) : null}
+          {moveOutReference && <Link href="#flyttanmalan" className="text-sm text-cyan-200 underline">Öppna flyttanmälan och kvitton</Link>}
         </div>
       </div>
 
@@ -109,46 +125,16 @@ export default async function DashboardPage() {
       <div className="grid gap-4 lg:grid-cols-3">
         <section className="rounded-3xl border border-white/10 bg-white/5 p-6 lg:col-span-2">
           <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold">Senaste avtalsstatus</h2>
-              <p className="mt-1 text-sm text-white/60">
-                Här visas den senaste informationen om ditt elavtal.
-              </p>
-            </div>
+            <h2 className="text-lg font-semibold">Dina elavtal</h2>
             <Link href="/dashboard/contracts" className="text-sm text-cyan-300 hover:text-cyan-200">
               Visa avtal
             </Link>
           </div>
 
-          {unavailable.includes('contracts') ? (
-            <p className="mt-4 text-sm text-amber-100">Avtal kunde inte hämtas just nu.</p>
-          ) : latestContract ? (
-            <div className="mt-5 rounded-2xl border border-white/10 bg-black/30 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-medium">
-                    {latestContract.contract_name || latestContract.contract_slug || 'Elavtal'}
-                  </div>
-                  <div className="mt-1 text-xs text-white/55">
-                    {customerStatusText(latestContract.status)} • Start:{' '}
-                    {formatCustomerDate(latestContract.starts_at, true)}
-                  </div>
-                </div>
-
-                <div className="text-xs text-white/50">
-                  Avtalsnummer: {latestContract.contract_number || latestContract.contract_external_ref || '—'}
-                </div>
-              </div>
-              <ContractPricing contract={latestContract} />
-            </div>
-          ) : (
-            <div className="mt-5 rounded-2xl border border-dashed border-white/10 bg-black/20 p-5 text-sm text-white/60">
-              Inget avtal visas ännu. <Link href="/teckna-avtal" className="text-cyan-300 underline">Teckna ett elavtal</Link> eller <Link href="/aktivera-kundkonto" className="text-cyan-300 underline">koppla ett befintligt kundkonto</Link>.
-            </div>
-          )}
+          <ContractOverview overview={overview} />
         </section>
 
-        <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
+        <section id="meddelanden" className="rounded-3xl border border-white/10 bg-white/5 p-6">
           <h2 className="text-lg font-semibold">Senaste meddelande</h2>
 
           {unavailable.includes('notifications') ? (
@@ -166,12 +152,16 @@ export default async function DashboardPage() {
               Inga meddelanden ännu.
             </div>
           )}
+          <Link prefetch={false} href="/dashboard/notifications" className="mt-4 inline-block text-sm text-cyan-200 underline">Öppna inkorgen</Link>
+          {overview.notifications.some(row => row.read_status === 'unread') && <Link prefetch={false} href="/dashboard/notifications?view=unread"
+            className="ml-4 inline-block text-sm text-cyan-200 underline">Visa olästa</Link>}
         </section>
       </div>
 
       <CustomerPortalSelfService
         userId={overview.profile?.user_id}
-        moveOutSites={overview.sites.map(site => ({
+        initialMoveOutReference={moveOutReference}
+        moveOutSites={(overview.opsAvailable && !unavailable.includes('sites') ? overview.sites : []).map(site => ({
           reference: site.site_reference,
           address: [site.address, [site.postal_code, site.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || null,
           facilityId: site.facility_id,
@@ -183,9 +173,8 @@ export default async function DashboardPage() {
           gridAreaCode: latestSite.grid_area_code,
           priceAreaCode: latestSite.price_area,
         } : null}
-        latestUnreadNotificationId={latestNotification && !latestNotification.is_read ? latestNotification.id : null}
+        latestUnreadNotificationId={latestNotification?.read_status === 'unread' ? latestNotification.id : null}
       />
-      {overview.supportError ? <p role="status" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">{overview.supportError} Dina avtal och övriga kunduppgifter visas fortfarande.</p> : null}
 
       <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
         <div className="flex items-center justify-between gap-4">

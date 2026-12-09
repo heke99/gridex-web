@@ -8,10 +8,10 @@ assert.ok(['chromium', 'firefox'].includes(engine))
 const browser = await ({ chromium, firefox })[engine].launch({ headless: true })
 let checks = 0
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
-const areaResponse = area => ({
-  status: 'verified', price_area_code: area, resolution_id: `resolution_synthetic_${area}`,
+const areaResponse = (area, status = 'verified') => ({
+  status, price_area_code: area, resolution_id: `resolution_synthetic_${area}`,
   resolution_token: `synthetic-area-token-${area}`, valid_until: new Date(Date.now() + 30 * 60_000).toISOString(),
-  price_area_assurance: { status: 'verified', price_area: area, unique_price_area_count: 1, candidate_count: 1, confidence: 1, source: 'address_polygon', source_version: 'synthetic' },
+  price_area_assurance: { status, price_area: area, unique_price_area_count: 1, candidate_count: 1, confidence: 1, source: status === 'estimated' ? 'postal_city_consensus' : 'address_polygon', source_version: 'synthetic' },
   capabilities: { pricing_ready: true, quote_ready: true, facility_lookup_ready: false, switch_request_creatable: false, switch_dispatch_ready: false },
 })
 
@@ -35,7 +35,7 @@ try {
             if (mode === 'rate') return await route.fulfill({ status: 429, headers: { 'Retry-After': '60' }, json: { error: 'För många adresskontroller. Vänta en stund och försök igen.' } })
             if (mode === 'ambiguous') return await route.fulfill({ status: 409, json: { error: 'Adressen behöver kompletteras eller kontrolleras innan priset kan hämtas.' } })
             if (mode === 'html') return await route.fulfill({ contentType: 'text/html', body: '<html>Unexpected proxy body</html>' })
-            return await route.fulfill({ json: { data: areaResponse(area) } })
+            return await route.fulfill({ json: { data: areaResponse(area, mode === 'estimated' ? 'estimated' : 'verified') } })
           } catch (error) {
             if (!hold) throw error // An intentionally cancelled held request may no longer be fulfilled.
           }
@@ -54,6 +54,7 @@ try {
             settlement: { model: 'market_monthly', customer_accepts: 'pricing_model', energy_price_locked_at_signup: false,
               uses_actual_metered_consumption: true, market_data_role: 'indicative_preview_only', settlement_resolution: 'month' },
             pricePerKwhOre: 100, totalMonthlyCostSek: 149, totalMonthlyCostInclVatSek: 186.25,
+            source_period: '2026-11', specification: { fees: { monthlyFeeSek: 29, vatIncluded: false } },
             energy_direction: 'consumption', production_pricing: null, price_option_reference: 'option_area', area_price_reference: `area_price_${area}`,
             invoice_delivery_method: 'e_invoice', selected_component_references: [], site_count: 1,
             start_date: '2026-12-01', requested_start_mode: body.requested_start_mode, customer_type: body.customer_type,
@@ -89,7 +90,7 @@ try {
       await page.waitForTimeout(1000)
       assert.equal(state.resolutions.length, 0, 'incomplete location must not call OPS')
       await fillAddress(page)
-      await page.getByText(`Ditt elområde: ${area}`, { exact: true }).waitFor()
+      await page.getByText(`Verifierat elområde: ${area}`, { exact: true }).waitFor()
       assert.equal(state.resolutions.length, 1, 'debounced automatic area lookup')
       assert.equal(state.quotes.length, 0, 'area display does not assume consumption')
       await consumption(page)
@@ -105,6 +106,10 @@ try {
       await page.getByLabel('Elavtal', { exact: true }).selectOption('offer_area_variable')
       await page.getByRole('button', { name: 'Hämta pris', exact: true }).click()
       await page.waitForFunction(() => JSON.parse(document.querySelector('[data-testid=area-fixture-state]').textContent).result?.contract?.offer_reference === 'offer_area_variable')
+      const comparison = page.getByRole('region', { name: 'Jämförelse av elavtal' })
+      await comparison.getByText('Energipris exkl. moms', { exact: true }).first().waitFor()
+      assert.equal(await comparison.getByText('Månadsavgift exkl. moms', { exact: true }).count(), 2)
+      assert.equal(await comparison.getByText('2026-11', { exact: true }).count(), 2)
       assert.equal(state.resolutions.length, 1, 'comparing another offer keeps the same address proof')
       assert.equal(state.quotes[1].price_area_code, area)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false)
@@ -122,7 +127,16 @@ try {
       assert.equal(state.quotes.length, 0)
       state.mode = 'normal'; state.area = 'SE2'
       await page.getByRole('button', { name: 'Kontrollera elområdet igen', exact: true }).click()
-      await page.getByText('Ditt elområde: SE2', { exact: true }).waitFor()
+      await page.getByText('Verifierat elområde: SE2', { exact: true }).waitFor()
+      checks++; await page.close()
+    }
+
+    {
+      const { page, state } = await fixture(); state.area = 'SE2'; state.mode = 'estimated'
+      await fillAddress(page)
+      await page.getByText('Uppskattat elområde: SE2', { exact: true }).waitFor()
+      await page.getByText('Underlag från postnummer och ort.', { exact: true }).waitFor()
+      assert.equal(await page.getByText('Verifierat elområde: SE2', { exact: true }).count(), 0)
       checks++; await page.close()
     }
 
@@ -134,7 +148,7 @@ try {
       await page.getByRole('button', { name: 'Hämta pris', exact: true }).click()
       const held = state.heldArea; state.heldArea = null; state.area = 'SE4'
       await page.getByLabel('Adress', { exact: true }).fill('Ny syntetisk gata 4')
-      await page.getByText('Ditt elområde: SE4', { exact: true }).waitFor()
+      await page.getByText('Verifierat elområde: SE4', { exact: true }).waitFor()
       held.resolve(); await page.waitForTimeout(250)
       assert.equal((await fixtureState(page)).resolution.price_area_code, 'SE4')
       assert.equal(state.resolutions.length, 2, 'one cancelled old request and one new address')
@@ -160,7 +174,7 @@ try {
       assert.equal((await fixtureState(page)).result.pricing_token, 'synthetic-original-price-token')
       state.area = 'SE4'
       await page.getByLabel('Adress', { exact: true }).fill('Ändrad syntetisk gata 4')
-      await page.getByText('Ditt elområde: SE4', { exact: true }).waitFor()
+      await page.getByText('Verifierat elområde: SE4', { exact: true }).waitFor()
       assert.equal((await fixtureState(page)).result, null)
       checks++; await page.close()
     }

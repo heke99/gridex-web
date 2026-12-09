@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { Suspense } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { createSupportRuntime, FIXTURE_COMPANY, FIXTURE_ADMIN, FIXTURE_LOCAL_ADMIN, FIXTURE_OPS_PROJECT_REF, FIXTURE_CUSTOMER_AUTH, FIXTURE_FOREIGN_CUSTOMER_AUTH } from './fixtures/support-runtime.mjs'
 import { createStaffApiClient } from '../lib/staff-api/client.ts'
-import { createSupportTicketAction, addSupportMessageAction } from '../app/dashboard/support/actions.ts'
+import { createSupportTicketAction, addSupportMessageAction, submitSupportTicket } from '../app/dashboard/support/actions.ts'
 import DashboardSupportPage from '../app/dashboard/support/page.tsx'
-import { getCustomerTicketPage, getCustomerTickets, getTicketMessages } from '../lib/customerPortal/service.ts'
+import { GET as historyPage } from '../app/api/customer-support/cases/[reference]/history/route.ts'
+import { GET as downloadAttachment } from '../app/api/customer-support/cases/[reference]/attachments/[attachment]/route.ts'
+import { getCustomerTicketPage, getCustomerTickets, getTicketMessages, getPortalSession, getVerifiedContractContext } from '../lib/customerPortal/service.ts'
 import { fetchOpsCustomerSupportCase, listOpsCustomerSupportCases, listOpsCustomerSupportMessages, sendOpsCustomerSupportMessage } from '../lib/ops/client/customerSupport.ts'
 
 const CUSTOMER_AUTH = FIXTURE_CUSTOMER_AUTH
 const FOREIGN_CUSTOMER_AUTH = FIXTURE_FOREIGN_CUSTOMER_AUTH
+const wire = JSON.parse(readFileSync(new URL('../docs/openapi/release-manifest.json', import.meta.url), 'utf8')).runtime_contract_version
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const config = { opsProjectRef: FIXTURE_OPS_PROJECT_REF, apiKey: 'support-test-dedicated-key-1234567890', companyId: FIXTURE_COMPANY, issuer: 'https://support123.gridex.se', audience: 'gridex-staff', keyId: 'offline-handoff-key', privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), timeoutMs: 1000 }
 const environment = { GRIDEX_API_KEY: 'support-test-customer', GRIDEX_OPS_API_URL: 'https://app.gridex.se/api/v1', GRIDEX_STAFF_API_PROJECT_REF: config.opsProjectRef, GRIDEX_STAFF_API_KEY: config.apiKey, GRIDEX_STAFF_COMPANY_ID: config.companyId, GRIDEX_STAFF_ASSERTION_ISSUER: config.issuer, GRIDEX_STAFF_ASSERTION_AUDIENCE: config.audience, GRIDEX_STAFF_ASSERTION_KID: config.keyId, GRIDEX_STAFF_ASSERTION_PRIVATE_KEY: config.privateKey }
@@ -30,8 +35,8 @@ function setup(t, id = CUSTOMER_AUTH) {
   t.after(() => { globalThis.fetch = oldFetch; for (const [key, value] of Object.entries(oldEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } delete globalThis.__customerHandoff })
   return { ...runtime, boundary, staff: createStaffApiClient(FIXTURE_ADMIN, { binding: runtime.binding(FIXTURE_ADMIN) }) }
 }
-const create = (id = '11111111-aaaa-4aaa-8aaa-111111111111', extra = {}) => form({ subject: 'Kanoniskt kundärende', description: 'Kunden frågar om sin faktura.', category: 'faktura', priority: 'high', client_request_id: id, user_id: FIXTURE_LOCAL_ADMIN, actor_user_id: FIXTURE_ADMIN, company_id: 'foreign', ...extra })
-const createdRedirect = error => error.location === '/dashboard/support?status=created'
+const create = (id = '11111111-aaaa-4aaa-8aaa-111111111111', extra = {}) => form({ subject: 'Kanoniskt kundärende', description: 'Kunden frågar om sin faktura.', category: 'invoice', priority: 'high', client_request_id: id, user_id: FIXTURE_LOCAL_ADMIN, actor_user_id: FIXTURE_ADMIN, company_id: 'foreign', ...extra })
+const createdRedirect = error => /^\/dashboard\/support\?status=created&case=([a-z][a-z0-9_]{1,31}_[A-Za-z0-9_-]{20,64})#\1$/.test(error.location ?? '')
 const messageSentRedirect = (reference, cursor) => error => {
   const query = new URLSearchParams({ status: 'message-sent', case: reference })
   if (cursor) query.set('cursor', cursor)
@@ -43,109 +48,230 @@ const customerCalls = runtime => runtime.state.traffic.filter(call => call.bound
 const snapshot = runtime => JSON.stringify({ cases: [...runtime.state.cases], events: [...runtime.state.events] })
 const noLocalSupport = runtime => assert.deepEqual(runtime.boundary.localWrites, [])
 
-test('dashboard uses one verified customer profile per render across five cases and their child reads', async t => {
+test('attachment download cancels Auth or the file stream without weakening customer access', async t => {
+  const runtime = setup(t)
+  const reference = `support_case_${'a'.repeat(24)}`
+  const attachment = `attachment_${'b'.repeat(24)}`
+  const path = `/api/v1/customer/support/cases/${reference}/attachments/${attachment}`
+  const get = signal => downloadAttachment(new Request(`https://gridex.invalid${path}`, { signal }), {
+    params: Promise.resolve({ reference, attachment }),
+  })
+  const requests = []
+  const file = new TextEncoder().encode('%PDF-1.7\nSyntetisk bilaga\n%%EOF')
+  const sha = createHash('sha256').update(file).digest('hex')
+  const enteredStream = Promise.withResolvers()
+  let holdFile = true
+  let streamCancelled = false
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input))
+    assert.equal(url.pathname, path)
+    const headers = new Headers(init.headers)
+    requests.push(init.signal)
+    if (headers.get('x-gridex-auth-user-id') !== CUSTOMER_AUTH) return Response.json({ error: { code: 'not_found' } }, { status: 404 })
+    const body = holdFile ? new ReadableStream({
+      pull(controller) {
+        controller.enqueue(file.subarray(0, 5))
+        enteredStream.resolve()
+        return new Promise(() => {})
+      },
+      cancel() { streamCancelled = true },
+    }, { highWaterMark: 0 }) : file
+    return new Response(body, { headers: { 'Content-Type': 'application/pdf', 'X-Gridex-Sha256': sha } })
+  }
+
+  assert.equal((await get(AbortSignal.abort())).status, 499)
+  assert.equal(runtime.boundary.authReads, 0)
+
+  const auth = runtime.boundary.sdk.auth.getUser
+  const enteredAuth = Promise.withResolvers()
+  const releaseAuth = Promise.withResolvers()
+  runtime.boundary.sdk.auth.getUser = async () => { enteredAuth.resolve(); await releaseAuth.promise; return auth() }
+  const authAbort = new AbortController()
+  const awaitingAuth = get(authAbort.signal)
+  await enteredAuth.promise
+  authAbort.abort()
+  assert.equal((await awaitingAuth).status, 499)
+  releaseAuth.resolve()
+  runtime.boundary.sdk.auth.getUser = auth
+  assert.equal(requests.length, 0)
+
+  const fileAbort = new AbortController()
+  const pending = get(fileAbort.signal)
+  await enteredStream.promise
+  fileAbort.abort()
+  assert.equal((await pending).status, 499)
+  assert.equal(requests[0].aborted, true)
+  assert.equal(streamCancelled, true)
+  assert.equal(requests.length, 1)
+
+  holdFile = false
+  const verified = await get()
+  assert.equal(verified.status, 200)
+  assert.equal(verified.headers.get('cache-control'), 'private, no-store')
+  assert.equal(verified.headers.get('content-disposition'), 'attachment')
+  assert.deepEqual(new Uint8Array(await verified.arrayBuffer()), file)
+  runtime.boundary.user = { id: FOREIGN_CUSTOMER_AUTH, email: 'foreign-customer@example.invalid' }
+  assert.equal((await get()).status, 404)
+  runtime.boundary.user = null
+  assert.equal((await get()).status, 401)
+  assert.equal(requests.length, 3)
+})
+
+test('dashboard reads the selected case directly and keeps first-page messages independent of attachments', async t => {
   const runtime = setup(t)
   for (let i = 1; i <= 4; i++) {
     await assert.rejects(() => createSupportTicketAction(create(`11111111-aaaa-4aaa-8aaa-11111111111${i}`)), createdRedirect)
   }
   runtime.boundary.localQueries.length = 0
   const before = customerCalls(runtime).length
-  const result = await DashboardSupportPage({})
-  assert.deepEqual(runtime.boundary.localQueries, ['customer_profiles'])
-  assert.deepEqual(customerCalls(runtime).slice(before).map(call => call.path), ['/cases'])
   const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node?.props ? [node, ...nodes(node.props.children)] : []
-  const closedTree = nodes(result)
-  assert.equal(closedTree.filter(node => node.type === 'section').length, 5)
-  assert.ok(closedTree.some(node => node.type === 'button' && node.props.children === 'Skapa ärende'))
+  const resolveHistory = page => {
+    const child = nodes(page).find(node => node.type === Suspense).props.children
+    return child.type(child.props)
+  }
+  const result = await DashboardSupportPage({})
+  const form = nodes(result).find(node => node.props?.requestId)
+  assert.match(renderToStaticMarkup(form), /Skapa ärende/)
+  assert.equal(nodes(await resolveHistory(result)).filter(node => node.type === 'section').length, 5)
+  assert.deepEqual(customerCalls(runtime).slice(before).map(call => call.path), ['/cases'])
 
   const reference = [...runtime.state.cases.keys()].at(-1)
   const request = (caseReference) => DashboardSupportPage({ searchParams: Promise.resolve({ case: caseReference }) })
-  const opened = await request(reference)
+  const opened = await resolveHistory(await request(reference))
   assert.deepEqual(runtime.boundary.localQueries, ['customer_profiles', 'customer_profiles'])
-  assert.deepEqual(customerCalls(runtime).slice(before).map(call => call.path), ['/cases', '/cases'])
+  assert.deepEqual(customerCalls(runtime).slice(before).map(call => call.path), ['/cases', `/cases/${reference}`])
   const sections = nodes(opened).filter(node => node.type === Suspense)
   assert.deepEqual(sections.map(section => section.props.fallback.props.children), ['Hämtar meddelanden…', 'Hämtar bilagor…'])
 
-  const messagesGate = Promise.withResolvers()
+  const attachmentsGate = Promise.withResolvers()
   const fetch = globalThis.fetch
   globalThis.fetch = async (input, init) => {
     const response = await fetch(input, init)
-    const path = new URL(String(input)).pathname
-    if (path.endsWith('/messages')) await messagesGate.promise
-    if (path.endsWith('/attachments')) return Response.json({}, { status: 403, headers: response.headers })
-    return response
+    if (!String(input).endsWith('/attachments')) return response
+    await attachmentsGate.promise
+    return Response.json({}, { status: 403, headers: response.headers })
   }
   const [messages, attachments] = sections.map(section => {
     const child = section.props.children
     return child.type(child.props)
   })
   try {
-    const unavailable = await attachments
-    assert.match(unavailable.props.children.join(' '), /Bilagorna kunde inte hämtas just nu/)
-    assert.equal(nodes(unavailable).find(node => node.type === 'a').props.href,
-      `/dashboard/support?${new URLSearchParams({ case: reference })}#${reference}`)
-    const calls = customerCalls(runtime).slice(before + 2)
-    assert.equal(calls.length, 2)
-    assert.ok(calls.some(call => call.path === `/cases/${reference}/messages`))
-    assert.ok(calls.some(call => call.path === `/cases/${reference}/attachments`))
-    assert.ok(calls.every(call => call.authId === CUSTOMER_AUTH))
+    assert.match(renderToStaticMarkup(await messages), /Kunden frågar om sin faktura/)
+    assert.deepEqual(customerCalls(runtime).slice(before + 2).map(call => call.path), [`/cases/${reference}/attachments`])
   } finally {
-    messagesGate.resolve()
-    await messages
+    attachmentsGate.resolve()
+    const html = renderToStaticMarkup(await attachments)
+    assert.match(html, /Bilagorna kunde inte hämtas just nu/)
+    assert.ok(html.includes(`/dashboard/support?case=${reference}#${reference}`))
     globalThis.fetch = fetch
   }
-  assert.ok(nodes(await messages).some(node => node.props.children === 'Kunden frågar om sin faktura.'))
-  const pages = []
+  assert.match(renderToStaticMarkup(await resolveHistory(await request('support_case_ffffffffffffffffffffffffffffffff'))), /Ärendet hittades inte/)
+})
+
+test('contract support verifies the chosen agreement and returns the same reopenable receipt after a lost reply', async t => {
+  const runtime = setup(t)
+  const first = 'contract_first_customer_reference'
+  const second = 'contract_second_customer_reference'
+  const firstSite = 'facility_first_customer_reference'
+  const secondSite = 'facility_second_customer_reference'
+  const snapshot = [firstSite, secondSite]
+  const provider = globalThis.fetch
+  let loseReply = true
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input)
+    const owner = new Headers(init.headers).get('x-gridex-auth-user-id')
+    if (url.pathname.endsWith('/portal-bundle')) {
+      return Response.json({ request_id: 'offline-contract-bundle', contract_schema_version: wire, data: {
+        profile: { display_name: 'Synthetic customer', customer_number: 'TEST-1001' },
+        contracts: owner === CUSTOMER_AUTH ? [
+          { contract_reference: first, contract_name: 'Första avtalet', facility_reference: snapshot[0], status: 'active' },
+          { contract_reference: second, contract_name: 'Andra avtalet', facility_reference: snapshot[1], status: 'active' },
+        ] : [],
+        sites: owner === CUSTOMER_AUTH ? [
+          { facility_reference: firstSite, address: { street: 'Första gatan 1' } },
+          { facility_reference: secondSite, address: { street: 'Andra gatan 2' } },
+        ] : [],
+      } })
+    }
+    const response = await provider(input, init)
+    if (url.pathname.endsWith('/support/cases') && init.method === 'POST' && response.ok && loseReply) {
+      loseReply = false
+      return Response.json({ error: { code: 'service_unavailable' } }, { status: 503 })
+    }
+    return response
+  }
+  const page = params => DashboardSupportPage({ searchParams: Promise.resolve(params) })
+  assert.equal((await getVerifiedContractContext(second, await getPortalSession())).site.site_reference, secondSite)
+  const contractForm = (await page({ contract: second })).props.children.find(node => node?.props?.requestId)
+  const html = renderToStaticMarkup(contractForm)
+  assert.match(html, /Andra avtalet/)
+  assert.match(html, /Andra gatan 2/)
+  assert.match(html, /<option[^>]*value="contract"[^>]*selected/)
+  assert.doesNotMatch(html, /Första avtalet|Första gatan 1/)
+  const form = create('11111111-aaaa-4aaa-8aaa-111111111117', { form_account: CUSTOMER_AUTH, contract_reference: second, facility_reference: secondSite, confirm_contract: 'yes' })
+  assert.deepEqual(await submitSupportTicket(form), { ok: false, error: 'Vi kunde inte bekräfta att ärendet skickades. Försök skicka samma ärende igen.', retrySame: true })
+  const receipt = await submitSupportTicket(form)
+  assert.equal(receipt.ok, true)
+  const selected = new URL(receipt.href, 'https://customer.test')
+  const reference = selected.searchParams.get('case')
+  assert.equal(selected.hash, `#${reference}`)
+  const posts = customerCalls(runtime).filter(call => call.method === 'POST')
+  assert.equal(posts.length, 2)
+  assert.equal(posts[0].idempotencyKey, posts[1].idempotencyKey)
+  assert.deepEqual(posts[1].payload, { title: 'Kanoniskt kundärende', category: 'contract', message: `Avtalsreferens ${second}\nAnläggningsreferens ${secondSite}\n\nKunden frågar om sin faktura.` })
+  assert.equal([...runtime.state.cases.values()].filter(row => row.case_reference === reference).length, 1)
+  const supportPage = await page({ status: 'created', case: reference })
+  const history = supportPage.props.children.find(child => child?.type === Suspense).props.children
+  const resolved = await history.type(history.props)
+  assert.match(renderToStaticMarkup(resolved.props.children[0]), new RegExp(`Ärendereferens ${reference}`))
+  assert.equal(customerCalls(runtime).at(-1).path, `/cases/${reference}`)
+  assert.equal(customerCalls(runtime).some(call => call.method === 'GET' && call.path === '/cases'), false)
+  snapshot[1] = firstSite
+  assert.equal((await submitSupportTicket(form)).ok, false, 'a changed facility must not rewrite the pending payload')
+  runtime.boundary.user = { id: FOREIGN_CUSTOMER_AUTH, email: 'foreign-customer@example.invalid' }
+  assert.equal((await submitSupportTicket(form)).ok, false)
+  assert.equal((await page({ contract: second })).props.children.some(node => node?.props?.requestId), false)
+  assert.equal(customerCalls(runtime).filter(call => call.method === 'POST').length, 2)
+  noLocalSupport(runtime)
+})
+
+test('continuation reads a single support section with the verified customer and private response', async t => {
+  const runtime = setup(t)
+  await assert.rejects(() => createSupportTicketAction(create()), createdRedirect)
+  const reference = [...runtime.state.cases.keys()].at(-1)
+  const path = `/api/customer-support/cases/${reference}/history`
+  const call = (query) => historyPage(new Request(`https://gridex.invalid${path}?${query}`), { params: Promise.resolve({ reference }) })
+  const fetch = globalThis.fetch
+  const requests = []
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input))
-    const response = await fetch(input, init)
-    const section = url.pathname.split('/').at(-1)
-    if (!['messages', 'attachments'].includes(section)) return response
-    const cursor = url.searchParams.get('cursor')
-    pages.push([section, cursor])
-    const headers = new Headers(response.headers)
-    if (!cursor) headers.set('X-Gridex-Next-Cursor', `next-${section}+=`)
-    return new Response(response.body, { status: response.status, headers })
-  }
-  async function readSections(query) {
-    const page = await DashboardSupportPage({ searchParams: Promise.resolve(query) })
-    return Promise.all(nodes(page).filter(node => node.type === Suspense).map(section => {
-      const child = section.props.children
-      return child.type(child.props)
-    }))
-  }
-  function nextQuery(section, label) {
-    const href = nodes(section).find(node => node.props.children === label).props.href
-    const url = new URL(href, 'https://gridex.example')
-    assert.equal(url.hash, `#${reference}`)
-    return Object.fromEntries(url.searchParams)
+    requests.push([url.pathname, url.searchParams.get('cursor')])
+    return fetch(input, init)
   }
   try {
-    const [firstMessages] = await readSections({ case: reference })
-    const messageQuery = nextQuery(firstMessages, 'Nästa sida med meddelanden')
-    assert.deepEqual(messageQuery, { case: reference, message_cursor: 'next-messages+=' })
-    const [secondMessages, firstAttachments] = await readSections(messageQuery)
-    assert.ok(nodes(secondMessages).some(node => node.props.children === 'Kunden frågar om sin faktura.'))
-    const attachmentQuery = nextQuery(firstAttachments, 'Nästa sida med bilagor')
-    assert.deepEqual(attachmentQuery, { ...messageQuery, attachment_cursor: 'next-attachments+=' })
-    const [, secondAttachments] = await readSections(attachmentQuery)
-    assert.ok(nodes(secondAttachments).every(node => node.props.children !== 'Nästa sida med bilagor'))
-    assert.deepEqual(pages, [
-      ['messages', null], ['attachments', null],
-      ['messages', 'next-messages+='], ['attachments', null],
-      ['messages', 'next-messages+='], ['attachments', 'next-attachments+='],
-    ])
-  } finally {
-    globalThis.fetch = fetch
-  }
-  const unknown = await request('support_case_ffffffffffffffffffffffffffffffff')
-  assert.equal(nodes(unknown).filter(node => node.type === Suspense).length, 0)
-  const beforeUnauthorized = customerCalls(runtime).length
+    const messages = await call('section=messages&cursor=next-messages%2B%3D')
+    assert.equal(messages.status, 200)
+    assert.equal(messages.headers.get('cache-control'), 'private, no-store')
+    assert.deepEqual(requests, [[`/api/v1/customer/support/cases/${reference}/messages`, 'next-messages+=']])
+    const body = await messages.json()
+    assert.equal(body.section, 'messages')
+    assert.equal(body.items[0].body, 'Kunden frågar om sin faktura.')
+    assert.deepEqual(Object.keys(body.items[0]).sort(), ['author', 'body', 'createdAt', 'reference'])
+    requests.length = 0
+    assert.equal((await call('section=attachments&cursor=next-attachments%2B%3D')).status, 200)
+    assert.deepEqual(requests, [[`/api/v1/customer/support/cases/${reference}/attachments`, 'next-attachments+=']])
 
-  runtime.boundary.user = null
-  await assert.rejects(() => DashboardSupportPage({}))
-  assert.equal(customerCalls(runtime).length, beforeUnauthorized)
-  assert.deepEqual(runtime.boundary.localQueries, Array(6).fill('customer_profiles'))
+    requests.length = 0
+    assert.equal((await call('section=messages&section=attachments')).status, 400)
+    assert.equal((await call('section=messages&user_id=another')).status, 400)
+    assert.equal(requests.length, 0)
+    runtime.boundary.user = { id: FOREIGN_CUSTOMER_AUTH, email: 'foreign-customer@example.invalid' }
+    assert.equal((await call('section=messages')).status, 404)
+    assert.equal(customerCalls(runtime).at(-1).authId, FOREIGN_CUSTOMER_AUTH)
+    runtime.boundary.user = null
+    assert.equal((await call('section=attachments')).status, 401)
+    assert.equal(requests.length, 1)
+  } finally { globalThis.fetch = fetch }
 })
 
 test('actual dashboard create writes one canonical case visible to signed Staff API, never legacy support tables', async t => {
@@ -158,7 +284,7 @@ test('actual dashboard create writes one canonical case visible to signed Staff 
   assert.equal((await runtime.staff.getCase(created.case_reference)).data.case_reference, created.case_reference)
   assert.equal(customerCalls(runtime)[0].authId, CUSTOMER_AUTH)
   assert.notEqual(customerCalls(runtime)[0].authId, FIXTURE_ADMIN)
-  assert.deepEqual(customerCalls(runtime)[0].payload, { title: 'Kanoniskt kundärende', message: 'Kunden frågar om sin faktura.', category: 'faktura' })
+  assert.deepEqual(customerCalls(runtime)[0].payload, { title: 'Kanoniskt kundärende', message: 'Kunden frågar om sin faktura.', category: 'invoice' })
   assert.equal(runtime.state.events.get(created.case_reference)[0].author_type, 'customer')
   assert.equal(runtime.state.events.get(created.case_reference)[0].event_type, 'support_customer_message')
   assert.equal(runtime.state.events.get(created.case_reference)[0].author_user_id, null)

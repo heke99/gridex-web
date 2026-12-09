@@ -9,12 +9,13 @@ type AuthProfileSyncJob = {
   status: 'pending' | 'processing' | 'completed' | 'retryable_failure' | 'manual_review'
   attempt_count: number
   max_attempts: number
+  next_attempt_at?: string | null
   locked_at?: string | null
 }
 
-async function loadServiceClient(): Promise<SupabaseServiceClient> {
-  const { supabaseService } = await import('@/lib/supabase/service')
-  return supabaseService
+async function loadServiceClient(signal?: AbortSignal): Promise<SupabaseServiceClient> {
+  const { supabaseService, scopedSupabaseService } = await import('@/lib/supabase/service')
+  return signal ? scopedSupabaseService(signal) : supabaseService
 }
 
 function retryAt(attempt: number): string {
@@ -80,7 +81,8 @@ async function claimJob(
 async function processJob(
   supabase: SupabaseServiceClient,
   job: AuthProfileSyncJob,
-): Promise<{ completed: boolean; error?: string }> {
+  signal?: AbortSignal,
+): Promise<{ completed: boolean; pending?: boolean; error?: string }> {
   const claim = await claimJob(supabase, job)
   if (claim === null) {
     const { data } = await supabase
@@ -90,7 +92,7 @@ async function processJob(
       .maybeSingle<{ status: AuthProfileSyncJob['status'] }>()
     return data?.status === 'completed'
       ? { completed: true }
-      : { completed: false, error: 'Auth profile sync is already being processed.' }
+      : { completed: false, pending: true, error: 'Auth profile sync is already being processed.' }
   }
 
   const { attempt, lockedAt } = claim
@@ -102,6 +104,7 @@ async function processJob(
     if (data !== true) return { completed: false, error: 'Auth profile processing claim was lost.' }
     return { completed: true }
   } catch (error) {
+    signal?.throwIfAborted()
     const message = error instanceof Error ? error.message : String(error)
     const exhausted = attempt >= job.max_attempts
     try {
@@ -160,28 +163,36 @@ async function recoverStaleAuthProfileSyncJobs(
 export async function processAuthProfileSyncJobs(limit = 25, signal?: AbortSignal): Promise<{
   processed: number
   completed: number
+  pending: number
   failed: number
+  oldestRunnableAgeMs: number | null
 }> {
   signal?.throwIfAborted()
-  const supabase = await loadServiceClient()
+  const supabase = await loadServiceClient(signal)
   await recoverStaleAuthProfileSyncJobs(supabase)
+  const selectedAt = Date.now()
   const { data, error } = await supabase
     .from('auth_profile_sync_jobs')
-    .select('user_id,email,otp_type,status,attempt_count,max_attempts,locked_at')
+    .select('user_id,email,otp_type,status,attempt_count,max_attempts,locked_at,next_attempt_at')
     .in('status', ['pending', 'retryable_failure'])
-    .lte('next_attempt_at', new Date().toISOString())
+    .lte('next_attempt_at', new Date(selectedAt).toISOString())
     .order('next_attempt_at', { ascending: true })
     .limit(Math.max(1, Math.min(limit, 100)))
     .returns<AuthProfileSyncJob[]>()
   if (error) throw new Error(`Auth profile job load failed: ${error.message}`)
 
   let completed = 0
+  let pending = 0
   let failed = 0
   for (const job of data ?? []) {
     signal?.throwIfAborted()
-    const result = await processJob(supabase, job)
+    const result = await processJob(supabase, job, signal)
     if (result.completed) completed += 1
+    else if (result.pending) pending += 1
     else failed += 1
   }
-  return { processed: (data ?? []).length, completed, failed }
+  signal?.throwIfAborted()
+  const earliest = Date.parse(data?.[0]?.next_attempt_at ?? '')
+  const oldestRunnableAgeMs = Number.isFinite(earliest) ? Math.max(0, selectedAt - earliest) : null
+  return { processed: (data ?? []).length, completed, pending, failed, oldestRunnableAgeMs }
 }

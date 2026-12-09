@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { getGridexWebsiteSigningConfiguration } from '@/lib/ops/config'
 
-type Purpose = 'pricing-quote' | 'energy-area'
+type Purpose = 'pricing-quote' | 'energy-area' | 'checkout-handoff' | 'application-result'
 
 export type WebsiteSigningKey = {
   kid: string

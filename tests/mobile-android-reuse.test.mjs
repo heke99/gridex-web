@@ -13,11 +13,13 @@ function report(){return {status:'PASS_REUSED',currentSource:source,opsSource:re
 test('Android proof reuse requires unchanged product inputs and gateway outside iOS-only controls',()=>{
  const path='scripts/mobile-integration/device-gateway.mjs',old=execFileSync('git',['show',ref.source+':'+path],{encoding:'utf8'}),current=readFileSync(new URL('../'+path,import.meta.url),'utf8');
  const workflow='.github/workflows/mobile-customer-qualification.yml',referenceWorkflow=execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow=readFileSync(new URL('../'+workflow,import.meta.url),'utf8');
- const input={paths:[path,'scripts/mobile-integration/document-control.mjs'],referenceGateway:old,currentGateway:current,referenceWorkflow,currentWorkflow,ops:ref.ops};
+ const reviewedWorkflow=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+workflow],{encoding:'utf8'});
+ const input={paths:[path,'scripts/mobile-integration/document-control.mjs'],referenceGateway:old,currentGateway:current,referenceWorkflow,currentWorkflow:reviewedWorkflow,ops:ref.ops};
  assert.equal(canReuseAndroid(input),true);
+ assert.equal(canReuseAndroid({...input,currentWorkflow}),false);
  for(const changed of ['apps/mobile/src/useCustomerAccount.ts','packages/mobile-foundation/src/brand.ts','lib/mobile/customerRuntime.ts','scripts/mobile-integration/android-features.py','package-lock.json'])assert.equal(canReuseAndroid({...input,paths:[changed]}),false);
  assert.equal(canReuseAndroid({...input,ops:'changed-ops'}),false);
- for(const changedWorkflow of [currentWorkflow.replace('api-level: 36','api-level: 35'),currentWorkflow.replace('arch: x86_64','arch: arm64-v8a'),currentWorkflow.replace("java-version: '17'","java-version: '21'"),currentWorkflow+'\n# unreviewed configuration change\n'])assert.equal(canReuseAndroid({...input,currentWorkflow:changedWorkflow}),false);
+ for(const changedWorkflow of [reviewedWorkflow.replace('api-level: 36','api-level: 35'),reviewedWorkflow.replace('arch: x86_64','arch: arm64-v8a'),reviewedWorkflow.replace("java-version: '17'","java-version: '21'"),reviewedWorkflow+'\n# unreviewed configuration change\n'])assert.equal(canReuseAndroid({...input,currentWorkflow:changedWorkflow}),false);
  assert.equal(canReuseAndroid({...input,currentGateway:current.replace('server.listen(','different.listen(')}),false);
  assert.equal(canReuseAndroid({...input,currentGateway:current+'\nimport "unreviewed-side-effect";\n'}),false);
 });
@@ -39,6 +41,10 @@ test('Android proof reuse receipts identify their old source and reject unverifi
  for(const change of [x=>x.status='success',x=>x.nativeScenarios=76,x=>x.sourceEquivalent=false,x=>x.publicReadersCredentialFree=false,x=>x.androidSystemChecks[0].result='FAIL',x=>x.changedPaths=['apps/mobile/App.tsx']]){const r=report();change(r);assert.throws(()=>assertReuseReport(r,source,ref.ops));}
  assertAndroidTerminal({status:'reused',source,ops:ref.ops,reference:{...ref},nativeScenarios:77},source);
  assertAndroidTerminal({status:'success',source,ops:ref.ops},source);
+ const newOps='9'.repeat(40),contractVersion='2026-12-08.1';
+ assertAndroidTerminal({status:'success',source,ops:newOps,contractVersion},source,newOps,contractVersion);
+ assert.throws(()=>assertAndroidTerminal({status:'success',source,ops:ref.ops,contractVersion},source,newOps,contractVersion));
+ assert.throws(()=>assertAndroidTerminal({status:'success',source,ops:newOps,contractVersion:'old'},source,newOps,contractVersion));
  for(const r of [{status:'skipped',source,ops:ref.ops},{status:'reused',source,ops:ref.ops,nativeScenarios:77},{status:'success',source:'foreign',ops:ref.ops}])assert.throws(()=>assertAndroidTerminal(r,source));
 });
 

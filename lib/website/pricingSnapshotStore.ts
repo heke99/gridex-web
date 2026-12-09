@@ -65,6 +65,7 @@ export async function persistWebsitePricingSnapshot(input: {
     estimated_monthly_kwh: input.preview.kwh,
     price_per_kwh_ore: input.preview.pricePerKwhOre,
     specification: input.preview.specification ?? null,
+    price_option_terms: input.preview.price_option_terms,
     source_period: input.preview.source_period ?? null,
     market_data_timestamp: input.preview.market_data_timestamp ?? null,
   }

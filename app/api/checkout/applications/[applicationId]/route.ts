@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { fetchOpsWebsiteApplicationStatus, isOpsError } from '@/lib/ops/client'
 import { isWebsiteApplicationResultTokenShape, readWebsiteApplicationResultState } from '@/lib/website/applicationResultStore'
 import { syncWebsiteSubmissionStatus } from '@/lib/website/submissionStore'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -27,10 +28,8 @@ export async function GET(
     { limit: 1200, windowMs: 10 * 60_000 },
   )
   if (!rate.allowed) {
-    return NextResponse.json(
-      { error: { code: 'rate_limited' } },
-      { status: 429, headers: { 'Retry-After': String(Math.max(1, Math.ceil((rate.resetAt - Date.now()) / 1_000))) } },
-    )
+    const { code, init } = checkoutRateLimitResponse(rate)
+    return NextResponse.json({ error: { code } }, init)
   }
 
   const receipt = await readWebsiteApplicationResultState(resultToken)
@@ -50,10 +49,13 @@ export async function GET(
     `website-application-status:application:${createHash('sha256').update(applicationNumber).digest('hex')}`,
     { limit: 120, windowMs: 10 * 60_000 },
   )
-  if (!applicationRate.allowed) return NextResponse.json({ error: { code: 'rate_limited' } }, { status: 429, headers: { 'Retry-After': String(Math.max(1, Math.ceil((applicationRate.resetAt - Date.now()) / 1_000))) } })
+  if (!applicationRate.allowed) {
+    const { code, init } = checkoutRateLimitResponse(applicationRate)
+    return NextResponse.json({ error: { code } }, init)
+  }
   try {
     const data = await fetchOpsWebsiteApplicationStatus(applicationNumber, { includeWebhookDiagnostics: false })
-    await syncWebsiteSubmissionStatus({
+    after(() => syncWebsiteSubmissionStatus({
       opsApplicationNumber: data.application_number,
       opsStatus: data.status,
       sourceUpdatedAt: data.updated_at,
@@ -62,12 +64,11 @@ export async function GET(
       contractStatus: data.contract_status,
       supplierSwitchStatus: data.supplier_switch_status,
       snapshot: data.raw,
-    }).catch((syncError) => {
+    }, AbortSignal.timeout(2_500)).catch((syncError) => {
       console.error('website_application_status_audit_sync_failed', {
-        applicationNumber,
         message: syncError instanceof Error ? syncError.message : 'unknown_error',
       })
-    })
+    }))
     const { raw, ...publicData } = data
     void raw
     return NextResponse.json({ data: publicData }, { headers: { 'Cache-Control': 'private, no-store' } })

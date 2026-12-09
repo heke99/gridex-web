@@ -52,14 +52,13 @@ export function pollReceiptStatus<Status>(
     } else {
       const payload = await response.json().catch(() => null) as { data?: Status } | null
       if (controller.signal.aborted) return
-      if (payload?.data) {
-        const terminal = receiveStatus(payload.data)
-        if (terminal === true) {
-          stop()
-          return
-        }
-        if (terminal === false) failures = 0
+      const terminal = payload?.data ? receiveStatus(payload.data) : null
+      if (terminal === true) {
+        stop()
+        return
       }
+      if (terminal === false) failures = 0
+      else { failures += 1; receiveFailure?.() }
     }
 
     const backoff = Math.min(MAX_BACKOFF, REFRESH_INTERVAL * 2 ** failures)

@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server'
 import { processPortalOnboardingJobs } from '@/lib/customerPortal/onboarding'
 import { processAuthProfileSyncJobs } from '@/lib/customerPortal/authProfileSync'
 import { processWebsiteSubmissionReconciliationJobs } from '@/lib/website/submissionStore'
+import { processWebsiteStatusWebhookJobs } from '@/lib/website/checkoutStatusReadback'
+import { withAbort } from '@/lib/ops/httpSafety'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -18,12 +20,13 @@ export async function POST(request: Request) {
     onboarding: processPortalOnboardingJobs,
     profiles: processAuthProfileSyncJobs,
     submissions: processWebsiteSubmissionReconciliationJobs,
+    applicationEvents: processWebsiteStatusWebhookJobs,
   }
   const entries = Object.entries(jobs).map(([name, processJobs]) => ({
     name, processJobs, signal: AbortSignal.timeout(BRANCH_BUDGET_MS),
   }))
   const results = await Promise.allSettled(
-    entries.map(async ({ processJobs, signal }) => processJobs(undefined, signal)),
+    entries.map(({ processJobs, signal }) => withAbort(processJobs(undefined, signal), signal)),
   )
   const outcomes = Object.fromEntries(results.map((result, index) => {
     const { name, signal } = entries[index]
@@ -32,9 +35,11 @@ export async function POST(request: Request) {
     console.error('[customer portal onboarding] cron branch failed', { branch: name, timedOut })
     return [name, { error: timedOut ? 'branch_timeout' : 'branch_failed' }]
   }))
-  const ok = results.every(result => result.status === 'fulfilled')
-  return NextResponse.json({ ok, ...outcomes }, {
-    status: ok ? 200 : 500,
+  const completed = results.every(result => result.status === 'fulfilled')
+  const failedJobs = results.reduce((count, result) => count + (result.status === 'fulfilled' ? result.value?.failed ?? 0 : 0), 0)
+  const ok = completed && failedJobs === 0
+  return NextResponse.json({ ok, run_status: !completed ? 'failed' : ok ? 'complete' : 'partial', failed_jobs: failedJobs, ...outcomes }, {
+    status: !completed ? 500 : ok ? 200 : 503,
     headers: { 'Cache-Control': 'private, no-store' },
   })
 }

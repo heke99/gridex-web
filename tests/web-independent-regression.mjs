@@ -15,7 +15,11 @@ function harness(file, boundaries = {}, globals = {}) {
   const context = {module:mod,exports:mod.exports,require(name) { if(name==='react')return react; if(name==='react/jsx-runtime')return {jsx,jsxs:jsx}; if(name==='next/link')return {default:'a'}; if(name in boundaries)return boundaries[name]; throw Error('Unmocked boundary '+name); }, crypto:webcrypto,TextEncoder,window:{location:{search:'',origin:'https://example.invalid'}},console,...globals};
   const source = fs.readFileSync(root+'/'+file,'utf8');
   vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,context,{filename:file});
-  return {states,effects,render(props) {si=ri=0; return mod.exports.default(props);},exports:mod.exports};
+  return {states,effects,render(props) {
+    si=ri=0;
+    const root = mod.exports.default(props);
+    return file === 'components/customer/CustomerPortalSelfService.tsx' ? root.type(root.props) : root;
+  },exports:mod.exports};
 }
 function nodes(tree) { if(!tree||typeof tree!=='object')return []; return [tree,...[tree.props?.children].flat(Infinity).flatMap(nodes)]; }
 function text(tree) { if(typeof tree==='string')return tree; if(!tree||typeof tree!=='object')return ''; return [tree.props?.children].flat(Infinity).map(text).join(' '); }
@@ -27,16 +31,21 @@ const recoveryPath=harness('lib/auth/passwordRecoveryPath.ts',{'./safeRedirectPa
 const recoveryBoundaries={'@/lib/auth/passwordRecoveryPath':recoveryPath,'@/lib/auth/safeRedirectPath':safeRedirect};
 const business=harness('lib/website/businessDate.ts').exports;
 const customerDate=harness('packages/mobile-foundation/src/customerDate.ts').exports;
-const display=harness('lib/customerPortal/display.ts',{'../../packages/mobile-foundation/src/customerDate':customerDate}).exports;
+const customerDetails=harness('packages/mobile-foundation/src/customerDetails.ts').exports;
+const display=harness('lib/customerPortal/display.ts',{
+  '../../packages/mobile-foundation/src/customerDate':customerDate,
+  '../../packages/mobile-foundation/src/customerDetails':customerDetails,
+}).exports;
 const writes=harness('lib/customerPortal/writeResponse.ts').exports;
 const { NextResponse } = await import('next/server.js');
 const httpSafety=harness('lib/ops/httpSafety.ts',{}, {AbortSignal}).exports;
 const webBoundary=harness('lib/api/webBoundary.ts',{'next/server':{NextResponse},'../ops/httpSafety':httpSafety},{Headers,Response,TextDecoder,AbortSignal,URL}).exports;
 const memory=()=>{const map=new Map();return {map,getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}};
 const props={site:null,moveOutSites:[],userId:'test-user',latestUnreadNotificationId:'test-notification'};
+const NotificationReadButton = () => null;
 const portal=(response,storage=memory())=>harness('components/customer/CustomerPortalSelfService.tsx',{
  'next/navigation':{useRouter:()=>({refresh(){}})},'@/lib/website/businessDate':business,
- '@/lib/customerPortal/writeResponse':writes, '@/lib/ops/httpSafety':httpSafety
+ '@/lib/customerPortal/writeResponse':writes, '@/lib/ops/httpSafety':httpSafety, './NotificationReadButton':{default:NotificationReadButton},
 },{sessionStorage:storage,fetch:async()=>response});
 const ok=json=>({ok:true,json:async()=>json});
 test('recovery hides only account existence, never delivery and rate-limit failures',async()=>{
@@ -86,6 +95,7 @@ test('a timed-out move report keeps its intent and ignores a late response', asy
  const h = harness('components/customer/CustomerPortalSelfService.tsx', {
   'next/navigation': { useRouter: () => ({ refresh() { refreshes++ } }) },
   '@/lib/website/businessDate': business, '@/lib/customerPortal/writeResponse': writes, '@/lib/ops/httpSafety': httpSafety,
+  './NotificationReadButton':{default:NotificationReadButton},
  }, {
   sessionStorage: storage,
   AbortSignal: { timeout(ms) { assert.equal(ms, 20_000); const controller = new AbortController(); controllers.push(controller); return controller.signal; } },
@@ -160,8 +170,22 @@ test('pending and rejected writes are never completed',async()=>{
  assert.equal(writes.pendingCustomerWrite(await writes.readCustomerWriteResponse(ok({data:{ok:true,status:'accepted'}}))),false);
 });
 test('successful notification read removes unread banner',async()=>{
- const h=portal(ok({ok:true,queued:false}));await nodes(h.render(props)).find(n=>n.type==='button'&&text(n).includes('Markera som läst')).props.onClick();
- assert.equal(h.states[4].kind,'success');assert.equal(text(h.render(props)).includes('Senaste meddelandet är oläst.'),false);
+ const h=portal(ok({ok:true,queued:false}));
+ const buttonProps=nodes(h.render(props)).find(n=>n.type===NotificationReadButton).props;
+ const storage=memory(), requests=[];
+ const button=harness('components/customer/NotificationReadButton.tsx',{
+  '@/lib/customerPortal/writeResponse':writes, '@/lib/ops/httpSafety':httpSafety,
+ },{sessionStorage:storage,AbortController,AbortSignal,fetch:async(_,options)=>{
+  requests.push(JSON.parse(options.body));
+  return ok({ok:true,queued:false,receipt:{notificationIds:[requests.length===1?'wrong':props.latestUnreadNotificationId],readAt:'2026-12-08T10:00:00Z'}});
+ }});
+ const press=()=>nodes(button.render(buttonProps)).find(n=>n.type==='button').props.onClick();
+ await press();
+ assert.match(text(h.render(props)),/Senaste meddelandet är oläst/);
+ assert.match(text(button.render(buttonProps)),/Lässtatusen kunde inte bekräftas/);
+ await press();
+ assert.equal(requests[0].client_operation_id,requests[1].client_operation_id);
+ assert.equal(text(h.render(props)).includes('Senaste meddelandet är oläst.'),false);
 });
 test('recovery state expires on signout',async()=>{
  let callback;
@@ -170,7 +194,7 @@ test('recovery state expires on signout',async()=>{
 });
 test('profile password preserves input exactly',async()=>{
  let password;
- const h=harness('app/dashboard/profile/actions.ts',{'next/cache':{revalidatePath(){}},'next/navigation':{redirect:path=>{throw Error('REDIRECT '+path)}},'@/lib/supabase/server':{createSupabaseServerActionClient:async()=>({auth:{updateUser:async payload=>{password=payload.password;return {error:null}}}})},'@/lib/ops/client':{},'@/lib/customerPortal/service':{},'@/lib/customerPortal/apiErrors':{},'@/lib/supabase/service':{},'@/lib/auth/passwordPolicy':policy});
+ const h=harness('app/dashboard/profile/actions.ts',{'next/cache':{revalidatePath(){}},'next/navigation':{redirect:path=>{throw Error('REDIRECT '+path)}},'@/lib/supabase/server':{createSupabaseServerActionClient:async()=>({auth:{updateUser:async payload=>{password=payload.password;return {error:null}}}})},'@/lib/ops/client':{},'@/lib/customerPortal/profileChange':{},'@/lib/customerPortal/writeValidation':{},'@/lib/customerPortal/service':{},'@/lib/customerPortal/apiErrors':{},'@/lib/auth/passwordPolicy':policy});
  await assert.rejects(h.exports.updateCustomerPasswordAction({get:()=> ' Abcdef12! '}),/REDIRECT/);assert.equal(password,' Abcdef12! ');
 });
 test('invoice detail preserves opaque references containing percent signs',async()=>{
@@ -237,9 +261,9 @@ test('signup starts catalogue, checkout and Auth reads together and isolates the
     for (const read of Object.values(reads)) read.reject(new Error('Synthetic unavailable dependency'))
   }
   const tree = await page
-  assert.match(text(tree), /Vi kunde inte hämta aktuella elavtal/)
   assert.match(text(tree), /Checkout-länken kunde inte återställas/)
   const signup = nodes(tree).find(node => node.type === SignupFlow || node.type?.default === SignupFlow)
+  assert.match(signup.props.contractsLoadError, /Vi kunde inte hämta aktuella elavtal/)
   assert.equal(signup.props.authenticationRequired, true)
   assert.equal(signup.props.canSubmit, false)
 })
@@ -266,9 +290,11 @@ test('scheduled job routes accept Vercel bearer with or without an independent m
       const route = harness(`app/api/internal/${path}/route.ts`, {
         'next/server': { NextResponse },
         '@/lib/integrations/auth': auth,
+        '@/lib/ops/httpSafety': httpSafety,
         '@/lib/customerPortal/onboarding': { processPortalOnboardingJobs: work },
         '@/lib/customerPortal/authProfileSync': { processAuthProfileSyncJobs: work },
         '@/lib/website/submissionStore': { processWebsiteSubmissionReconciliationJobs: work },
+        '@/lib/website/checkoutStatusReadback': { processWebsiteStatusWebhookJobs: work },
         '@/lib/customerPortal/outbox': { processPortalWriteOutbox: work },
         '@/lib/webhooks/retry': { processOpsWebhookRetries: work },
         '@supabase/supabase-js': { createClient: () => ({ from() {
@@ -369,6 +395,7 @@ test('checkout writes one row, rejects expired links and schedules protected cle
   let cleanupError = null
   const store = harness('lib/website/checkoutContextStore.ts', {
     'node:crypto': nodeCrypto,
+    '@/lib/website/serverTokenSecret': {},
     '@supabase/supabase-js': {
       createClient: () => ({
         from(table) {
@@ -422,7 +449,79 @@ test('checkout writes one row, rejects expired links and schedules protected cle
   assert.equal(config.crons.find(job => job.path === path).schedule, '*/10 * * * *')
 })
 
+test('a persisted quote handoff survives lost responses and preserves an exact attempt binding', async t => {
+  const { PGlite } = await import('@electric-sql/pglite')
+  const db = new PGlite()
+  t.after(() => db.close())
+  const migration = name => fs.readFileSync(resolve(root, `supabase/migrations/${name}.sql`), 'utf8')
+  await db.exec(`create role anon; create role authenticated; create role service_role;
+    ${migration('20260718160000_website_checkout_contexts')}
+    ${migration('20261209203000_web_checkout_handoff_attempt')}`)
+  const old = { kid: 'initial-fixture', key: 'synthetic-initial-checkout-secret' }
+  const replacement = { kid: 'replacement-fixture', key: 'synthetic-rotated-checkout-secret' }
+  let active = old
+  let loseResponse = false
+  const store = harness('lib/website/checkoutContextStore.ts', {
+    'node:crypto': nodeCrypto,
+    '@/lib/website/serverTokenSecret': { websiteServerSigningKeyring(purpose) {
+      assert.equal(purpose, 'checkout-handoff')
+      return { active, verification: [active, old] }
+    } },
+    '@supabase/supabase-js': { createClient: () => ({
+      rpc(name, args) {
+        assert.equal(name, 'gridex_prepare_checkout_handoff')
+        return { abortSignal() { return this }, async single() {
+          const { rows } = await db.query(`select * from gridex_prepare_checkout_handoff($1,$2,$3,$4,$5)`, Object.values(args))
+          if (loseResponse) { loseResponse = false; return { data: null, error: { message: 'synthetic response lost' } } }
+          return { data: rows[0], error: null }
+        } }
+      },
+      from(table) {
+        assert.equal(table, 'website_checkout_contexts')
+        let where, value, cutoff
+        return { select() { return this }, eq(column, input) { where = column; value = input; return this },
+          gt(column, input) { assert.equal(column, 'expires_at'); cutoff = input; return this }, abortSignal() { return this },
+          async maybeSingle() {
+            assert.ok(['attempt_hash', 'token_hash'].includes(where))
+            const { rows } = await db.query(`select * from website_checkout_contexts where ${where}=$1 and expires_at>$2`, [value, cutoff])
+            return { data: rows[0] ?? null, error: null }
+          } }
+      },
+    }) },
+  }, { process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://synthetic.invalid', SUPABASE_SERVICE_ROLE_KEY: 'fixture' } } }).exports
+  const { rows } = await db.query(`select has_function_privilege('authenticated',
+    'public.gridex_prepare_checkout_handoff(text,uuid,text,text,jsonb)','execute') as allowed`)
+  assert.equal(rows[0].allowed, false)
+  const intent = { customerType: 'private', selectedOffer: 'offer-fixture', quoteAttemptId: '11111111-1111-4111-8111-111111111111',
+    consumptionProfile: { annual_kwh: 1200, monthly_kwh: 100 }, location: { postalCode: '11220', city: 'Testort', address: 'Testgatan 1' },
+    requestedStartMode: 'earliest_possible', requestedStartDate: null, resolutionToken: 'signed-area-fixture' }
+  const context = { customerType: 'private', selectedOffer: 'offer-fixture', pricingPreview: { pricing_token: 'first-signed-quote' }, quoteContext: {} }
+  const verification = { status: 'issued', pricingSnapshotReference: 'fixture', quoteReference: 'price-fixture', issuedAt: new Date().toISOString() }
+  const signal = new AbortController().signal
+  loseResponse = true
+  await assert.rejects(store.prepareWebsiteCheckoutHandoff(intent, context, verification, signal), /storage failed/)
+  const recovered = await store.readWebsiteCheckoutHandoff(intent, signal)
+  assert.match(recovered.token, /^[A-Za-z0-9_-]{43}$/)
+  assert.equal((await store.readWebsiteCheckoutContext(recovered.token)).pricingPreview.pricing_token, 'first-signed-quote')
+  active = replacement
+  const before = await Promise.all([context, { ...context, pricingPreview: { pricing_token: 'another-signed-quote' } }]
+    .map(input => store.prepareWebsiteCheckoutHandoff(intent, input, verification, signal)))
+  assert.ok(before.every(item => item.token === recovered.token && item.context.pricingPreview.pricing_token === 'first-signed-quote'))
+  for (const changed of [{ location: { ...intent.location, address: 'Testgatan 2' } }, { selectedOffer: 'other-offer' },
+    { consumptionProfile: { ...intent.consumptionProfile, annual_kwh: 1500 } }, { resolutionToken: 'different-proof' }]) {
+    assert.equal(await store.readWebsiteCheckoutHandoff({ ...intent, ...changed }, signal), null)
+  }
+  const saved = (await db.query('select token_hash from website_checkout_contexts')).rows
+  assert.deepEqual(saved, [{ token_hash: nodeCrypto.createHash('sha256').update(recovered.token).digest('hex') }])
+  await db.exec("update public.website_checkout_contexts set created_at=now()-interval '2 days', expires_at=now()-interval '1 day'")
+  assert.equal(await store.readWebsiteCheckoutHandoff(intent, signal), null)
+  const fresh = await store.prepareWebsiteCheckoutHandoff(intent, context, verification, signal)
+  assert.notEqual(fresh.token, recovered.token)
+  assert.equal(await store.readWebsiteCheckoutContext(recovered.token), null)
+})
+
 test('checkout handoff retries an OPS-verified quote without a separate snapshot write', async () => {
+  const offer = { offer_reference: 'offer_fixture', price_options: [] }
   const quote = {
     version: 5,
     quote_attempt_id: '33333333-3333-4333-8333-333333333333',
@@ -452,6 +551,7 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   const entirePricingToken = 'signed.' + 'x'.repeat(17_000)
   let opsValid = true
   let writeFailed = true
+  let cachedHandoff = null
   const stored = []
   const boundaries = {
     'next/server': { NextResponse },
@@ -459,7 +559,7 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
     '@/lib/website/checkoutAddress': harness('lib/website/checkoutAddress.ts').exports,
     '@/lib/security/rateLimit': { checkRateLimit: async () => ({ allowed: true }), clientIpFromHeaders: () => '192.0.2.1' },
     '@/lib/ops/client': {
-      fetchOpsPublicContractsSnapshot: async () => ({ contracts: [{ offer_reference: 'offer_fixture' }] }),
+      fetchOpsPublicContractsSnapshot: async () => ({ contracts: [offer] }),
       fetchOpsWebsiteEnergyArea: async () => {
         areaReads++
         return {
@@ -486,6 +586,7 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
       parseWebsiteCustomerType: () => 'private',
     },
     '@/lib/website/publicContractDisplay': { buildPublicContractDisplay: () => ({ onlineReady: true }) },
+    '@/lib/website/priceOptionTerms': harness('lib/website/priceOptionTerms.ts').exports,
     '@/lib/website/checkoutPolicy': { matchesGridexWebsiteCheckoutPolicy: () => true },
     '@/lib/website/energyAreaToken': {
       verifyWebsiteEnergyAreaToken: ({ token }) => ({ ok: true, payload: token === 'renewed-area' ? renewedArea : area }),
@@ -505,6 +606,8 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
       markWebsitePricingSnapshotValidated: async () => { snapshotWrites++; throw Error('Synthetic audit store outage') },
     },
     '@/lib/website/checkoutContextStore': {
+      readWebsiteCheckoutHandoff: async intent => intent.location.address === 'a'.repeat(180) ? cachedHandoff : null,
+      prepareWebsiteCheckoutHandoff: async () => null,
       createWebsiteCheckoutContext: async (context, receipt) => {
         if (writeFailed) throw Error('Synthetic context store outage')
         stored.push({ context, receipt })
@@ -520,9 +623,11 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
     },
   }
   boundaries['@/lib/website/canonicalQuoteValidation'] = harness('lib/website/canonicalQuoteValidation.ts', boundaries).exports
-  const route = harness('app/api/checkout/context/route.ts', boundaries, { Headers, console: { error() {} } }).exports
-  boundaries['@/lib/observability/apiPerformance'] = { observeApiOperation: (_name, operation) => operation() }
+  boundaries['@/lib/website/checkoutHandoffContext'] = harness('lib/website/checkoutHandoffContext.ts', boundaries).exports
+  boundaries['@/lib/observability/apiPerformance'] = { observeApiOperation: (_name, operation) => operation(), observeCheckoutStep: (_name, operation) => operation() }
+  const route = harness('app/api/checkout/context/route.ts', boundaries, { Headers, AbortSignal, console: { error() {} } }).exports
   boundaries['@/lib/ops/errors'] = { opsRetryAfterHeaders: () => ({}) }
+  boundaries['@/lib/website/checkoutRateLimit'] = harness('lib/website/checkoutRateLimit.ts', {}).exports
   const validation = harness('app/api/checkout/quote/validate/route.ts', {
     ...boundaries,
     '@/lib/website/canonicalQuoteValidation': {
@@ -554,6 +659,12 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   assert.equal(stored[0].receipt.quoteReference, quote.ops_quote_reference)
   assert.equal(stored[0].receipt.status, 'valid')
   assert.ok(Number.isFinite(Date.parse(stored[0].receipt.validatedAt)))
+  cachedHandoff = { token: 'already-saved-token', context: { pricingPreview: {
+    pricing_token: entirePricingToken, pricing_snapshot_reference: quote.pricing_snapshot_reference, kwh: 100,
+  } } }
+  assert.deepEqual(await (await submit()).json(), { checkout_token: 'already-saved-token' })
+  assert.equal(checks, 2)
+  cachedHandoff = null
   opsValid = false
   assert.equal((await submit()).status, 409)
   assert.equal(stored.length, 1)
@@ -580,6 +691,7 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
     resolutionToken: quoteContext.resolution_token,
     currentResolutionToken,
     pricingToken: entirePricingToken,
+    contract: offer,
     requestedStartMode: 'earliest_possible',
     location: { postalCode: quoteContext.postal_code, city: quoteContext.city, address: quoteContext.address },
   }, { signal: new AbortController().signal, audit: 'checkout-context' })
@@ -592,6 +704,23 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   renewedArea.price_area_code = 'SE4'
   assert.deepEqual(JSON.stringify(await validate(quoteContext.current_resolution_token)), JSON.stringify({ ok: false, reason: 'area_changed' }))
   assert.equal(areaReads, 1)
+
+  renewedArea.price_area_code = 'SE3'
+  const originalTerms = { binding_months: 0, auto_renew_enabled: false, renewal_term_months: null }
+  offer.binding_period_months = 12
+  offer.automatic_renewal = true
+  offer.price_options = [{ price_option_reference: quote.price_option_reference, ...originalTerms }]
+  const checksBeforeConflict = checks
+  const conflict = await validate(quoteContext.current_resolution_token)
+  assert.equal(conflict.reason, 'price_option_terms_unverified')
+  assert.equal(checks, checksBeforeConflict)
+
+  quote.price_option_terms = originalTerms
+  const historic = await validate(quoteContext.current_resolution_token)
+  assert.equal(historic.ok, true)
+  assert.deepEqual(historic.value.quote.price_option_terms, originalTerms)
+  opsValid = false
+  assert.equal((await validate(quoteContext.current_resolution_token)).ok, false)
 })
 
 test('submission preparation and atomic lock use three operations and preserve accepted retries', async () => {
@@ -623,6 +752,7 @@ test('submission preparation and atomic lock use three operations and preserve a
     return api
   }
   const store = harness('lib/website/submissionStore.ts', {
+    '@/lib/ops/httpSafety': httpSafety,
     'node:crypto': nodeCrypto,
     '@supabase/supabase-js': { createClient: () => ({ from: () => table }) },
   }, { process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://synthetic.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic' } } }).exports
@@ -674,6 +804,7 @@ test('onboarding cron reports each outcome after the independent queue branches 
   const budgets = []
   const route = harness('app/api/internal/customer-portal/onboarding/process/route.ts', {
     '@/lib/integrations/auth': cronAuth,
+    '@/lib/ops/httpSafety': httpSafety,
     'next/server': { NextResponse },
     '@/lib/customerPortal/onboarding': {
       processPortalOnboardingJobs: async (_, signal) => {
@@ -692,7 +823,15 @@ test('onboarding cron reports each outcome after the independent queue branches 
     '@/lib/website/submissionStore': {
       processWebsiteSubmissionReconciliationJobs: async (_, signal) => {
         calls.push('submissions')
+        assert.equal(signal.aborted, true)
+        return new Promise(() => {})
+      },
+    },
+    '@/lib/website/checkoutStatusReadback': {
+      processWebsiteStatusWebhookJobs: async (_, signal) => {
+        calls.push('applicationEvents')
         signal.throwIfAborted()
+        return { processed: 1, completed: 1, failed: 0 }
       },
     },
   }, {
@@ -712,8 +851,8 @@ test('onboarding cron reports each outcome after the independent queue branches 
   const marker = Symbol('pending')
   try {
     assert.equal(await Promise.race([result, Promise.resolve(marker)]), marker)
-    assert.deepEqual(calls, ['onboarding', 'profiles', 'submissions'])
-    assert.deepEqual(budgets, [45_000, 45_000, 45_000])
+    assert.deepEqual(calls, ['onboarding', 'profiles', 'submissions', 'applicationEvents'])
+    assert.deepEqual(budgets, [45_000, 45_000, 45_000, 45_000])
   } finally {
     pending.resolve({ processed: 1, completed: 1, pending: 0, failed: 0 })
   }
@@ -722,10 +861,193 @@ test('onboarding cron reports each outcome after the independent queue branches 
   assert.equal(response.headers.get('Cache-Control'), 'private, no-store')
   assert.deepEqual(await response.json(), {
     ok: false,
+    run_status: 'failed',
+    failed_jobs: 0,
     onboarding: { processed: 1, completed: 1, pending: 0, failed: 0 },
     profiles: { error: 'branch_failed' },
     submissions: { error: 'branch_timeout' },
+    applicationEvents: { processed: 1, completed: 1, failed: 0 },
   })
+})
+
+test('onboarding cron reports a partial run when a branch records failed jobs', async () => {
+  const route = harness('app/api/internal/customer-portal/onboarding/process/route.ts', {
+    '@/lib/integrations/auth': cronAuth,
+    '@/lib/ops/httpSafety': httpSafety,
+    'next/server': { NextResponse },
+    '@/lib/customerPortal/onboarding': { processPortalOnboardingJobs: async () => ({ processed: 4, completed: 1, pending: 2, failed: 1 }) },
+    '@/lib/customerPortal/authProfileSync': { processAuthProfileSyncJobs: async () => ({ processed: 2, completed: 0, failed: 2 }) },
+    '@/lib/website/submissionStore': { processWebsiteSubmissionReconciliationJobs: async () => ({ processed: 1, completed: 1, failed: 0 }) },
+    '@/lib/website/checkoutStatusReadback': { processWebsiteStatusWebhookJobs: async () => ({ processed: 0, completed: 0, failed: 0 }) },
+  }, { process: { env: { CRON_SECRET: 'synthetic-cron-secret' } }, AbortSignal }).exports
+  const response = await route.GET(new Request('https://example.invalid/cron', { headers: { authorization: 'Bearer synthetic-cron-secret' } }))
+  assert.equal(response.status, 503)
+  const body = await response.json()
+  assert.equal(body.ok, false)
+  assert.equal(body.run_status, 'partial')
+  assert.equal(body.failed_jobs, 3)
+  assert.equal(body.onboarding.pending, 2)
+  assert.equal(body.submissions.completed, 1)
+})
+
+test('a signed checkout webhook durably queues a readback and applies only the matching canonical signature', async () => {
+  const { PGlite } = await import('@electric-sql/pglite')
+  const db = new PGlite()
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role;
+      create table ops_webhook_events (id text primary key, event_type text, organization_reference text, signature_valid boolean, payload jsonb, status text);
+      create table website_application_submissions (submission_attempt_id uuid primary key, ops_application_number text, ops_application_reference text,
+        ops_customer_number text, ops_status_source_updated_at timestamptz, ops_status_snapshot jsonb, status text, signed_at timestamptz,
+        signature_snapshot_sha256 text, updated_at timestamptz);
+    `)
+    await db.exec(fs.readFileSync(resolve(root, 'supabase/migrations/20261209220000_web_checkout_status_readback.sql'), 'utf8'))
+    const attempt = '11111111-1111-4111-8111-111111111111'
+    await db.query("insert into website_application_submissions values ($1, 'APPLICATION-1', 'attempt_reference', 'CUSTOMER-1', null, null, 'submitting')", [attempt])
+    const signedPayload = { aggregate: { type: 'website_customer_application', reference: 'attempt_reference' }, data: { application_number: 'APPLICATION-1', status: 'completed' } }
+    const event = async (id, payload, signature = true) => db.query(`insert into ops_webhook_events (id, event_type, organization_reference, signature_valid, payload, status)
+      values ($1, 'customer_application.status_changed', 'synthetic-org', $2, $3, 'processed')`, [id, signature, JSON.stringify(payload)])
+    await event('webhook-id', signedPayload)
+    await event('unsigned-id', signedPayload, false)
+    await event('no-application-id', { ...signedPayload, data: { application_number: null, status: 'completed' } })
+    const state = async (id = 'webhook-id') => (await db.query('select checkout_readback_state, checkout_readback_attempts, checkout_readback_result from ops_webhook_events where id = $1', [id])).rows[0]
+    assert.equal((await state()).checkout_readback_state, 'pending')
+    assert.equal((await state('unsigned-id')).checkout_readback_state, null)
+    assert.equal((await state('no-application-id')).checkout_readback_state, 'manual_review')
+    const identifiers = /^[a-z_]+$/
+    class Query {
+      filter = []
+      constructor(table) { this.table = table }
+      select(fields) { this.fields = fields; return this }
+      update(patch) { this.patch = patch; return this }
+      eq(field, value) { this.filter.push([field, '=', value]); return this }
+      lte(field, value) { this.filter.push([field, '<=', value]); return this }
+      in(field, values) { this.filter.push([field, 'in', values]); return this }
+      order() { return this }
+      limit(count) { this.count = count; return this }
+      returns() { return this }
+      maybeSingle() { this.single = true; return this }
+      async run() {
+        const parameters = []
+        const bind = value => `$${parameters.push(value)}`
+        const checked = field => { assert.match(field, identifiers); return field }
+        const patch = this.patch && Object.entries(this.patch).map(([field, value]) => `${checked(field)}=${bind(value)}`).join(', ')
+        const where = this.filter.map(([field, op, value]) => `${checked(field)} ${op} ${op === 'in' ? `(${value.map(bind).join(', ')})` : bind(value)}`).join(' and ')
+        const rows = (await db.query(patch ? `update ${checked(this.table)} set ${patch} where ${where} returning ${this.fields}` :
+          `select ${this.fields} from ${checked(this.table)} where ${where} limit ${this.count}`, parameters)).rows
+        for (const row of rows) if (row.checkout_readback_at instanceof Date) row.checkout_readback_at = row.checkout_readback_at.toISOString()
+        return { data: this.single ? rows[0] ?? null : rows, error: null }
+      }
+      then(resolve, reject) { return this.run().then(resolve, reject) }
+    }
+    // Use an exact millisecond lease in the test adapter, matching the JSON
+    // string supplied by PostgREST to the real worker.
+    await db.exec("update ops_webhook_events set checkout_readback_at = date_trunc('milliseconds', checkout_readback_at) where checkout_readback_at is not null")
+    let ready = false, reads = 0
+    const sourceTime = '2026-12-08T14:00:00Z'
+    const sha = 'e'.repeat(64)
+    const worker = harness('lib/website/checkoutStatusReadback.ts', {
+      '@/lib/supabase/service': { scopedSupabaseService: () => ({ from: name => new Query(name), rpc: async (name, args) => {
+        assert.equal(name, 'gridex_confirm_checkout_status_readback')
+        const result = await db.query('select gridex_confirm_checkout_status_readback($1,$2,$3) as confirmed', [args.p_attempt, args.p_application_number, args.p_source_time])
+        return { data: result.rows[0].confirmed, error: null }
+      } }) },
+      '@/lib/ops/client': {
+        getVerifiedOpsIntegrationContext: async () => ({ organization_reference: 'synthetic-org' }),
+        fetchOpsWebsiteApplicationStatus: async (number, options) => {
+          assert.equal(number, 'APPLICATION-1')
+          assert.equal(options.includeWebhookDiagnostics, false)
+          options.signal.throwIfAborted()
+          reads++
+          if (!ready) throw Error('Synthetic transport interruption')
+          return { application_number: number, status: 'accepted', stage: 'canonical_data_committed', contract_status: 'signed',
+            customer_number: 'CUSTOMER-1', updated_at: sourceTime, supplier_switch_status: 'not_created', raw: {
+              application_number: number, status: 'accepted', stage: 'canonical_data_committed', contract_status: 'signed', customer_number: 'CUSTOMER-1',
+              checkout: { thank_you_ready: true, page_state: 'success' }, signed_at: sourceTime, signature_snapshot_sha256: sha,
+            } }
+        },
+      },
+      './submissionStore': { syncWebsiteSubmissionStatus: async data => {
+        assert.equal(data.opsApplicationNumber, 'APPLICATION-1')
+        return (await db.query(`update website_application_submissions set ops_status_snapshot=$1, ops_status_source_updated_at=$2
+          where submission_attempt_id=$3 and (ops_status_source_updated_at is null or ops_status_source_updated_at < $2)`,
+        [JSON.stringify(data.snapshot), data.sourceUpdatedAt, attempt])).affectedRows === 1
+      } },
+    }, { AbortSignal }).exports
+    assert.equal((await worker.processWebsiteStatusWebhookJobs()).failed, 1)
+    assert.equal((await state()).checkout_readback_state, 'retry')
+    await db.exec("update ops_webhook_events set checkout_readback_at = date_trunc('milliseconds', now() - interval '1 minute') where id='webhook-id'")
+    ready = true
+    const outcomes = await Promise.all([worker.processWebsiteStatusWebhookJobs(), worker.processWebsiteStatusWebhookJobs()])
+    assert.equal(outcomes.reduce((total, result) => total + result.completed, 0), 1)
+    assert.equal(reads, 2)
+    assert.deepEqual(await state(), { checkout_readback_attempts: 2, checkout_readback_state: 'status_applied', checkout_readback_result: 'signature_confirmed' })
+    assert.deepEqual((await db.query('select status, signature_snapshot_sha256 from website_application_submissions')).rows[0], { status: 'accepted', signature_snapshot_sha256: sha })
+    await db.exec("update ops_webhook_events set status='processed' where id='webhook-id'")
+    assert.equal((await state()).checkout_readback_state, 'status_applied')
+    assert.equal((await db.query('select gridex_confirm_checkout_status_readback($1,$2,$3) as confirmed', [attempt, 'OTHER-APPLICATION', sourceTime])).rows[0].confirmed, false)
+  } finally { await db.close() }
+})
+
+test('admin health keeps release verification and last successful per-flow observations separate through recovery', async () => {
+  const { PGlite } = await import('@electric-sql/pglite')
+  const db = new PGlite()
+  try {
+    await db.exec('create role anon; create role authenticated; create role service_role;')
+    await db.exec(fs.readFileSync(resolve(root, 'supabase/migrations/20261209221000_web_ops_health_observations.sql'), 'utf8'))
+    const manifest = JSON.parse(fs.readFileSync(resolve(root, 'docs/openapi/release-manifest.json'), 'utf8'))
+    const release = JSON.parse(fs.readFileSync(resolve(root, 'docs/openapi/verification-status.json'), 'utf8'))
+    let readinessOk = false, readsAvailable = true, isAdmin = true, checkedAt = '2026-12-08T12:00:00Z'
+    let observedKey
+    const createHandler = () => harness('app/api/internal/integrations/gridex/health/route.ts', {
+      'next/server': { NextResponse }, 'node:crypto': nodeCrypto,
+      '@/lib/admin/getAdminContext': { getAdminContext: async () => ({ userId: 'fixture-id', permissions: [], isAdmin }) },
+      '@/lib/ops/client': {
+        getVerifiedOpsIntegrationContext: async () => ({ organization_reference: 'synthetic-org', api_client_reference: 'synthetic-client',
+          contract_version: 'synthetic-runtime-version', raw: {}, capabilities: { website_checkout_ready: readinessOk } }),
+        isOpsError: () => false,
+        fetchOpsPublicContractDiagnostics: async () => { if (!readinessOk) throw Error('Private upstream detail'); return { items: [] } },
+      },
+      '@/lib/ops/contract': { GRIDEX_WEBSITE_API_CONTRACT_VERSION: 'synthetic-runtime-version' },
+      '@/lib/ops/config': { getGridexConfigurationStatus: () => ({}), getGridexDeploymentMetadata: () => ({ deploymentId: 'fixture-release' }) },
+      '@/lib/website/publicContractFeed': { loadWebsitePublicContractFeed: async () => ({ contracts: [{ price_options: [{}] }], blockedContracts: [],
+        snapshot: { contracts: [{}], blocked_contracts: [], stale: false } }) },
+      '@/lib/website/publicContractSnapshotStore': { inspectWebsitePublicContractSnapshotStore: async () => ({ available: true }) },
+      '@/lib/supabase/service': { scopedSupabaseService: () => ({ rpc: (name, args) => ({ returns: async () => {
+        assert.equal(name, 'gridex_record_ops_health_observations')
+        if (!readsAvailable) throw Error('private database failure')
+        observedKey = args.p_deployment_key
+        const { rows } = await db.query('select * from gridex_record_ops_health_observations($1,$2,$3)',
+          [args.p_deployment_key, args.p_observed_at, JSON.stringify(args.p_flows)])
+        return { data: rows }
+      } }) }) },
+      '@/docs/openapi/release-manifest.json': { default: manifest },
+      '@/docs/openapi/verification-status.json': { default: release },
+    }, { URL, AbortSignal, process: { env: { VERCEL_ENV: 'preview' } }, Date: class extends Date { constructor() { super(checkedAt) } } }).exports.GET
+    const req = new Request('https://example.invalid/health?force_refresh=true')
+    const first = await (await createHandler()(req)).json()
+    assert.equal(first.ok, false)
+    assert.equal(first.last.successful_call_at, null)
+    assert.equal(Date.parse(first.last.failed_call_at), Date.parse(checkedAt))
+    assert.equal(first.website_contract.checksum_matches, null)
+    assert.equal(first.website_contract.verified_at_release, release.verified_at)
+    assert.equal(first.history.flows.find(flow => flow.flow === 'catalogue').ready, true)
+    assert.equal(first.history.flows.find(flow => flow.flow === 'diagnostics').ready, false)
+    assert.doesNotMatch(JSON.stringify(first), /Private upstream detail/)
+    readinessOk = true
+    checkedAt = '2026-12-08T12:05:00Z'
+    const recovered = await (await createHandler()(req)).json()
+    assert.equal(recovered.ok, true)
+    assert.equal(Date.parse(recovered.last.successful_call_at), Date.parse(checkedAt))
+    assert.equal(recovered.last.failed_call_at, first.last.failed_call_at)
+    const stale = await db.query('select * from gridex_record_ops_health_observations($1,$2,$3) where flow = $4',
+      [observedKey, '2026-12-08T12:02:00Z', JSON.stringify({ overall: false }), 'overall'])
+    assert.equal(stale.rows[0].ready, true)
+    readsAvailable = false
+    assert.equal((await (await createHandler()(req)).json()).history.available, false)
+    isAdmin = false
+    assert.equal((await createHandler()(req)).status, 403)
+  } finally { await db.close() }
 })
 
 test('rate-limit cleanup is an independent protected cron with its own result', async () => {

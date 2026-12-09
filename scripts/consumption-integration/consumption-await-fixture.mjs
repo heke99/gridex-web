@@ -6,9 +6,9 @@ const deadline=Date.now()+95*60*1000;let errors=0;
 while(Date.now()<deadline){
  try{
   const artifacts=api(`repos/${repository}/actions/runs/${run}/artifacts`).artifacts;
-  if(artifacts.some(a=>a.name==='ios-encrypted-customer-fixture'&&!a.expired)){await awaitArtifact('ios-encrypted-customer-fixture',process.argv[2]);process.exit(0);}
+  if(artifacts.some(a=>a.name==='consumption-ios-encrypted-fixture'&&!a.expired)){await awaitArtifact('consumption-ios-encrypted-fixture',process.argv[2]);process.exit(0);}
   const jobs=api(`repos/${repository}/actions/runs/${run}/jobs`).jobs;
-  if(jobs.some(j=>j.name==='customer-stack'&&j.status==='completed'))throw Error('BACKEND_TERMINAL');
+  if(jobs.some(j=>['customer-stack','consumption-qualification / customer-stack'].includes(j.name)&&j.status==='completed'))throw Error('BACKEND_TERMINAL');
   errors=0;
  }catch(error){if(error.message==='BACKEND_TERMINAL')throw Error('Paired backend finished before its encrypted fixture was ready');if(++errors>2)throw Error('Paired producer metadata unavailable');}
  await new Promise(r=>setTimeout(r,10000));

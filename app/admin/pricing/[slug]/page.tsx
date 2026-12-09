@@ -317,12 +317,12 @@ export default async function AdminPricingContractPage({
 
       <div className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl border border-gray-800 bg-gray-950 p-5">
-          <div className="text-sm font-semibold text-white">LIVE-versioner</div>
+          <div className="text-sm font-semibold text-white">Aktiva lokala versioner</div>
           <div className="mt-2 text-2xl font-bold text-emerald-300">
             {liveCount}
           </div>
           <p className="mt-1 text-xs text-gray-500">
-            Versioner som är publicerade och giltiga nu.
+            Lokalt publicerade versioner som gäller nu.
           </p>
         </div>
 
@@ -350,10 +350,9 @@ export default async function AdminPricingContractPage({
       <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="text-lg font-semibold">Publiceringsstatus</div>
+            <div className="text-lg font-semibold">Lokal publiceringsstatus</div>
             <p className="mt-1 text-sm text-gray-400">
-              Endast publicerade versioner med valid_from ≤ nu är LIVE.
-              Schemalagda versioner är publicerade men blir LIVE först på datumet.
+              En publicerad version blir aktiv i det lokala prisregistret från sitt startdatum.
             </p>
           </div>
 
@@ -366,15 +365,14 @@ export default async function AdminPricingContractPage({
 
             {activePublished && classify(nowIso, activePublished) === 'LIVE' && (
               <span className="text-sm text-emerald-300">
-                LIVE publicerad (fr.o.m. {fmtWhen(activePublished.valid_from)})
+                Aktiv lokalt från {fmtWhen(activePublished.valid_from)}
               </span>
             )}
 
             {activePublished &&
               classify(nowIso, activePublished) === 'SCHEDULED' && (
                 <span className="text-sm text-cyan-200">
-                  Schemalagd publicering (blir LIVE:{' '}
-                  {fmtWhen(activePublished.valid_from)})
+                  Schemalagd lokalt från {fmtWhen(activePublished.valid_from)}
                 </span>
               )}
           </div>
@@ -496,7 +494,7 @@ export default async function AdminPricingContractPage({
                       )}
                       {state === 'LIVE' && (
                         <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-200">
-                          LIVE
+                          Aktiv lokalt
                         </span>
                       )}
                       {state === 'SCHEDULED' && (
@@ -819,11 +817,10 @@ export default async function AdminPricingContractPage({
       </div>
 
       <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-        <div className="text-lg font-semibold">5) Publicera</div>
+        <div className="text-lg font-semibold">5) Publicera lokalt</div>
         <p className="mt-1 text-sm text-gray-400">
-          Publicera vald version. Detta avpublicerar automatiskt andra versioner
-          för samma avtal. Om valid_from ligger i framtiden blir den schemalagd
-          tills datumet.
+          Publiceringen byter version i det lokala prisregistret för avtalet.
+          En version med framtida startdatum schemaläggs till det datumet.
         </p>
 
         <form
@@ -849,7 +846,7 @@ export default async function AdminPricingContractPage({
             disabled={!canPublish || !previewVersionId}
             className="h-11 rounded-xl bg-white px-4 text-sm font-semibold text-black hover:bg-white/90 disabled:opacity-60"
           >
-            Publicera vald version
+            Publicera vald version lokalt
           </button>
         </form>
       </div>

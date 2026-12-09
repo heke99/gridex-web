@@ -1,22 +1,22 @@
+import { withMobileFeature } from './configRuntime';
 import {accountWriteHandler,type AccountWriteKind} from './accountWrites';
 import {authenticateMobile,mobileIdentity} from './customerRuntime';
-import {submitOpsCustomerProfileUpdate,markOpsCustomerNotificationsRead,fetchOpsCustomerResource} from '@/lib/ops/client';
-import {extraRows} from './customerExtras';
-export function accountMutation(kind:AccountWriteKind){return accountWriteHandler({
+import {markOpsCustomerNotificationsRead} from '@/lib/ops/client';
+import { submitCustomerProfileChange } from '@/lib/customerPortal/profileChange';
+import { isLocalCustomerMessage, readLocalCustomerMessage } from '@/lib/customerPortal/customerMessages';
+export function accountMutation(kind:AccountWriteKind){return withMobileFeature(kind === 'phone' ? 'profile' : 'inbox', accountWriteHandler({
  enabled:()=>process.env.GRIDEX_MOBILE_API_ENABLED==='true',authenticate:authenticateMobile,
  submit:async(subject,token,input,key)=>{
+  if ('reference' in input && isLocalCustomerMessage(input.reference)) {
+   return {accepted:true,reference:input.reference,readAt:await readLocalCustomerMessage(subject,input.reference)};
+  }
   const identity=await mobileIdentity(subject,token);
   if('phone'in input){
-   const result=await submitOpsCustomerProfileUpdate({identity,idempotencyKey:key,profile:{phone:input.phone},metadata:{source:'gridex_mobile'}});
+   const {result,projectionPending}=await submitCustomerProfileChange({identity,idempotencyKey:key,profile:{phone:input.phone},metadata:{source:'gridex_mobile'}});
    if(result.status!=='accepted'||result.data?.profile_updated!==true)throw Error('Update not confirmed');
-   return {accepted:true};
+   return {accepted:true,...(projectionPending && {projectionPending:true})};
   }
-  await markOpsCustomerNotificationsRead(identity,{notificationIds:[input.reference],operationId:key});
-  // A malformed success or a failed read-after-write stays uncertain, preserving retry identity.
-  const rows=extraRows('notifications',await fetchOpsCustomerResource(identity,'notifications'));
-  const matched=rows.filter(row=>row.reference===input.reference);
-  const readAt=matched[0]?.readAt;
-  if(matched.length!==1||matched[0].status!=='read'||typeof readAt!=='string'||!Number.isFinite(Date.parse(readAt)))throw Error('Read not confirmed');
-  return {accepted:true,readAt};
+  const {readAt}=await markOpsCustomerNotificationsRead(identity,{notificationIds:[input.reference],operationId:key});
+  return {accepted:true,reference:input.reference,readAt};
  }
-},kind);}
+},kind));}

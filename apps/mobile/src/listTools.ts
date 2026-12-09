@@ -1,4 +1,5 @@
 import type {CustomerRow,Resource} from './customerData';
+import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 const searchFields: Partial<Record<Resource, string[]>> = {
  invoices: ['number'],
  support: ['title', 'description'],
@@ -25,11 +26,16 @@ export function visibleCustomerRows(resource: Resource, rows: CustomerRow[], que
  };
  const sortDate = resource === 'invoices' ? (row: CustomerRow) => timestamp(row, 'dueDate')
   : resource === 'support' ? (row: CustomerRow) => timestamp(row, 'updatedAt') ?? timestamp(row, 'createdAt')
-  : resource === 'contracts' ? (row: CustomerRow) => timestamp(row, 'startDate')
+  : resource === 'contracts' ? (row: CustomerRow) => timestamp(row, 'actualStartDate') ?? timestamp(row, 'confirmedStartDate') ?? timestamp(row, 'startDate')
   : null;
  if (!sortDate) return visible;
  const direction = resource === 'invoices' ? 1 : -1;
  return visible.sort((first, second) => {
+  if (resource === 'contracts') {
+   const rank = (row: CustomerRow) => row.lifecycle === 'current' ? 0 : row.lifecycle === 'upcoming' ? 1 : row.lifecycle === 'ended' ? 3 : 2;
+   const group = rank(first) - rank(second);
+   if (group) return group;
+  }
   const a = sortDate(first), b = sortDate(second);
   if (a === null) return b === null ? 0 : 1;
   if (b === null) return -1;
@@ -41,7 +47,6 @@ export function loadedSummary(resource:Resource,rows:CustomerRow[]){
  return {count:rows.length,label:resource==='invoices'?'hämtade fakturor':resource==='support'?'hämtade ärenden':'hämtade poster',statuses:[...statuses].sort(([a],[b])=>a.localeCompare(b,'sv-SE'))};
 }
 export function calendarDate(value:unknown){
- if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return 'Uppgift saknas';
- const d=new Date(`${value}T12:00:00Z`);if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==value)return 'Uppgift saknas';
- return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',year:'numeric',month:'long',day:'numeric'}).format(d);
+ const date = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(value) ? formatCustomerDate(value, true) : '—';
+ return date === '—' ? 'Uppgift saknas' : date;
 }

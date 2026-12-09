@@ -1,4 +1,5 @@
 import type { InvoiceDetail, SupportDetail } from '../../../packages/mobile-foundation/src/customerDetails';
+import type { CustomerRow } from './customerData';
 type Row = Record<string, unknown>;
 const object = (v: unknown): Row => { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Invalid detail'); return v as Row; };
 const string = (r: Row, k: string): string => { if (typeof r[k] !== 'string' || !r[k]) throw new Error('Invalid string'); return r[k] as string; };
@@ -9,9 +10,23 @@ const item = (body: unknown, key: string): Row => { const rows = array(object(ob
 
 export function parseInvoiceDetail(body: unknown, expected: string): InvoiceDetail {
   const r = item(body, 'invoiceDetail'); if (string(r, 'reference') !== expected) throw new Error('Wrong invoice');
-  return { reference: expected, number: text(r, 'number'), status: text(r, 'status'), currency: text(r, 'currency'), amount: number(r, 'amount'), dueDate: text(r, 'dueDate'), paidAt: r.paidAt === undefined ? null : text(r, 'paidAt'), issuedAt: text(r, 'issuedAt'), periodStart: text(r, 'periodStart'), periodEnd: text(r, 'periodEnd'),
+  return { reference: expected, number: text(r, 'number'), status: text(r, 'status'), currency: text(r, 'currency'), amount: number(r, 'amount'),
+    amountExVat: r.amountExVat === undefined ? null : number(r, 'amountExVat'), vatAmount: r.vatAmount === undefined ? null : number(r, 'vatAmount'),
+    dueDate: text(r, 'dueDate'), paidAt: r.paidAt === undefined ? null : text(r, 'paidAt'), issuedAt: text(r, 'issuedAt'), periodStart: text(r, 'periodStart'), periodEnd: text(r, 'periodEnd'),
     lines: array(r, 'lines').map(value => { const line = object(value); return { reference: string(line, 'reference'), description: text(line, 'description'), quantity: number(line, 'quantity'), unitPrice: number(line, 'unitPrice'), amountExVat: number(line, 'amountExVat'), vatAmount: number(line, 'vatAmount'), amountIncVat: number(line, 'amountIncVat') }; }),
     documents: array(r, 'documents').map(value => { const doc = object(value); if (typeof doc.available !== 'boolean') throw new Error('Invalid document'); return { reference: string(doc, 'reference'), title: text(doc, 'title'), type: text(doc, 'type'), available: doc.available }; }),
+  };
+}
+
+export function invoiceDetailListRow(invoice: InvoiceDetail, previous: CustomerRow): CustomerRow {
+  return {
+    reference: invoice.reference,
+    number: invoice.number,
+    status: invoice.status,
+    currency: invoice.currency,
+    dueDate: invoice.dueDate,
+    amount: invoice.amount,
+    paidAt: invoice.paidAt ?? (invoice.status === previous.status ? previous.paidAt : null) ?? null,
   };
 }
 export function parseSupportDetail(body: unknown, expected: string): SupportDetail {
@@ -41,8 +56,8 @@ export function parseSupportMessage(value: unknown): SupportDetail['messages'][n
   if (!/^[A-Za-z0-9_-]{1,240}$/.test(reference)) throw new Error('Invalid message reference');
   return { reference, author, kind, body, createdAt: text(m, 'createdAt') };
 }
-export function parseDocumentLink(body: unknown, expected: string, key: 'invoiceDocument' | 'customerDocument' = 'invoiceDocument'): string {
-  const r = item(body, key); if (string(r, 'reference') !== expected) throw new Error('Wrong document');
+export function parseDocumentLink(body: unknown, expected: string, key: 'invoiceDocument' | 'customerDocument' = 'invoiceDocument', version?: string): string {
+  const r = item(body, key); if (string(r, 'reference') !== expected || (version !== undefined && r.version !== version)) throw new Error('Wrong document');
   const url = new URL(string(r, 'url')); if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error('Unsafe document link');
   return url.href;
 }

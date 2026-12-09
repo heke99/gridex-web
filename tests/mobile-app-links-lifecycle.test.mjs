@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from '../apps/mobile/node_modules/react/index.js';
+import Renderer from '../apps/mobile/node_modules/react-test-renderer/index.js';
+import { invoiceDetail, supportDetail } from '../lib/mobile/customerDetails.ts';
+import { invoiceId, caseId, invoicePayload, supportPayload, messagesPayload } from './mobile-detail-fixtures.mjs';
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const { act } = Renderer;
+const origin = 'https://links.fixture.invalid';
+const storage = new Map();
+const linkListeners = new Set();
+const stateListeners = new Set();
+let initial, session, state, link, view, stub, requests;
+const customer = id => ({ user: { id }, access_token: `session-for-${id}` });
+const linkTo = (section, id) => `${origin}/app-lank/${section}${id ? `/${id}` : ''}`;
+const appState = { currentState: 'active', addEventListener(_key, fn) { stateListeners.add(fn); return { remove: () => stateListeners.delete(fn) }; } };
+globalThis.__customerAppLinkFixture = { storage, linking: {
+  getInitialURL: async () => initial,
+  addEventListener(_event, listener) { linkListeners.add(listener); return { remove: () => linkListeners.delete(listener) }; },
+} };
+globalThis.__mobileFixture = { appState, client: { auth: {
+  getSession: async () => ({ data: { session }, error: null }),
+  refreshSession: async () => ({ data: { session }, error: null }),
+  signInWithPassword: async () => { session = customer('customer-a'); return { data: { session }, error: null }; },
+  signOut: async () => { session = null; return {}; },
+  onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+  startAutoRefresh() {}, stopAutoRefresh() {},
+} } };
+const { useCustomerAppLinks } = await import('../apps/mobile/src/useCustomerAppLinks.ts');
+const { useCustomerAccount } = await import('../apps/mobile/src/useCustomerAccount.ts');
+
+function Probe() {
+  link = useCustomerAppLinks(origin);
+  state = useCustomerAccount('fixture', false, link);
+  return null;
+}
+const key = 'gridex.app-link.links.fixture.invalid';
+const baseData = (resource, rows) => Response.json({ data: { [resource]: rows } });
+const contracts = () => baseData('contracts', [
+  { reference: 'contract-other', name: 'Avtal 1', status: null, startDate: null },
+  { reference: 'contract-selected', name: 'Avtal 2', status: null, startDate: null },
+]);
+const invoice = () => baseData('invoiceDetail', [invoiceDetail(invoicePayload(), invoiceId, [])]);
+const support = () => baseData('supportDetail', [supportDetail(supportPayload(), messagesPayload(), caseId)]);
+const restored = (account, url, expiresAt = Date.now() + 120_000) => storage.set(key, JSON.stringify({ account, url, expiresAt }));
+const send = url => { for (const receive of linkListeners) receive({ url }); };
+const switchAppState = value => { appState.currentState = value; for (const receive of stateListeners) receive(value); };
+
+async function setup(t, initialUrl = null, account = null) {
+  initial = initialUrl;
+  session = account ? customer(account) : null;
+  appState.currentState = 'active';
+  storage.clear();
+  requests = [];
+  const fetch = globalThis.fetch;
+  stub = async url => new URL(url).pathname.endsWith('/notifications') ? baseData('notifications', []) : contracts();
+  globalThis.fetch = async (url, options) => {
+    requests.push({ path: new URL(url).pathname, auth: new Headers(options.headers).get('authorization'), signal: options.signal });
+    return stub(url, options);
+  };
+  t.after(async () => { if (view) await act(async () => view.unmount()); view = null; globalThis.fetch = fetch; });
+}
+const mount = () => act(async () => { view = Renderer.create(React.createElement(Probe)); });
+
+test('cold link waits for login, binds through an interrupted read and opens only the new warm target', async t => {
+  await setup(t, linkTo('faktura', invoiceId));
+  await mount();
+  assert.equal(state.authenticated, false);
+  assert.equal(requests.length, 0);
+  assert.equal(storage.has(key), false);
+  let releaseInvoice;
+  stub = async url => {
+    if (url.endsWith(invoiceId)) return new Promise(resolve => { releaseInvoice = resolve; });
+    if (url.endsWith(caseId)) return support();
+    return contracts();
+  };
+  await act(async () => { await state.login('customer@example.invalid', 'synthetic-password'); });
+  assert.equal(JSON.parse(storage.get(key)).account, 'customer-a');
+  assert.equal(requests.at(-1).auth, 'Bearer session-for-customer-a');
+  assert.equal(requests.at(-1).path.endsWith(invoiceId), true);
+  const old = requests.at(-1);
+  await act(async () => send(linkTo('support', caseId)));
+  assert.equal(old.signal.aborted, true);
+  assert.equal(state.support.reference, caseId);
+  await act(async () => releaseInvoice(invoice()));
+  assert.equal(state.invoice, null);
+  assert.equal(link.pending, null);
+  assert.equal(storage.has(key), false);
+});
+
+test('an app restart preserves the bound account and keeps a different account from reading the old target', async t => {
+  const address = linkTo('faktura', invoiceId);
+  let boot;
+  await setup(t, new Promise(resolve => { boot = resolve; }), 'customer-b');
+  restored('customer-a', address);
+  await mount();
+  await act(async () => { send(address); boot(address); });
+  assert.equal(requests.every(({ path, auth }) => path.endsWith('/contracts') && auth === 'Bearer session-for-customer-b'), true);
+  assert.equal(state.invoice, null);
+  assert.match(state.linkNotice, /aktuella kundkontot/);
+  assert.equal(storage.has(key), false);
+});
+
+test('an exact matching agreement opens through a restored session, and expiry or a missing case opens inbox', async t => {
+  await setup(t, null, 'customer-a');
+  restored('customer-a', linkTo('avtal', 'contract-selected'));
+  await mount();
+  assert.deepEqual(state.rows.map(row => row.reference), ['contract-selected']);
+  assert.equal(storage.has(key), false);
+  await act(async () => switchAppState('background'));
+  stub = async url => {
+    if (url.endsWith(caseId)) return Response.json({ code: 'support_case_not_found' }, { status: 404 });
+    if (url.endsWith('/notifications')) return baseData('notifications', []);
+    return contracts();
+  };
+  await act(async () => send(linkTo('support', caseId)));
+  assert.equal(state.active, false);
+  await act(async () => switchAppState('active'));
+  assert.equal(state.resource, 'notifications');
+  assert.match(state.linkNotice, /Inkorgen visas/);
+  assert.equal(link.pending, null);
+  await act(async () => view.unmount());
+  restored('customer-a', linkTo('faktura', invoiceId), Date.now() - 10_000);
+  await mount();
+  assert.equal(requests.some(({ path }) => path.endsWith(invoiceId)), false);
+  assert.equal(state.resource, 'notifications');
+  assert.deepEqual(state.rows, []);
+});
+
+test('a linked notification survives a missing target and overlapping older pages preserve the confirmed read time', async t => {
+  await setup(t, linkTo('inkorg'), 'customer-a');
+  const recent = { reference: 'notification_recent', title: 'Nyare', message: '', severity: null, status: 'unread', readAt: null, createdAt: null };
+  const older = { ...recent, reference: 'notification_older', title: 'Äldre', entityType: 'invoice', entityId: invoiceId };
+  const confirmedAt = '2026-12-08T11:00:00Z';
+  const ids = [];
+  stub = async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/notifications/read')) {
+      ids.push(new Headers(options.headers).get('idempotency-key'));
+      return Response.json({ data: { accepted: true, reference: ids.length === 1 ? 'different-ref' : recent.reference, readAt: confirmedAt } });
+    }
+    if (url.pathname.endsWith('/notifications')) {
+      const cursor = url.searchParams.get('cursor');
+      return Response.json({ data: { notifications: cursor ? [recent, older] : [recent] },
+        page: { hasMore: !cursor, nextCursor: cursor ? null : 'next-notifications' } });
+    }
+    if (url.pathname.endsWith(invoiceId)) return Response.json({ code: 'invoice_not_found' }, { status: 404 });
+    return contracts();
+  };
+  await mount();
+  assert.equal(state.resource, 'notifications');
+  await act(async () => { assert.equal(await state.markNotificationRead(recent.reference), false); });
+  assert.equal(state.rows[0].status, 'unread');
+  await act(async () => { assert.equal(await state.markNotificationRead(recent.reference), true); });
+  assert.equal(ids[0], ids[1]);
+  await act(async () => { await state.loadMore(); });
+  assert.deepEqual(state.rows.map(row => [row.reference, row.readAt]), [[recent.reference, confirmedAt], [older.reference, null]]);
+  await act(async () => state.openNotificationTarget(state.rows[1]));
+  assert.equal(state.resource, 'notifications');
+  assert.match(state.linkNotice, /Inkorgen visas/);
+  assert.deepEqual(state.rows.map(row => row.reference), [recent.reference, older.reference]);
+  assert.equal(requests.filter(({ path }) => path.endsWith('/notifications')).length, 2);
+});

@@ -130,9 +130,10 @@ export async function fetchOpsCustomerResource(
   resource: OpsCustomerReadResource,
   opaqueId?: string | null,
   listQuery?: string | URLSearchParams | null,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   try {
-    return await fetchRawOpsCustomerResource(identity, resource, opaqueId, listQuery)
+    return await fetchRawOpsCustomerResource(identity, resource, opaqueId, listQuery, signal)
   } catch (error) {
     return handleCustomerNotFound(
       error,

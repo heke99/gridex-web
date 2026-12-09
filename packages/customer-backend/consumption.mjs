@@ -1,4 +1,5 @@
 export const MAX_CONSUMPTION_ITEMS = 6400;
+export const MAX_DAILY_CONSUMPTION_ITEMS = 12800;
 const reference = /^[A-Za-z0-9_-]{1,240}$/;
 const series = v => v === undefined || typeof v === 'string' && reference.test(v);
 function instant(value) {
@@ -27,11 +28,11 @@ export function consumptionSelection(value) {
 
 /** Trusted provider must supply authoritative customer delivery windows for this facility.
  * Ownership or meter installation dates are NOT substitutes for delivery authorization. */
-export function projectConsumption(input, selection) {
+export function projectConsumption(input, selection, { daily = false } = {}) {
   const bounds = selectionBounds(selection);
   const { facility } = selection;
   if (!input || !Array.isArray(input.deliveryWindows) || !input.deliveryWindows.length ||
-      !Array.isArray(input.items) || input.items.length > MAX_CONSUMPTION_ITEMS || typeof input.complete !== 'boolean') {
+      !Array.isArray(input.items) || input.items.length > (daily ? MAX_DAILY_CONSUMPTION_ITEMS : MAX_CONSUMPTION_ITEMS) || typeof input.complete !== 'boolean') {
     throw new Error('Verified delivery windows required');
   }
   const windows = input.deliveryWindows.map(window => {
@@ -73,21 +74,88 @@ export const DAILY_CONSUMPTION_MEDIA_TYPE = 'application/vnd.gridex.consumption-
 const stockholmDate = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit',
 });
+const stockholmOffset = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', timeZoneName: 'longOffset' });
+const DAY = 86_400_000;
 
-export function summarizeDailyConsumption({ items, ...period }) {
+function localMidnight(date) {
+  const nominalMidnight = Date.parse(`${date}T00:00:00Z`);
+  const offset = stockholmOffset.formatToParts(new Date(nominalMidnight)).find(part => part.type === 'timeZoneName')?.value ?? '';
+  const hours = /[+−-](\d\d):(\d\d)$/.exec(offset);
+  if (!hours) throw new Error('Swedish day boundary unavailable');
+  const minutes = (Number(hours[1]) * 60 + Number(hours[2])) * (hours[0][0] === '+' ? 1 : -1);
+  return nominalMidnight - minutes * 60_000;
+}
+
+function coveredTime(ranges) {
+  let length = 0;
+  let previousEnd = -Infinity;
+  for (const [from, to] of ranges.sort((left, right) => left[0] - right[0])) {
+    length += Math.max(0, to - Math.max(previousEnd, from));
+    previousEnd = Math.max(previousEnd, to);
+  }
+  return length;
+}
+
+function deliveryCoverage(period, items, windows, segments) {
+  const seriesWindows = new Map();
+  for (const window of windows) {
+    const group = seriesWindows.get(window.series ?? '') ?? [];
+    group.push([Date.parse(window.from), Date.parse(window.to)]);
+    seriesWindows.set(window.series ?? '', group);
+  }
+  const periodFrom = Date.parse(period.from), periodTo = Date.parse(period.to);
+  const ranges = segments?.map(segment => ({ from: Date.parse(segment.from), to: Date.parse(segment.to), complete: segment.complete }));
+  const days = [];
+  let date = stockholmDate.format(new Date(periodFrom));
+  for (let midnight = localMidnight(date); midnight < periodTo;) {
+    const nextDate = new Date(Date.parse(`${date}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
+    const nextMidnight = localMidnight(nextDate);
+    const from = Math.max(midnight, periodFrom), to = Math.min(nextMidnight, periodTo);
+    const complete = ranges ? ranges.every(range => range.complete || range.from >= to || range.to <= from) : period.complete;
+    let expectedMs = 0, observedMs = 0, unallocated = false;
+    for (const group of seriesWindows.values()) {
+      const eligible = group.filter(([start, end]) => start < to && end > from)
+        .map(([start, end]) => [Math.max(start, from), Math.min(end, to)]);
+      expectedMs += coveredTime(eligible);
+    }
+    for (const item of items) {
+      const start = Date.parse(item.from), end = Date.parse(item.to);
+      if (start >= to || end <= from) continue;
+      if (start >= from && end <= to) observedMs += end - start;
+      else unallocated = true;
+    }
+    const state = expectedMs === 0 ? 'outside_delivery' :
+      observedMs === expectedMs && complete && !unallocated ? 'full' :
+      observedMs > 0 || unallocated || !complete ? 'partial' : 'missing';
+    days.push({ date, state, expectedMs, observedMs });
+    date = nextDate;
+    midnight = nextMidnight;
+  }
+  return days;
+}
+
+export function summarizeDailyConsumption({ items, ...period }, deliveryWindows, segments) {
   const days = new Map();
+  let unallocatedKwh = 0;
+  let unallocatedIntervals = 0;
   for (const row of items) {
     const date = stockholmDate.format(new Date(row.from));
+    if (date !== stockholmDate.format(new Date(Date.parse(row.to) - 1))) {
+      unallocatedKwh += row.kwh;
+      unallocatedIntervals++;
+      continue;
+    }
     const day = days.get(date) ?? { date, kwh: 0, intervals: 0 };
     day.kwh += row.kwh;
     day.intervals++;
     days.set(date, day);
   }
-  return { ...period, days: [...days.values()] };
+  return { ...period, days: [...days.values()], ...(unallocatedIntervals ? { unallocatedKwh, unallocatedIntervals } : {}),
+    ...(deliveryWindows ? { coverage: deliveryCoverage(period, items, deliveryWindows, segments) } : {}), ...(segments ? { segments } : {}) };
 }
 
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
-export function createConsumptionHandler({enabled=()=>true,authenticate,load}) {
+export function createConsumptionHandler({enabled=()=>true,authenticate,authenticateRequest,load,mapFailure}) {
  const reply=(status,body)=>Response.json(body,{status,headers});
  return async request=>{
   const cancelled = () => new Response(null, { status: 499, headers });
@@ -97,20 +165,25 @@ export function createConsumptionHandler({enabled=()=>true,authenticate,load}) {
   const query=new URL(request.url).searchParams;let selection;
   try{if([...query.keys()].some(k=>!['facility','from','to'].includes(k))||['facility','from','to'].some(k=>query.getAll(k).length!==1))throw new Error();selection=consumptionSelection(Object.fromEntries(query));}catch{return reply(400,{error:'Invalid period or facility'});}
   const token=/^Bearer ([A-Za-z0-9._~-]{16,8192})$/.exec(request.headers.get('authorization')??'')?.[1];
-  if(!token)return reply(401,{error:'Authentication required'});
+  if(!authenticateRequest&&!token)return reply(401,{error:'Authentication required'});
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
   try {
-   const binding = await authenticate(token);
-   request.signal.throwIfAborted();
+   const binding = authenticateRequest ? await authenticateRequest(request, signal) : await authenticate(token, signal);
+   signal.throwIfAborted();
    if (!binding) return reply(401, { error: 'Authentication required' });
-   const provider = await load(binding, selection, request.signal);
-   request.signal.throwIfAborted();
-   const consumption = projectConsumption(provider, selection);
    const daily = request.headers.get('accept') === DAILY_CONSUMPTION_MEDIA_TYPE;
-   return Response.json({ data: { consumption: daily ? summarizeDailyConsumption(consumption) : consumption } }, {
+   const provider = await load(binding, selection, signal, { daily });
+   signal.throwIfAborted();
+   const consumption = projectConsumption(provider, selection, { daily });
+   return Response.json({ data: { consumption: daily ? summarizeDailyConsumption(consumption, provider.deliveryWindows, provider.segments) : consumption } }, {
     headers: daily ? { ...headers, 'Content-Type': DAILY_CONSUMPTION_MEDIA_TYPE, Vary: 'Accept' } : { ...headers, Vary: 'Accept' },
    });
-  } catch {
+  } catch (error) {
    if (request.signal.aborted) return cancelled();
+   const failure = mapFailure?.(error);
+   if (failure) return Response.json({ error: failure.message, code: failure.code }, {
+    status: failure.status, headers: { ...headers, ...failure.headers },
+   });
    return reply(503, { error: 'Förbrukningen kan inte visas innan leveransperioden har verifierats.' });
   }
  };

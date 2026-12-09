@@ -10,7 +10,7 @@ test('market day handles zero, negative and absent prices without invented value
  assert.equal(parseMarketDay(payload([]),'SE3',date).average,null);
 });
 test('published interval mean is duration weighted and excludes unknown intervals',()=>{
- const day=parseMarketDay(payload([entry(0,`${date}T00:00:00+01:00`,`${date}T00:15:00+01:00`),entry(2,`${date}T00:15:00+01:00`,`${date}T01:00:00+01:00`)]),'SE3',date);assert.equal(day.average,1.5);
+ const day=parseMarketDay(payload([entry(0,`${date}T00:00:00+01:00`,`${date}T00:15:00+01:00`),entry(2,`${date}T01:00:00+01:00`,`${date}T02:00:00+01:00`)]),'SE3',date);assert.equal(day.average,1.6);assert.equal(day.complete,false);
 });
 test('wrong area/day, overlapping intervals and malformed prices are rejected',()=>{
  for(const body of [{...payload([]),priceArea:'SE4'},{...payload([]),date:'2026-11-05'},payload([entry(),entry()]),payload([entry(NaN)]),payload([entry('0')]),payload([entry(1,`${date}T00:00:00`,`${date}T01:00:00`)]),payload([entry(1,'2026-11-05T00:00:00Z','2026-11-05T01:00:00Z')])])assert.throws(()=>parseMarketDay(body,'SE3',date));

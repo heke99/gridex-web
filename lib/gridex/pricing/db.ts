@@ -10,6 +10,7 @@ import type {
 import { prevYearMonth, safeNumber } from './validators'
 import { fetchMonthlySpotAverageFromElprisetJustNu } from './elprisetjustnu'
 import { looksLikeMissingColumn } from './schema'
+import { supabaseService } from '@/lib/supabase/service'
 
 /* ============================================================
    SAFE QUERY WRAPPER
@@ -201,10 +202,6 @@ export async function fetchActiveSpotBasisPeriod(
    SPOT AVG (API FIRST, DB SAME-PERIOD FALLBACK)
 ============================================================ */
 
-type MonthlySpotRow = {
-  avg_spot_ore: number
-}
-
 type LegacySpotRow = {
   avg_ore: number
 }
@@ -214,7 +211,7 @@ type SpotAverageResult = {
   month: number
   avgSpotOre: number
   source:
-    | 'gridex_monthly_spot_prices'
+    | 'gridex_spot_basis_revisions'
     | 'gridex_spot_monthly_avg'
     | 'elprisetjustnu_api'
 }
@@ -225,27 +222,11 @@ async function fetchStoredMonthlySpotAvgOre(
   year: number,
   month: number
 ): Promise<SpotAverageResult | null> {
-  const res = await tryQuery<MonthlySpotRow | null>(
-    supabase
-      .from('gridex_monthly_spot_prices')
-      .select('avg_spot_ore')
-      .eq('price_area', priceArea)
-      .eq('year', year)
-      .eq('month', month)
-      .maybeSingle()
-  )
-
-  if (res.data?.avg_spot_ore != null) {
-    const v = safeNumber(res.data.avg_spot_ore, 0)
-    if (v > 0) {
-      return {
-        year,
-        month,
-        avgSpotOre: v,
-        source: 'gridex_monthly_spot_prices',
-      }
-    }
-  }
+  const published = await Promise.resolve().then(() => supabaseService.rpc('gridex_spot_read_active_price_v2', {
+    p_year: year, p_month: month, p_area: priceArea,
+  })).catch(() => null)
+  const value = published?.data == null || published.error ? NaN : safeNumber(published.data, NaN)
+  if (Number.isFinite(value)) return { year, month, avgSpotOre: value, source: 'gridex_spot_basis_revisions' }
 
   const legacy = await tryQuery<LegacySpotRow | null>(
     supabase
@@ -258,8 +239,8 @@ async function fetchStoredMonthlySpotAvgOre(
   )
 
   if (legacy.data?.avg_ore != null) {
-    const v = safeNumber(legacy.data.avg_ore, 0)
-    if (v > 0) {
+    const v = safeNumber(legacy.data.avg_ore, NaN)
+    if (Number.isFinite(v)) {
       return {
         year,
         month,
@@ -284,7 +265,7 @@ export async function fetchPrevMonthSpotAvgOre(
     priceArea,
   })
 
-  if (apiAverage?.avgSpotOre && apiAverage.avgSpotOre > 0) {
+  if (apiAverage && Number.isFinite(apiAverage.avgSpotOre)) {
     return {
       year,
       month,

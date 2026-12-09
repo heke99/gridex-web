@@ -13,9 +13,13 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 type ApplyResult = {
-  result?: 'applied' | 'duplicate' | 'identifier_conflict' | 'retryable_failure' | 'permanent_failure' | null
+  result?: string | null
   notification_created?: boolean | null
 }
+
+const pendingInvoiceProjectionStates = new Set([
+  'waiting_for_invoice', 'unresolved_customer', 'invalid_invoice_reference', 'ambiguous_invoice', 'ordering_conflict',
+])
 
 function header(headers: Headers, names: string[]): string | null {
   for (const name of names) {
@@ -125,11 +129,18 @@ export async function POST(request: Request) {
     return error('webhook_identifier_conflict', 'Event or delivery ID was reused with different content.', 409)
   }
 
-  const status = result.result === 'retryable_failure' || result.result === 'permanent_failure' ? 202 : 200
+  const [disposition, previousState] = result.result.split(':', 2)
+  const state = disposition === 'duplicate' ? previousState : disposition
+  const awaitingInvoiceProjection = pendingInvoiceProjectionStates.has(state)
+  const processingFailure = state === 'retryable_failure' || state === 'permanent_failure'
+  const invoiceProjectionEvent = ['invoice.sent', 'invoice.paid', 'invoice.disputed'].includes(event.event_type)
+  const status = awaitingInvoiceProjection || processingFailure ? 202 : 200
   return NextResponse.json(
     {
       ok: true,
-      result: result.result,
+      result: disposition,
+      ...(invoiceProjectionEvent && (awaitingInvoiceProjection || state === 'applied' || state === 'superseded') ? { projection_status: state } : {}),
+      ...(processingFailure ? { processing_status: state } : {}),
       event_id: eventId,
       delivery_id: deliveryId,
       notification_created: result.notification_created ?? false,

@@ -5,6 +5,8 @@ import Link from 'next/link'
 import type { Metadata } from 'next'
 // Import status helper to translate raw status codes
 import { contractStatusLabel, statusLabel } from '@/lib/customerPortal/statusHelper'
+import { isOpsError } from '@/lib/ops/errors'
+import { customerAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 
 // Private page: prevent search engine indexing
 export const metadata: Metadata = {
@@ -19,9 +21,20 @@ function priceValue(value: unknown, unit: string): string {
 
 
 
-export default async function DashboardContractsPage() {
-  const overview = await getCustomerPortalOverview('contracts')
-  const { contracts, sites, events } = overview
+export default async function DashboardContractsPage({ searchParams }: { searchParams?: Promise<{ contract?: string | string[] }> } = {}) {
+  const overview = await getCustomerPortalOverview('contracts').catch((error: unknown) => {
+    if (isOpsError(error)) return null
+    throw error
+  })
+  const unavailable = !overview?.opsAvailable || overview.unavailableSections?.includes('contracts')
+  const contracts = unavailable ? [] : overview?.contracts ?? []
+  const sites = overview?.unavailableSections?.includes('sites') ? [] : overview?.sites ?? []
+  const events = overview?.events ?? []
+  const requested = (await searchParams)?.contract
+  const target = typeof requested === 'string' ? customerAppTarget('avtal', requested) : null
+  const linked = target?.section === 'avtal' && overview?.verifiedCustomerAccess
+    ? contracts.filter(contract => contract.contract_reference === target.reference) : []
+  const displayedContracts = requested === undefined ? contracts : linked.length === 1 ? linked : []
 
   return (
     <div className="space-y-6">
@@ -32,14 +45,15 @@ export default async function DashboardContractsPage() {
         </p>
       </div>
 
-      {!overview.opsAvailable ? (
-        <div className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5 text-sm text-amber-50/90">
-          Vi visar senast lokalt sparade uppgifter. Uppgifter från Gridex kan vara äldre tills anslutningen är återställd.
-        </div>
-      ) : null}
-
+      {requested !== undefined && <div className="space-y-2">
+        {!unavailable && linked.length !== 1 && <p role="status">Avtalet kunde inte öppnas. Kontrollera att du är inloggad på rätt kundkonto.</p>}
+        <Link href="/dashboard/contracts" className="text-cyan-300 underline">Alla avtal</Link>
+      </div>}
       <div className="space-y-4">
-        {contracts.map((contract) => (
+        {displayedContracts.map((contract) => {
+          const site = contract.facility_reference ? sites.find(site => site.site_reference === contract.facility_reference) : undefined
+          const referenceQuery = new URLSearchParams({ contract: contract.contract_reference })
+          return (
           <article key={contract.id} className="rounded-3xl border border-white/10 bg-black/30 p-6">
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               <div>
@@ -65,6 +79,7 @@ export default async function DashboardContractsPage() {
               {typeof contract.pricing_snapshot.withdrawal_deadline_at === 'string' && contract.pricing_snapshot.withdrawal_deadline_at
                 ? <Info label="Ångerfrist" value={formatDate(contract.pricing_snapshot.withdrawal_deadline_at)} /> : null}
               <Info label="Avtalsreferens" value={contract.contract_number || contract.contract_external_ref || '—'} />
+              <Info label="Anläggning" value={site ? [site.address, site.city].filter(Boolean).join(', ') || site.facility_id || site.site_reference : 'Behöver bekräftas'} />
               <Info label="Skapat" value={formatDate(contract.created_at)} />
               <Info label="Energiriktning" value={contract.pricing_snapshot.energy_direction === 'production' ? 'Produktion' : contract.pricing_snapshot.energy_direction === 'consumption' ? 'Förbrukning' : 'Inväntas'} />
               <Info label="Bindningstid" value={priceValue(contract.pricing_snapshot.binding_months, 'mån')} />
@@ -72,10 +87,17 @@ export default async function DashboardContractsPage() {
               <Info label="Automatisk förlängning" value={contract.pricing_snapshot.auto_renew_enabled === true ? 'Ja' : contract.pricing_snapshot.auto_renew_enabled === false ? 'Nej' : 'Inväntas'} />
             </div>
             <ContractPricing contract={contract} />
+            <div className="mt-4 flex flex-wrap gap-4 text-sm text-cyan-300">
+              <Link prefetch={false} href={`/dashboard/contracts/prisunderlag?${referenceQuery}`} className="underline">Prisunderlag vid teckningen</Link>
+              <Link prefetch={false} href={`/dashboard/documents?${referenceQuery}`} className="underline">Visa avtalsdokument</Link>
+              <Link prefetch={false} href={`/dashboard/support?${referenceQuery}`} className="underline">Få hjälp med avtalet</Link>
+            </div>
           </article>
-        ))}
+        )})}
 
-        {contracts.length === 0 && (
+        {(unavailable || (requested === undefined && contracts.length === 0 && !overview?.authoritative)) &&
+          <p role="status" className="text-sm text-amber-100">Avtal kunde inte hämtas just nu.</p>}
+        {requested === undefined && !unavailable && overview?.authoritative && contracts.length === 0 && (
           <div className="rounded-3xl border border-dashed border-white/10 bg-black/20 p-6 text-sm text-white/60">
             Du har ännu inga avtal att visa. <Link href="/teckna-avtal" className="text-cyan-300 underline">Teckna ett elavtal</Link> eller <Link href="/aktivera-kundkonto" className="text-cyan-300 underline">koppla ett befintligt kundkonto</Link>.
           </div>

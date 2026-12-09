@@ -3,6 +3,7 @@ import { PASSWORD_REQUIREMENT_TEXT } from '@/lib/auth/passwordPolicy'
 import { randomUUID } from 'node:crypto'
 import Link from 'next/link'
 import { getEditableCustomerProfile, getPortalSession } from '@/lib/customerPortal/service'
+import { hasConfirmedProfileProjectionPending } from '@/lib/customerPortal/profileChange'
 import {
   updateCustomerEmailAction,
   updateCustomerPasswordAction,
@@ -39,12 +40,16 @@ function statusMessage(status?: string) {
       return 'De ändrade uppgifterna kunde inte godkännas. Kontrollera formatet och försök igen.'
     case 'profile-local-sync-failed':
       return 'Ändringen sparades i kundsystemet. Mina sidor kan fortfarande visa äldre uppgifter.'
+    case 'profile-visibility-pending':
+      return 'Ändringen sparades i kundsystemet. Mina sidor uppdaterar visningen automatiskt.'
     case 'profile-pending':
       return 'Dina kontaktuppgifter är mottagna och inväntar behandling.'
     case 'profile-sync-failed':
       return 'Kontaktuppgifterna kunde inte uppdateras just nu. Inga lokala ändringar har behandlats som genomförda.'
     case 'email-updated':
       return 'Inloggningsadressen har uppdaterats eller behöver bekräftas via e-post.'
+    case 'email-confirmation-pending':
+      return 'Kontrollera e-posten för att slutföra ändringen av din inloggningsadress.'
     case 'password-updated':
       return 'Lösenordet har uppdaterats.'
     default:
@@ -55,9 +60,12 @@ function statusMessage(status?: string) {
 export default async function DashboardProfilePage({ searchParams }: Props) {
   const session = await getPortalSession()
   const { user } = session
-  const profile = await getEditableCustomerProfile(session)
   const params = (await searchParams) ?? {}
-  const message = statusMessage(params.status)
+  const [profile, pending] = await Promise.all([
+    getEditableCustomerProfile(session),
+    params.status ? false : hasConfirmedProfileProjectionPending(user.id),
+  ])
+  const message = statusMessage(params.status ?? (pending ? 'profile-visibility-pending' : undefined))
   const baseline = {
     userId: user.id,
     first_name: profile?.first_name ?? '',

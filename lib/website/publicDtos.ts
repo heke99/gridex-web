@@ -7,9 +7,11 @@ import {
   isFixedContractType,
   sanitizePricingComponentsBeforeAreaResolution,
 } from '@/lib/website/publicPricingVisibility'
+import { websiteCatalogPriceTerms } from '@/lib/website/priceOptionTerms'
 
 /** Browser-safe, allowlisted representation. Never spread an OPS object here. */
 export function toBrowserPublicContract(contract: OpsPublicContract) {
+  const terms = websiteCatalogPriceTerms(contract)
   const requiresArea = isFixedContractType(contract.type)
   const displaySource = contract.display_components?.length
     ? contract.display_components
@@ -97,10 +99,10 @@ export function toBrowserPublicContract(contract: OpsPublicContract) {
       components,
       portfolio_monthly_prices: [],
     },
-    binding_period_months: contract.binding_period_months ?? null,
+    binding_period_months: terms.bindingMonths,
     notice_period_days: contract.notice_period_days ?? null,
     notice_period_months: contract.notice_period_months ?? null,
-    automatic_renewal: contract.automatic_renewal ?? null,
+    automatic_renewal: terms.autoRenew,
     included: contract.included ?? null,
     excluded: contract.excluded ?? null,
     start_info: contract.start_info ?? null,

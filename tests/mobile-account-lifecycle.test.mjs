@@ -28,7 +28,7 @@ const { useCustomerAccount } = await import('../apps/mobile/src/useCustomerAccou
 const { ConsumptionPanel, consumptionPeriod } = await import('../apps/mobile/src/ConsumptionPanel.tsx');
 function Probe({ consumption = false } = {}) { current = useCustomerAccount('test-brand', consumption); return null; }
 async function mount(saved = false, consumption = false) {
-  session = saved ? { access_token: 'remembered-token' } : null;
+  session = saved ? { access_token: 'remembered-token', ...(typeof saved === 'string' ? { user: { id: saved } } : {}) } : null;
   refreshes = 0; loginError = false; fetchCalls = 0;
   fixture.appState.currentState = 'active';
   handler = async () => Response.json({ data: { contracts: [{ reference: 'own-contract', name: null, status: null, startDate: null }] } });
@@ -41,6 +41,61 @@ async function mount(saved = false, consumption = false) {
 test('remembered sessions are refreshed before displaying customer data', async () => {
   const unmount = await mount(true);
   assert.equal(refreshes, 1); assert.equal(fetchCalls, 1); assert.equal(current.rows[0].reference, 'own-contract');
+  await unmount();
+});
+test('customer binding recovery keeps the verified app session and clears revoked customer data', async () => {
+  const unmount = await mount('account-with-activation');
+  handler = async () => Response.json({ code: 'customer_binding_required' }, { status: 409 });
+  await act(async () => current.select('contracts'));
+  assert.equal(current.authenticated, true);
+  assert.equal(current.bindingProblem, 'customer_binding_required');
+  assert.equal(current.rows, null);
+  handler = async () => Response.json({ data: { contracts: [{ reference: 'confirmed', name: null, status: null, startDate: null }] } });
+  await act(async () => current.retry());
+  assert.equal(current.bindingProblem, null);
+  assert.equal(current.rows[0].reference, 'confirmed');
+  assert.ok(session);
+  await unmount();
+});
+test('unsent support text survives restart for its owner and confirmed writes clear it before releasing the attempt key', async t => {
+  const storage = { storage: new Map(), rejectDeletion: false };
+  globalThis.__supportDraftFixture = storage;
+  t.after(() => { delete globalThis.__supportDraftFixture; });
+  const draft = { title: 'Fråga', message: 'Kontrollera min faktura 🧾. '.repeat(40), category: 'invoice' };
+  const sent = [];
+  const openSupport = async () => {
+    handler = async (_url, init) => {
+      if (init.method !== 'POST') return Response.json({ data: { support: [] } });
+      sent.push(init.headers['Idempotency-Key']);
+      return Response.json({ data: { accepted: true } });
+    };
+    await act(async () => current.select('support'));
+  };
+  let unmount = await mount('draft-owner');
+  await openSupport();
+  await act(async () => current.saveSupportDraft('new', draft));
+  await unmount();
+  unmount = await mount('other-customer');
+  await openSupport();
+  assert.equal(current.supportDrafts.new, undefined);
+  await unmount();
+  unmount = await mount('draft-owner');
+  await openSupport();
+  assert.deepEqual(current.supportDrafts.new, draft);
+  storage.rejectDeletion = true;
+  await act(async () => assert.equal(await current.submitSupport(draft.title, draft.message, undefined, draft.category), true));
+  await unmount();
+  storage.rejectDeletion = false;
+  unmount = await mount('draft-owner');
+  await openSupport();
+  assert.deepEqual(current.supportDrafts.new, draft);
+  await act(async () => assert.equal(await current.submitSupport(draft.title, draft.message, undefined, draft.category), true));
+  assert.deepEqual(sent, [sent[0], sent[0]]);
+  assert.ok(sent[0]);
+  await unmount();
+  unmount = await mount('draft-owner');
+  await openSupport();
+  assert.equal(current.supportDrafts.new, undefined);
   await unmount();
 });
 test('bad passwords display an error even when local signout emits SIGNED_OUT', async () => {
@@ -176,6 +231,27 @@ test('uncertain support submission retries the same key and confirmed new intent
  await act(async()=>{assert.equal(await current.submitSupport('Question','Hello'),true);});assert.notEqual(keys[1],keys[2]);
  await unmount();
 });
+test('uncertain support writes retain a SecureStore key after remount for the same account', async () => {
+ let unmount = await mount(true);
+ const keys = [];
+ const create = async (_url, init) => { keys.push(init.headers['Idempotency-Key']); return new Response(null, { status: 503 }); };
+ session.user = { id: 'durable-support-a' };
+ handler = create;
+ await act(async () => assert.equal(await current.submitSupport('Årsfaktura', 'Fråga 🧾'), false));
+ await unmount();
+ unmount = await mount(true);
+ session.user = { id: 'durable-support-b' };
+ handler = create;
+ await act(async () => assert.equal(await current.submitSupport('Årsfaktura', 'Fråga 🧾'), false));
+ await unmount();
+ unmount = await mount(true);
+ session.user = { id: 'durable-support-a' };
+ handler = async (url, init) => { await create(url, init); return Response.json({ data: { accepted: true } }); };
+ await act(async () => assert.equal(await current.submitSupport('Årsfaktura', 'Fråga 🧾'), true));
+ assert.notEqual(keys[0], keys[1]);
+ assert.equal(keys[0], keys[2]);
+ await unmount();
+});
 test('support write receipts update the matching list and thread without rereads or duplicates', async () => {
   const unmount = await mount(true);
   session.user = { id: 'customer-one' };
@@ -229,6 +305,7 @@ test('late support-write confirmation after logout never reports success to the 
 
 test('support continuation appends and deduplicates pages without changing identity',async()=>{
  const unmount=await mount(true);let page=0;
+ session.user = { id: 'support-list-owner' };
  const row=reference=>({reference,title:'Question',description:null,status:'received',createdAt:null,updatedAt:null});
  handler=async url=>{page++;if(page===2)assert.ok(url.endsWith('?cursor=opaque%2B%2F%3D'));return Response.json({data:{support:page===1?[row('one')]:[row('one'),row('two')]},page:{hasMore:page===1,nextCursor:page===1?'opaque+/=':null}});};
  await act(async()=>{await current.select('support');});assert.equal(current.nextCursor,'opaque+/=');
@@ -238,6 +315,7 @@ test('support continuation appends and deduplicates pages without changing ident
 
 test('invoice continuation appends page two and removes the continuation at the end', async () => {
  const unmount = await mount(true);
+ session.user = { id: 'invoice-list-owner' };
  const row = reference => ({ reference, number: reference, status: 'issued', amount: 10, currency: 'SEK', dueDate: null, paidAt: null });
  let page = 0;
  handler = async url => {
@@ -251,6 +329,81 @@ test('invoice continuation appends page two and removes the continuation at the 
  assert.deepEqual(current.rows.map(row => row.reference), ['invoice_one', 'invoice_two']);
  assert.equal(current.nextCursor, null);
  await unmount();
+});
+
+test('overlapping invoice pages keep confirmed values until a scoped detail read resolves them', async () => {
+  const unmount = await mount(true);
+  session.user = { id: 'invoice-overlap-owner' };
+  const checkStarted = Promise.withResolvers();
+  const checkReply = Promise.withResolvers();
+  const paid = { reference: invoiceId, number: '10001', status: 'paid', amount: 125, currency: 'SEK', dueDate: null, paidAt: '2026-11-30T12:00:00Z' };
+  const older = { ...paid, status: 'issued', amount: 100 };
+  delete older.paidAt;
+  const other = { ...paid, reference: 'invoice_other', number: '10002' };
+  const requests = [];
+  let readingDetail = false;
+  handler = async (target, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer remembered-token');
+    const url = new URL(target);
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.pathname.endsWith(`/${invoiceId}`)) {
+      assert.equal(options.cache, readingDetail ? undefined : 'no-store');
+      checkStarted.resolve();
+      return readingDetail ? Response.json({ data: { invoiceDetail: [detail] } }) : checkReply.promise;
+    }
+    if (url.searchParams.get('cursor')) {
+      return Response.json({ data: { invoices: [older, other] }, page: { hasMore: true, nextCursor: 'third-page' } });
+    }
+    return Response.json({ data: { invoices: [paid] }, page: { hasMore: true, nextCursor: 'second-page' } });
+  };
+  const detail = { ...invoiceDetail(invoicePayload(), invoiceId, []), status: 'credited', amount: -125 };
+  try {
+    await act(async () => current.select('invoices'));
+    let more;
+    await act(async () => { more = current.loadMore(); await checkStarted.promise; });
+    assert.deepEqual(current.rows, [paid]);
+    await act(async () => { checkReply.resolve(Response.json({ data: { invoiceDetail: [detail] } })); await more; });
+    assert.equal(current.rows.length, 2);
+    assert.equal(current.rows[0].status, 'credited');
+    assert.equal(current.rows[0].amount, -125);
+    assert.equal(current.nextCursor, 'third-page');
+    readingDetail = true;
+    await act(async () => current.select('invoiceDetail', invoiceId));
+    await act(async () => current.select('invoices'));
+    assert.equal(current.nextCursor, 'third-page');
+    assert.equal(current.rows[1].reference, 'invoice_other');
+    assert.deepEqual(requests.map(path => path.replace('/api/mobile/customer/', '')), [
+      'invoices', 'invoices?cursor=second-page', `invoices/${invoiceId}`, `invoices/${invoiceId}`,
+    ]);
+  } finally { await unmount(); }
+});
+
+test('failed invoice revalidation keeps the previous payment and a different account starts its own list', async () => {
+  const unmount = await mount(true);
+  session.user = { id: 'invoice-list-a' };
+  const paid = { reference: invoiceId, number: '10001', status: 'paid', amount: 125, currency: 'SEK', dueDate: null, paidAt: '2026-11-30T12:00:00Z' };
+  const other = { ...paid, reference: 'invoice_account_b', number: '10002' };
+  const list = (rows, nextCursor = null) => Response.json({ data: { invoices: rows }, page: { hasMore: nextCursor !== null, nextCursor } });
+  let calls = 0;
+  handler = async target => {
+    const url = new URL(target);
+    calls++;
+    if (url.pathname.endsWith(`/${invoiceId}`)) return new Response(null, { status: 503 });
+    if (session.user.id === 'invoice-list-b') return list([other]);
+    if (url.searchParams.has('cursor')) return list([{ ...paid, status: 'issued', amount: 90, paidAt: null }]);
+    return list([paid], 'second');
+  };
+  try {
+    await act(async () => current.select('invoices'));
+    await act(async () => current.loadMore());
+    assert.deepEqual(current.rows, [paid]);
+    assert.match(current.error, /Senast bekräftade uppgifter/);
+    assert.equal(calls, 3);
+    session.user = { id: 'invoice-list-b' };
+    await act(async () => current.select('invoices'));
+    assert.deepEqual(current.rows, [other]);
+    assert.equal(calls, 4);
+  } finally { await unmount(); }
 });
 
 test('all five extra views use the authenticated loader and clear on logout', async () => {
@@ -304,6 +457,22 @@ test('notification read keeps retry identity when success lacks a trustworthy ti
  handler=async(_url,options)=>{keys.push(options.headers['Idempotency-Key']);return Response.json({data:{accepted:true,...(stamp?{readAt:'2026-11-06T12:00:00Z'}:{})}});};
  await act(async()=>{assert.equal(await current.markNotificationRead('notification-own'),false);});stamp=true;
  await act(async()=>{assert.equal(await current.markNotificationRead('notification-own'),true);});assert.equal(keys[0],keys[1]);await unmount();
+});
+
+test('another notification read leaves the first notification retry identity intact', async () => {
+ const unmount = await mount(true);
+ session.user = { id: 'durable-notifications' };
+ const keys = [];
+ handler = async (_url, init) => {
+   keys.push(init.headers['Idempotency-Key']);
+   return keys.length === 1 ? new Response(null, { status: 503 }) : Response.json({ data: { accepted: true, readAt: '2026-12-08T10:00:00Z' } });
+ };
+ await act(async () => assert.equal(await current.markNotificationRead('notification-a'), false));
+ await act(async () => assert.equal(await current.markNotificationRead('notification-b'), true));
+ await act(async () => assert.equal(await current.markNotificationRead('notification-a'), true));
+ assert.notEqual(keys[0], keys[1]);
+ assert.equal(keys[0], keys[2]);
+ await unmount();
 });
 
 test('consumption request uses verified session and rejects late data after logout', async () => {
@@ -662,7 +831,7 @@ test('a confirmed phone update refreshes the open profile exactly once', async (
     handler = async (_url, init) => {
       if (init.method === 'POST') {
         writes++;
-        return Response.json({ data: { accepted: true } });
+        return Response.json({ data: { accepted: true, projectionPending: true } });
       }
       reads++;
       return Response.json({
@@ -673,6 +842,7 @@ test('a confirmed phone update refreshes the open profile exactly once', async (
     assert.equal(current.rows[0].phone, '0701234567');
     await act(async () => assert.equal(await current.updatePhone('0707654321'), true));
     assert.equal(current.rows[0].phone, '0707654321');
+    assert.equal(current.error, 'Telefonnumret sparades. Visningen på Mina sidor uppdateras.');
     assert.equal(reads, 2);
     assert.equal(writes, 1);
 
@@ -830,6 +1000,7 @@ test('consumption restores verified choices on foreground entry and clears them 
 
 test('support retry resumes the failed third page and preserves earlier pages', async () => {
   const unmount = await mount(true);
+  session.user = { id: 'support-retry-owner' };
   const requested = [];
   const row = reference => ({ reference, title: reference, description: null, status: 'received', createdAt: null, updatedAt: null });
   handler = async url => {

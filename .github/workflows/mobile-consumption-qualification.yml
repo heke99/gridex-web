@@ -5,23 +5,31 @@ concurrency:
 on:
   workflow_dispatch:
     inputs:
+      ops_commit:
+        description: Exact OPS release candidate commit
+        type: string
+        required: true
       reuse_verified_android:
         description: Reuse Android proof from run43437329624 only if product code is identical
         type: boolean
         default: false
-  pull_request:
-    paths:
-      - '.github/workflows/mobile-consumption-qualification.yml'
-      - 'scripts/consumption-integration/**'
+  workflow_call:
+    inputs:
+      ops_commit:
+        type: string
+        required: true
+      reuse_verified_android:
+        type: boolean
+        default: true
 permissions:
   contents: read
   actions: read
   checks: read
 env:
-  GRIDEX_OPS_COMMIT: 2141580d77901e2e293b3af36fdc5a5b3267b9f2
+  GRIDEX_OPS_COMMIT: ${{ inputs.ops_commit }}
   QUALIFICATION_WEB_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
   # PR followups reuse the pinned successful Android source only after strict equivalence checks.
-  GRIDEX_REUSE_VERIFIED_ANDROID: ${{ github.event_name == 'pull_request' || inputs.reuse_verified_android == true }}
+  GRIDEX_REUSE_VERIFIED_ANDROID: ${{ inputs.reuse_verified_android }}
 jobs:
   source-gates:
     runs-on: ubuntu-latest
@@ -95,23 +103,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         id: fixture_delivery
         with:
-          name: ios-encrypted-customer-fixture
+          name: consumption-ios-encrypted-fixture
           path: ${{ runner.temp }}/ios-encrypted-fixture/
           retention-days: 1
           if-no-files-found: error
       - name: Reuse verified unchanged Android consumption evidence
+        id: android_reuse
         if: ${{ env.GRIDEX_REUSE_VERIFIED_ANDROID == 'true' }}
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: node gridex-web/scripts/consumption-integration/consumption-reuse-android.mjs
       - name: Enable disposable emulator KVM
-        if: ${{ env.GRIDEX_REUSE_VERIFIED_ANDROID != 'true' }}
+        if: ${{ steps.android_reuse.outcome != 'success' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Verify only new positive Android consumption journeys
-        if: ${{ env.GRIDEX_REUSE_VERIFIED_ANDROID != 'true' }}
+        if: ${{ steps.android_reuse.outcome != 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -143,8 +153,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if test -f "$RUNNER_TEMP/consumption-backend.ready" && test "${{ steps.fixture_delivery.outcome }}" = success; then
-            node gridex-web/scripts/mobile-integration/await-artifact.mjs ios-customer-terminal "$RUNNER_TEMP/consumption-ios-terminal"
-            test "$(node -p 'require(process.env.RUNNER_TEMP+"/consumption-ios-terminal/result.json").status')" = success
+            node gridex-web/scripts/mobile-integration/await-artifact.mjs consumption-ios-terminal "$RUNNER_TEMP/consumption-ios-terminal"
+            node gridex-web/scripts/mobile-integration/ios-terminal.mjs verify consumption "$RUNNER_TEMP/consumption-ios-terminal/result.json"
             node gridex-web/scripts/mobile-integration/await-artifact.mjs positive-consumption-ios-evidence "$RUNNER_TEMP/consumption-ios-evidence"
             source "$RUNNER_TEMP/mobile-runtime.env"
             node gridex-web/scripts/consumption-integration/consumption-verdict.mjs
@@ -214,7 +224,7 @@ jobs:
         run: node scripts/mobile-integration/device-fixture.mjs keypair "$RUNNER_TEMP/consumption-ios.key" "$RUNNER_TEMP/ios-public-key"
       - uses: actions/upload-artifact@v4
         with:
-          name: ios-device-public-key
+          name: consumption-ios-public-key
           path: ${{ runner.temp }}/ios-public-key/
           retention-days: 1
       - run: npm ci --workspaces=false --ignore-scripts --no-audit --no-fund
@@ -242,22 +252,22 @@ jobs:
       - name: Record terminal result and remove owned credentials and simulator
         if: always()
         env:
-          RESULT: ${{ job.status }}
+          IOS_RESULT: ${{ job.status }}
         run: |
           mkdir -p "$RUNNER_TEMP/consumption-ios-terminal" "$RUNNER_TEMP/consumption-ios"
           cleanup_result=0
           if test -f "$RUNNER_TEMP/consumption-ios-simulator"; then
             python3 scripts/consumption-integration/consumption-native-evidence.py cleanup "$RUNNER_TEMP/consumption-ios-simulator" --output "$RUNNER_TEMP/consumption-ios/cleanup.json" || cleanup_result=1
-          elif test "$RESULT" = success; then
+          elif test "$IOS_RESULT" = success; then
             cleanup_result=1
           fi
-          CLEANUP_RESULT="$cleanup_result" node -e 'const ok=process.env.RESULT==="success"&&process.env.CLEANUP_RESULT==="0";require("fs").writeFileSync(process.env.RUNNER_TEMP+"/consumption-ios-terminal/result.json",JSON.stringify({status:ok?"success":"failure",webCommit:process.env.QUALIFICATION_WEB_COMMIT,opsCommit:process.env.GRIDEX_OPS_COMMIT,cleanupVerified:ok}))'
           rm -f "$RUNNER_TEMP/consumption-ios.key" "$RUNNER_TEMP/consumption-ios.env"
+          CLEANUP_RESULT="$cleanup_result" node scripts/mobile-integration/ios-terminal.mjs record consumption "$RUNNER_TEMP/consumption-ios-terminal/result.json"
           test "$cleanup_result" -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-customer-terminal
+          name: consumption-ios-terminal
           path: ${{ runner.temp }}/consumption-ios-terminal/
           retention-days: 7
       - uses: actions/upload-artifact@v4

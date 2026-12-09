@@ -2,9 +2,11 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { getOpsPortalIdentityForUser, getPortalSession } from '@/lib/customerPortal/service'
-import { createOpsCustomerSupportCase, sendOpsCustomerSupportMessage } from '@/lib/ops/client/customerSupport'
+import { CustomerPortalAccessError, getOpsPortalIdentityForUser, getPortalInvoiceDetail, getPortalSession, getVerifiedContractContext } from '@/lib/customerPortal/service'
+import { createOpsCustomerSupportCase, sendOpsCustomerSupportMessage, validSupportReference } from '@/lib/ops/client/customerSupport'
+import { isOpsError } from '@/lib/ops/errors'
 import { checkRateLimit } from '@/lib/security/rateLimit'
+import { isSupportCategory } from '@/packages/mobile-foundation/src/supportCategories'
 
 function pick(formData: FormData, key: string): string {
   const value = formData.get(key)
@@ -19,22 +21,55 @@ function requestId(formData: FormData): string {
   return value
 }
 
-export async function createSupportTicketAction(formData: FormData) {
-  const { supabase, user } = await getPortalSession()
+class SupportFormError extends Error {}
+
+async function createSupportTicket(formData: FormData) {
+  const session = await getPortalSession()
+  const { supabase, user } = session
+  const formAccount = pick(formData, 'form_account')
+  if (formAccount && formAccount !== user.id) throw new SupportFormError('Ditt kundkonto har ändrats. Öppna formuläret på nytt.')
   const rate = await checkRateLimit(`support-ticket:${user.id}`, { limit: 10, windowMs: 15 * 60 * 1000 })
-  if (!rate.allowed) throw new Error('För många ärenden på kort tid. Vänta en stund och försök igen.')
+  if (!rate.allowed) throw new SupportFormError('För många ärenden på kort tid. Vänta en stund och försök igen.')
 
   const title = pick(formData, 'subject')
   const message = pick(formData, 'description')
-  const category = pick(formData, 'category') || 'general'
-  if (!title || !message) throw new Error('Ange ämne och beskrivning.')
+  const invoiceReference = pick(formData, 'invoice_reference')
+  const contractReference = pick(formData, 'contract_reference')
+  const category = contractReference ? 'contract' : invoiceReference ? 'invoice' : pick(formData, 'category') || 'general'
+  if (!title || !message || title.length > 180 || message.length > (contractReference ? 7400 : invoiceReference ? 7700 : 8000) || !isSupportCategory(category)) throw new SupportFormError('Kontrollera ämne, kategori och beskrivning.')
+  if (invoiceReference && !/^[A-Za-z0-9_-]{1,240}$/.test(invoiceReference)) throw new SupportFormError('Ogiltig fakturareferens.')
+  if (contractReference && (invoiceReference || pick(formData, 'confirm_contract') !== 'yes')) throw new SupportFormError('Bekräfta vilket avtal ärendet gäller.')
   const intentId = requestId(formData)
   const identity = await getOpsPortalIdentityForUser(supabase, user)
-  await createOpsCustomerSupportCase(identity, { title, message, category }, `portal-support-create:${user.id}:${intentId}`)
+  const invoice = invoiceReference ? await getPortalInvoiceDetail(invoiceReference) : null
+  const contract = contractReference ? await getVerifiedContractContext(contractReference, session) : null
+  const siteReference = contract?.site?.site_reference
+  if (contractReference && (!siteReference || siteReference !== pick(formData, 'facility_reference') || !/^[A-Za-z0-9_-]{1,240}$/.test(siteReference))) {
+    throw new SupportFormError('Avtalet och anläggningen kunde inte verifieras. Öppna ärendet från Mina avtal igen.')
+  }
+  const context = siteReference ? `Avtalsreferens ${contractReference}\nAnläggningsreferens ${siteReference}\n\n` : invoice ? `Fakturareferens ${invoice.reference}\n\n` : ''
+  const result = await createOpsCustomerSupportCase(identity, { title, message: context + message, category }, `portal-support-create:${user.id}:${intentId}`)
+  const reference = result?.data?.case_reference
+  if (!validSupportReference(reference)) throw new Error('Bekräftelsen från kundservice saknar ärendereferens.')
 
   revalidatePath('/dashboard/support')
   revalidatePath('/dashboard')
-  redirect('/dashboard/support?status=created')
+  return `/dashboard/support?${new URLSearchParams({ status: 'created', case: reference })}#${reference}`
+}
+
+export async function createSupportTicketAction(formData: FormData) {
+  redirect(await createSupportTicket(formData))
+}
+
+export async function submitSupportTicket(formData: FormData): Promise<{ ok: true; href: string } | { ok: false; error: string; retrySame: boolean }> {
+  try {
+    return { ok: true, href: await createSupportTicket(formData) }
+  } catch (error) {
+    if (error instanceof SupportFormError) return { ok: false, error: error.message, retrySame: false }
+    if (error instanceof CustomerPortalAccessError) return { ok: false, error: 'Logga in igen i en annan flik och försök skicka på nytt här.', retrySame: true }
+    if (isOpsError(error) && error.status === 409) return { ok: false, error: 'Ärendet behöver kontrolleras. Se dina tidigare ärenden innan du skickar ett nytt.', retrySame: true }
+    return { ok: false, error: 'Vi kunde inte bekräfta att ärendet skickades. Försök skicka samma ärende igen.', retrySame: true }
+  }
 }
 
 export async function addSupportMessageAction(formData: FormData) {

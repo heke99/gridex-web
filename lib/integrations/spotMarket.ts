@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { fetchMonthlySpotAverageFromElprisetJustNu, stockholmDateParts } from '@/lib/gridex/pricing/elprisetjustnu'
+import { stockholmDateParts } from '@/lib/gridex/pricing/elprisetjustnu'
+import { readMarketMonth } from '@/lib/gridex/pricing/marketMonthArchive'
 
 export type PriceArea = 'SE1' | 'SE2' | 'SE3' | 'SE4'
 
@@ -81,11 +82,11 @@ export async function importMonthlySpotPrices(
 
   for (const area of areas) {
     try {
-      const aggregate = await fetchMonthlySpotAverageFromElprisetJustNu({
+      const aggregate = await readMarketMonth({
         year: params.year,
         month: params.month,
         priceArea: area,
-      })
+      }, { refresh: true })
       if (!aggregate) throw new Error('Missing monthly price aggregate')
       imported.push({
         priceArea: area,

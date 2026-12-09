@@ -1,10 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 
 export const API_PERFORMANCE_SCHEMA = 'gridex.api-performance.v1'
 export const API_PERFORMANCE_PREFIX = '[gridex-api-performance] '
 
-const surfaces = new Set(['contracts_feed', 'contracts_endpoint', 'energy_area', 'quote', 'quote_validation', 'market_price'])
-type Surface = 'contracts_feed' | 'contracts_endpoint' | 'energy_area' | 'quote' | 'quote_validation' | 'market_price'
+export const apiPerformanceSurfaces = ['contracts_feed', 'contracts_endpoint', 'energy_area', 'quote', 'quote_validation', 'checkout_context', 'market_price',
+  'mobile_contracts', 'mobile_sites', 'mobile_consumption', 'mobile_invoices', 'mobile_support', 'mobile_inbox', 'mobile_documents', 'mobile_profile'] as const
+type Surface = typeof apiPerformanceSurfaces[number]
+export const checkoutPerformanceSteps = ['handoff_lookup', 'checkout_catalogue', 'checkout_quote_validation', 'handoff_storage'] as const
+type CheckoutStep = typeof checkoutPerformanceSteps[number]
 type CacheLayer = 'integration_context' | 'public_contract_data' | 'public_contract_snapshot' | 'public_contract_refresh'
 type CacheResult = 'hit' | 'miss' | 'join' | 'bypass' | 'lookup' | 'fill' | 'scheduled' | 'error'
 const cacheLayers = new Set<CacheLayer>(['integration_context', 'public_contract_data', 'public_contract_snapshot', 'public_contract_refresh'])
@@ -16,11 +20,20 @@ const publicRoutes = new Set([
   '/website/market-price/current', '/website/portfolio-prices', '/website/legal-bundle',
   '/website/customer-applications', '/website/customer-events', '/website/switch-status',
 ])
+const customerRoutes = new Set([
+  '/customer/portal-bundle', '/customer/contracts', '/customer/sites', '/customer/invoices', '/customer/documents',
+  '/customer/legal-acceptances', '/customer/powers-of-attorney', '/customer/me', '/customer/profile-update',
+  '/customer/notifications', '/customer/notifications/read', '/customer/support/cases',
+  '/customer/consumption/sites', '/customer/consumption/metering-values',
+])
 
 /** Bounded route labels only: never include a URL, query, customer ID or document reference. */
 export function apiPerformanceRoute(path: string): string {
   const route = path.split('?', 1)[0].replace(/^\/api\/v1(?=\/|$)/, '').replace(/\/+$/, '')
   if (publicRoutes.has(route)) return route
+  if (customerRoutes.has(route)) return route
+  if (/^\/customer\/invoices\/[^/]+$/.test(route)) return '/customer/invoices/:reference'
+  if (/^\/customer\/support\/cases\/[^/]+(?:\/|$)/.test(route)) return '/customer/support/cases/:reference'
   if (/^\/website\/customer-applications\//.test(route)) return '/website/customer-applications/:reference'
   if (/^\/(customer|customer-portal)(\/|$)/.test(route)) return '/customer/*'
   if (/^\/staff(\/|$)/.test(route)) return '/staff/*'
@@ -41,6 +54,7 @@ type CacheObservation = { layer: CacheLayer; result: CacheResult; count: number 
 type Measurement = {
   upstream: UpstreamObservation[]
   cache: Map<string, CacheObservation>
+  steps: Array<{ step: CheckoutStep; duration_ms: number; outcome: 'success' | 'error' }>
   truncated: number
   closed: boolean
 }
@@ -64,6 +78,20 @@ export function recordApiCache(layer: CacheLayer, result: CacheResult): void {
   const existing = current.cache.get(key)
   if (existing) existing.count = counter(existing.count + 1)
   else current.cache.set(key, { layer, result, count: 1 })
+}
+
+export async function observeCheckoutStep<T>(step: CheckoutStep, operation: () => Promise<T>): Promise<T> {
+  const current = measurements.getStore()
+  if (!checkoutPerformanceSteps.includes(step) || !current || current.closed || current.steps.length >= 8) return operation()
+  const start = performance.now()
+  let outcome: 'success' | 'error' = 'error'
+  try {
+    const result = await operation()
+    outcome = 'success'
+    return result
+  } finally {
+    current.steps.push({ step, duration_ms: milliseconds(performance.now() - start), outcome })
+  }
 }
 
 export function recordOpsPerformance(input: {
@@ -94,11 +122,18 @@ export function recordOpsPerformance(input: {
 }
 
 /** One compact server-log record per measured operation; no exporter, database write or timer. */
-export async function observeApiOperation<T>(surface: Surface, operation: () => Promise<T>): Promise<T> {
+export async function observeApiOperation<T>(surface: Surface, operation: () => Promise<T>, mobileVersion?: string): Promise<T> {
   const parent = measurements.getStore()
   if (parent && !parent.closed) return operation()
-  const current: Measurement = { upstream: [], cache: new Map(), truncated: 0, closed: false }
+  const current: Measurement = { upstream: [], cache: new Map(), steps: [], truncated: 0, closed: false }
   const started = performance.now()
+  const mobileSurface = surface.startsWith('mobile_')
+  const apiRevision = mobileSurface ? process.env.VERCEL_GIT_COMMIT_SHA : undefined
+  const mobile = mobileSurface ? {
+    request_id: randomUUID(),
+    ...(mobileVersion && /^\d{1,10}\.\d{1,10}\.\d{1,10}$/.test(mobileVersion) ? { app_version: mobileVersion } : {}),
+    ...(apiRevision && /^[a-f0-9]{40}$/.test(apiRevision) ? { server_revision: apiRevision } : {}),
+  } : {}
   let success = false
   let status: number | null = null
   return measurements.run(current, async () => {
@@ -110,10 +145,12 @@ export async function observeApiOperation<T>(surface: Surface, operation: () => 
     } finally {
       current.closed = true
       emit({
-        kind: 'operation', surface: surfaces.has(surface) ? surface : 'other',
+        kind: 'operation', surface: apiPerformanceSurfaces.includes(surface) ? surface : 'other',
         duration_ms: milliseconds(performance.now() - started), status,
+        ...mobile,
         outcome: success ? 'success' : 'error', upstream: current.upstream,
         cache: [...current.cache.values()], upstream_truncated: current.truncated,
+        ...(current.steps.length ? { steps: current.steps } : {}),
       })
     }
   })

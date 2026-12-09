@@ -3,11 +3,12 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createSupabaseServerActionClient } from '@/lib/supabase/server'
-import { isOpsError, submitOpsCustomerProfileUpdate } from '@/lib/ops/client'
+import { isOpsError } from '@/lib/ops/client'
 import { opsErrorDetails } from '@/lib/customerPortal/apiErrors'
 import { getOpsPortalIdentityForUser } from '@/lib/customerPortal/service'
 import { passwordMeetsPolicy, PASSWORD_REQUIREMENT_TEXT } from '@/lib/auth/passwordPolicy'
-import { supabaseService } from '@/lib/supabase/service'
+import { submitCustomerProfileChange } from '@/lib/customerPortal/profileChange'
+import { customerContactFields } from '@/lib/customerPortal/writeValidation'
 
 function pick(formData: FormData, key: string): string {
   const value = formData.get(key)
@@ -49,7 +50,7 @@ export async function updateCustomerProfileAction(baseline: ProfileFormBaseline,
     redirect('/dashboard/profile?status=profile-reload')
   }
 
-  const fields = ['first_name', 'last_name', 'phone', 'language_code'] as const
+  const fields = customerContactFields
   const profilePayload: Partial<Omit<ProfileFormBaseline, 'userId'>> = {}
   for (const field of fields) {
     if (!formData.has(field)) continue
@@ -69,16 +70,18 @@ export async function updateCustomerProfileAction(baseline: ProfileFormBaseline,
     throw new Error('Åtgärds-ID saknas. Ladda om sidan och försök igen.')
   }
   let profileUpdated = false
+  let projectionPending = false
   try {
     const identity = await getOpsPortalIdentityForUser(supabase, user)
-    const result = await submitOpsCustomerProfileUpdate({
+    const change = await submitCustomerProfileChange({
       identity,
       idempotencyKey: operationId,
       profile: profilePayload,
       metadata: { source: 'customer_profile_action' },
     })
-    if (!result.ok) throw new Error('Profile update was not accepted.')
-    profileUpdated = result.data?.profile_updated === true
+    if (!change.result.ok) throw new Error('Profile update was not accepted.')
+    profileUpdated = change.result.data?.profile_updated === true
+    projectionPending = change.projectionPending
   } catch (syncError) {
     if (isOpsError(syncError) && (syncError.status === 400 || syncError.status === 422)) {
       const field = fields.find(name => name === opsErrorDetails(syncError).field)
@@ -97,19 +100,9 @@ export async function updateCustomerProfileAction(baseline: ProfileFormBaseline,
     redirect('/dashboard/profile?status=profile-pending')
   }
 
-  const { data, error } = await supabaseService.from('customer_profiles')
-    .update(profilePayload)
-    .eq('user_id', user.id)
-    .select('user_id')
-    .maybeSingle()
-
   revalidatePath('/dashboard/profile')
   revalidatePath('/dashboard')
-  if (error || !data) {
-    console.error('[customer profile] local projection update failed', { code: error?.code ?? 'missing_profile' })
-    redirect('/dashboard/profile?status=profile-local-sync-failed')
-  }
-  redirect('/dashboard/profile?status=profile-updated')
+  redirect(projectionPending ? '/dashboard/profile?status=profile-visibility-pending' : '/dashboard/profile?status=profile-updated')
 }
 
 export async function updateCustomerEmailAction(formData: FormData) {

@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, type MouseEvent } from 'react'
 import type { PoaArchiveList } from '@/lib/ops/client/poaArchive'
+import { useDocumentSectionPage, validDocumentCursor } from './useDocumentSectionPage'
 
 type ArchivePage = Pick<PoaArchiveList, 'data' | 'page'>
 const archiveEndpoint = '/api/web/customer/powers-of-attorney/evidence'
@@ -14,42 +14,37 @@ const archiveMessages: Record<ArchivePage['data'][number]['archive_status'], str
   unavailable: unavailableMessage,
 }
 
-export default function PoaArchivePages({ initialPage, documentCursor }: { initialPage: ArchivePage | null; documentCursor?: string }) {
-  const [result, setResult] = useState(initialPage)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function showNextPage(event: MouseEvent<HTMLAnchorElement>, cursor: string) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    if (pending) return
-
-    setPending(true)
-    setError(null)
-    try {
-      const query = new URLSearchParams({ limit: '20', cursor })
-      const response = await fetch(`${archiveEndpoint}?${query}`, { cache: 'no-store' })
-      if (!response.ok) throw new Error('Archive request failed')
-      const page = await response.json() as ArchivePage
-      setResult(page)
-    } catch {
-      setError('Nästa sida kunde inte hämtas. Försök igen.')
-    } finally {
-      setPending(false)
-    }
+function parsePage(value: unknown): ArchivePage {
+  const page = value as ArchivePage | null
+  if (!Array.isArray(page?.data) || !page.data.every(row => row && typeof row.power_of_attorney_reference === 'string') ||
+    typeof page.page?.has_more !== 'boolean' ||
+    (page.page.has_more ? !validDocumentCursor(page.page.next_cursor) : page.page.next_cursor !== null)) {
+    throw new Error('Invalid archive page')
   }
+  return page
+}
+
+export default function PoaArchivePages({ initialPage, initialCursor, documentCursor }: {
+  initialPage: ArchivePage | null; initialCursor?: string; documentCursor?: string
+}) {
+  const { page: result, cursor, href, load, busy, failed } = useDocumentSectionPage({
+    key: 'poa_cursor', endpoint: `${archiveEndpoint}?limit=20`, initialPage, initialCursor, companionCursor: documentCursor, parsePage,
+  })
 
   if (!result) {
     return (
       <section className="rounded-3xl border border-white/10 bg-black/30 p-6" aria-labelledby="poa-archive-heading">
         <h2 id="poa-archive-heading" className="text-lg font-semibold">Mina fullmakter</h2>
-        <p className="mt-3 text-sm text-white/60">Fullmaktsdokumenten kan inte hämtas just nu. Försök igen senare eller kontakta kundtjänst.</p>
+        {busy ? <p role="status">Hämtar fullmakter…</p> : <>
+          <p className="mt-3 text-sm text-white/60">Fullmaktsdokumenten kan inte hämtas just nu.</p>
+          <a href={href(cursor)} onClick={event => void load(event, cursor)} className="mt-2 inline-block underline">Försök hämta fullmakterna igen</a>
+        </>}
       </section>
     )
   }
-  const nextCursor = result.page.has_more ? result.page.next_cursor : null
+  const nextCursor = result.page.has_more && result.page.next_cursor !== cursor ? result.page.next_cursor : null
   return (
-    <section className="space-y-4" aria-labelledby="poa-archive-heading" aria-busy={pending}>
+    <section className="space-y-4" aria-labelledby="poa-archive-heading" aria-busy={busy}>
       <h2 id="poa-archive-heading" className="text-lg font-semibold">Mina fullmakter</h2>
       {result.data.map(item => {
         const download = item.archive_status === 'archived_unverified' ? item.download_url : null
@@ -72,15 +67,15 @@ export default function PoaArchivePages({ initialPage, documentCursor }: { initi
         )
       })}
       {result.data.length === 0 ? <p className="text-sm text-white/60">Inga fullmaktsdokument finns att visa ännu.</p> : null}
-      {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
-      {nextCursor ? (
-        <a href={`/dashboard/documents?${new URLSearchParams({ poa_cursor: nextCursor, ...(documentCursor ? { document_cursor: documentCursor } : {}) })}`}
-          onClick={event => void showNextPage(event, nextCursor)}
-          aria-disabled={pending}
+      {failed && <p role="alert" className="text-sm text-amber-200">Nästa sida kunde inte hämtas. Försök igen.</p>}
+      {(cursor || nextCursor) && <nav aria-label="Fullmaktssidor" className="flex flex-wrap gap-4">
+        {cursor && <a href={href(null)} onClick={event => void load(event, null)} className="underline">Första fullmaktssidan</a>}
+        {nextCursor && <a href={href(nextCursor)} onClick={event => void load(event, nextCursor)}
+          aria-disabled={busy}
           className="inline-flex rounded-xl border border-white/10 px-4 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-4">
-          {pending ? 'Hämtar fullmakter…' : 'Visa fler fullmakter'}
-        </a>
-      ) : null}
+          {busy ? 'Hämtar fullmakter…' : 'Visa fler fullmakter'}
+        </a>}
+      </nav>}
     </section>
   )
 }

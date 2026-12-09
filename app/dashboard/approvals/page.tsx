@@ -15,10 +15,10 @@ export const dynamic = 'force-dynamic'
 
 export default async function DashboardApprovalsPage() {
   const approvals = await getCustomerPortalApprovals()
-  const documentsByReference = new Map<string, CustomerDocument | null>()
+  const documentsByReference = new Map<string, CustomerDocument[]>()
   for (const document of approvals.documents) {
     const reference = document.document_reference
-    documentsByReference.set(reference, documentsByReference.has(reference) ? null : document)
+    documentsByReference.set(reference, [...(documentsByReference.get(reference) ?? []), document])
   }
 
   return (
@@ -32,11 +32,13 @@ export default async function DashboardApprovalsPage() {
 
       <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
         <h2 className="text-lg font-semibold">Mina godkännanden</h2>
+        {approvals.documentListIncomplete && <p role="status" className="mt-2 text-sm text-amber-100">Vissa dokumentlänkar kunde inte hämtas. <Link className="underline" href="/dashboard/approvals">Försök igen</Link>.</p>}
         <div className="mt-4 space-y-3">
           {approvals.legalAcceptances.map(item => {
-            const document = item.document_reference ? documentsByReference.get(item.document_reference) : null
-            const matchesVersion = document && (!item.version || document.version === item.version)
-            const href = matchesVersion ? document.download_url || document.file_url : null
+            const versions = item.document_reference ? documentsByReference.get(item.document_reference) ?? [] : []
+            const matches = item.version ? versions.filter(document => document.version === item.version) : []
+            const document = matches.length === 1 ? matches[0] : null
+            const href = document?.download_url || document?.file_url
             return (
               <div key={item.id} className="rounded-2xl border border-white/10 bg-black/30 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -72,7 +74,7 @@ export default async function DashboardApprovalsPage() {
           })}
           {approvals.legalAcceptances.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-white/60">
-              Inga godkännanden visas ännu.
+              {approvals.legalAcceptancesUnavailable ? 'Godkännanden kunde inte hämtas just nu.' : 'Inga godkännanden visas ännu.'}
             </div>
           ) : null}
         </div>
@@ -107,7 +109,7 @@ export default async function DashboardApprovalsPage() {
           ))}
           {approvals.powersOfAttorney.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-white/60">
-              Fullmakt visas när den är kopplad till din kundprofil.
+              {approvals.powersOfAttorneyUnavailable ? 'Fullmakter kunde inte hämtas just nu.' : 'Fullmakt visas när den är kopplad till din kundprofil.'}
             </div>
           ) : null}
         </div>

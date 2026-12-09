@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-22T14:40:39.039Z",
-  "migration_count": 56,
+  "generated_at": "2026-12-09T03:44:57.544Z",
+  "migration_count": 77,
   "version_collisions": [],
   "migrations": [
     {
@@ -283,6 +283,111 @@
       "file": "20261122161000_atomic_website_reconciliation_enqueue.sql",
       "version": "20261122161000",
       "sha256": "23cb802a58aabdb0d52ccd64fe4d5c4a15a6f5a66b73cd12e71400e42457fbab"
+    },
+    {
+      "file": "20261208200624_web_mobile_config.sql",
+      "version": "20261208200624",
+      "sha256": "e5b1efca18a42b084fc17e7fdc52d6590e1a47a5c1063188213271bc4b8573f2"
+    },
+    {
+      "file": "20261208202039_web_receipt_ordering.sql",
+      "version": "20261208202039",
+      "sha256": "f945de4a7383c33100bedeec64e575c00122278f539cbd6e37174634616faf26"
+    },
+    {
+      "file": "20261208202759_web_monthly_spot_revisions.sql",
+      "version": "20261208202759",
+      "sha256": "2b2d7fde95259bef51e02862da9c3b25d8a6d9955f9d649e3f4ab29b8113c668"
+    },
+    {
+      "file": "20261208204550_web_invoice_event_projection.sql",
+      "version": "20261208204550",
+      "sha256": "7a732f48b45c75ecdf87e58e175dc77d3d2a57c05fbaad44af456cd54a6e07ff"
+    },
+    {
+      "file": "20261208205146_web_market_month_archive.sql",
+      "version": "20261208205146",
+      "sha256": "baeacf36a82f9cb90512bd825ea938f931e20a9d0b68a3814d2c2448807f3736"
+    },
+    {
+      "file": "20261208211000_web_customer_messages.sql",
+      "version": "20261208211000",
+      "sha256": "e9b891419bf6564a83f5ec7d35990631c130a08ffd77fbe840a5e4bb41c699d7"
+    },
+    {
+      "file": "20261208212500_web_customer_push.sql",
+      "version": "20261208212500",
+      "sha256": "2cfbbf3200a5e70959fdcf14e6b093b3d1899eee09ea9fdf9ebc19f2e113b1af"
+    },
+    {
+      "file": "20261208214000_web_customer_notification_review.sql",
+      "version": "20261208214000",
+      "sha256": "596500dc55d0451c474f70be7c8e70ce9303ece8774a3ab7d16042a23a0943ff"
+    },
+    {
+      "file": "20261208215500_web_local_support_notes.sql",
+      "version": "20261208215500",
+      "sha256": "8732ff876ee3b208b717b63b94f70774668f238e15f9fcf9a56f0d9d836e6c0d"
+    },
+    {
+      "file": "20261209201000_web_invoice_availability_notice.sql",
+      "version": "20261209201000",
+      "sha256": "acab840a54ad804815113cc977fc40f13ee62ef4981383be4b4c9635bcd42be9"
+    },
+    {
+      "file": "20261209203000_web_checkout_handoff_attempt.sql",
+      "version": "20261209203000",
+      "sha256": "cee540a64e0d5afacff8582dcc930d77b2014349ae9f2365b7d6e90575a46eb3"
+    },
+    {
+      "file": "20261209204500_web_customer_message_groups.sql",
+      "version": "20261209204500",
+      "sha256": "d66275472520a71e32b269e47646922dd8bd8149461e42c5c7b7afe33ee47fd6"
+    },
+    {
+      "file": "20261209205500_web_push_capacity_retry.sql",
+      "version": "20261209205500",
+      "sha256": "6f727e65f3b6902c753d143ff75264a94fe841297d3c9e269eace59cd8d9ba4f"
+    },
+    {
+      "file": "20261209211000_web_profile_projection_jobs.sql",
+      "version": "20261209211000",
+      "sha256": "0c84719f7b63ab67801c8e516279f5fede454e6abe292f22f7a2593807102249"
+    },
+    {
+      "file": "20261209212000_web_portal_invitation_recovery.sql",
+      "version": "20261209212000",
+      "sha256": "c99aa8bc677a0057f90d852cd6addebd5dbd68124a7fea1fab06751dffa50cc6"
+    },
+    {
+      "file": "20261209212500_web_auth_confirmation_profile_sync.sql",
+      "version": "20261209212500",
+      "sha256": "eaf07e6e00a60cac42fb8a5db54c048ad140da4b4838879901d00ba493c21305"
+    },
+    {
+      "file": "20261209213500_web_move_out_receipt.sql",
+      "version": "20261209213500",
+      "sha256": "38fc69c2f9b4f4708e44a88e95f24e88c259d07a6626ef0fa871481e5fd0946b"
+    },
+    {
+      "file": "20261209214500_web_cis_action_decisions.sql",
+      "version": "20261209214500",
+      "sha256": "da9e71bc3ffb75d8d29dba344ff290d4e4c5c5a54062e99a18f36619dcb5829a"
+    },
+    {
+      "file": "20261209215000_web_portal_outbox_admin_replay.sql",
+      "version": "20261209215000",
+      "sha256": "3436fbf1d81eb79242f48d6b54e245a16257a98e0c7225205180162222eff090"
+    },
+    {
+      "file": "20261209220000_web_checkout_status_readback.sql",
+      "version": "20261209220000",
+      "sha256": "8b109db1f2748ebaf90fd7b96fb2ad7a3033276e220efc22a45c645727e8fc7b"
+    },
+    {
+      "file": "20261209221000_web_ops_health_observations.sql",
+      "version": "20261209221000",
+      "sha256": "a75774162e3a48679797f6030a14ea72af5e1fe47aa409fa584a9e491f8f4843"
     }
   ]
 }

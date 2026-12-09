@@ -3,6 +3,7 @@ import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { createSupabaseServerClient, getVerifiedServerUser } from '@/lib/supabase/server'
+import { isAuthServiceUnavailable } from '@/lib/supabase/authAvailability'
 import UserMenu from '@/components/account/UserMenu'
 import DashboardNav from './ui/DashboardNav'
 import { loadUserPermissionsWithClient } from '@/lib/auth/permissions'
@@ -87,8 +88,16 @@ export default async function DashboardLayout({
 
   const {
     data: { user },
+    error,
   } = await getVerifiedServerUser(supabase)
 
+  if (isAuthServiceUnavailable(error)) {
+    return <main className="mx-auto max-w-3xl px-6 py-10 text-white">
+      <h1 className="text-2xl font-semibold">Mina sidor</h1>
+      <p className="mt-3" role="status">Inloggningen kan inte verifieras just nu.</p>
+      <a href="" className="mt-3 inline-block underline">Försök igen</a>
+    </main>
+  }
   if (!user) {
     redirect(buildLoginRedirect('/dashboard'))
   }
@@ -116,7 +125,7 @@ export default async function DashboardLayout({
 
   return (
     <PermissionsProvider permissions={permissions}>
-      <AuthSessionSync />
+      <AuthSessionSync userId={user.id} />
       <div className="flex min-h-screen flex-col bg-black text-white">
         <header className="sticky top-0 z-40 border-b border-white/10 bg-black/80 backdrop-blur">
           <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between">

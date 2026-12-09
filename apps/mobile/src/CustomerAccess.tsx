@@ -1,6 +1,7 @@
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
+import { customerInvoiceStatusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
 import { ConsumptionPanel } from './ConsumptionPanel';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, TextInput, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {CustomerList,ContractSummary} from './CustomerList';
@@ -10,17 +11,75 @@ import { useCustomerAccount } from './useCustomerAccount';
 import { customerWebOrigin } from './accountClient';
 import { SupportComposer } from './SupportComposer';
 import { InvoicePanel, SupportPanel } from './CustomerDetailPanels';
-import { contractWebUrl } from './customerEndpoint';
-import { recoveryUrl, type Resource } from './customerData';
+import { contractWebUrl, customerEndpoint, moveOutWebUrl } from './customerEndpoint';
+import { customerBindingMessage, recoveryUrl, type Resource } from './customerData';
+import { mobileFeatureForResource, type MobileConfig } from '../../../packages/mobile-foundation/src/mobileConfig';
+import { customerAppTargetLabels, notificationAppTarget, type CustomerAppLinkState } from '../../../packages/mobile-foundation/src/customerAppLink';
+import type { PushRegistration } from '../../../packages/mobile-foundation/src/customerPush';
+
+type UpdatePush = (account: string, registration: PushRegistration) => Promise<boolean>;
+export type CustomerPushControls = {
+  settings: (account: string, update: UpdatePush) => React.ReactNode;
+  revoke: (account: string, update: UpdatePush) => Promise<unknown>;
+  pending: string | null;
+  boundAccount: string | null;
+  expiresAt: number | null;
+  bind: (reference: string, account: string) => void;
+  consume: (reference: string) => void;
+};
 
 const labels: Record<Resource, string> = { contracts: 'Avtal', sites: 'Anläggningar', invoices: 'Fakturor', support: 'Support', profile:'Profil', notifications:'Meddelanden', documents:'Dokument', powers:'Fullmakter', acceptances:'Godkännanden' };
-export function CustomerAccess({ brand, consumption = false }: { brand: MobileBrand; consumption?: boolean }) {
-  const a = useCustomerAccount(brand.id, consumption);
+export function CustomerAccess({ brand, consumption = false, config, customerLinks, push, signedOutNotice }: { brand: MobileBrand; consumption?: boolean; config?: MobileConfig | null; customerLinks?: CustomerAppLinkState; push?: CustomerPushControls; signedOutNotice?: React.ReactNode }) {
+  const a = useCustomerAccount(brand.id, consumption, customerLinks);
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [linkError, setLinkError] = useState('');
+  const [invoiceQuestion, setInvoiceQuestion] = useState<string | null>(null);
+  const [unread, setUnread] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [pushUnavailable, setPushUnavailable] = useState(false);
+  const pendingPush = push?.pending;
+  const consumePush = push?.consume;
+  const bindPush = push?.bind;
+  const boundPushAccount = push?.boundAccount;
+  const pushExpiresAt = push?.expiresAt;
+  const openCustomerLink = customerLinks?.open;
+  const resolvePushTarget = a.resolvePushTarget;
+  useEffect(() => {
+    if (!pendingPush || !a.account || !a.active || a.busy || !openCustomerLink || !consumePush || !bindPush) return;
+    const account = a.account;
+    const controller = new AbortController();
+    if (!boundPushAccount) { bindPush(pendingPush, account); return; }
+    const available = boundPushAccount === account && (!pushExpiresAt || pushExpiresAt > Date.now());
+    void (available ? resolvePushTarget(account, pendingPush, controller.signal) : Promise.resolve(null)).then(target => {
+      if (target === undefined || controller.signal.aborted) return;
+      openCustomerLink(target ?? { section: 'inkorg' }, account);
+      setPushUnavailable(target === null);
+      consumePush(pendingPush);
+    });
+    return () => controller.abort();
+  }, [a.account, a.active, a.busy, bindPush, boundPushAccount, consumePush, openCustomerLink, pendingPush, pushExpiresAt, resolvePushTarget]);
   const openSupportWeb = async () => {
-    try { await Linking.openURL(contractWebUrl(customerWebOrigin!, 'support')); }
+    try {
+      const url = new URL(contractWebUrl(customerWebOrigin!, 'support'));
+      if (a.support) url.searchParams.set('case', a.support.reference);
+      await Linking.openURL(url.href);
+    }
     catch { setLinkError('Kunde inte öppna Mina sidor på webben.'); }
+  };
+  const openMoveOutWeb = async (facilityReference: string) => {
+    setLinkError('');
+    try { await Linking.openURL(moveOutWebUrl(customerWebOrigin, facilityReference)); }
+    catch { setLinkError('Flyttanmälan kunde inte öppnas på webben.'); }
+  };
+  const openContractWeb = async (action: 'support' | 'documents', reference: string) => {
+    setLinkError('');
+    try { await Linking.openURL(contractWebUrl(customerWebOrigin!, action, reference)); }
+    catch { setLinkError('Avtalssidan kunde inte öppnas på webben.'); }
+  };
+  const openBindingWeb = async (path: '/aktivera-kundkonto' | '/kundservice') => {
+    setLinkError('');
+    try { await Linking.openURL(new URL(path, customerEndpoint(customerWebOrigin, 'contracts')).href); }
+    catch { setLinkError('Sidan kunde inte öppnas på webben.'); }
   };
   const canLogin = !a.busy && !a.logoutFailed && Boolean(email.trim() && password);
   const submitLogin = () => {
@@ -31,6 +90,9 @@ export function CustomerAccess({ brand, consumption = false }: { brand: MobileBr
   };
   const t = brand.theme;
   const listResource = a.resource === 'invoiceDetail' ? 'invoices' : a.resource === 'supportDetail' ? 'support' : a.resource;
+  const visibleRows = a.resource === 'notifications' && unread ? a.rows?.filter(row => row.status === 'unread' && !row.readAt) : a.rows;
+  const feature = mobileFeatureForResource(consumption ? 'consumption' : a.resource);
+  const paused = Boolean(feature && config && config.features[feature] !== 'available');
   const button = { minHeight: 48, padding: 14, borderRadius: 12, backgroundColor: t.accent };
   const input = { color: t.text, padding: 14, borderWidth: 1, borderColor: t.muted, borderRadius: 12 };
   if (!a.configured) return <Text style={{ color: t.muted }}>Kundanslutningen är inte konfigurerad i detta testbygge.</Text>;
@@ -44,6 +106,8 @@ export function CustomerAccess({ brand, consumption = false }: { brand: MobileBr
     {!a.authenticated ? <>
       <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>Logga in på Mina sidor</Text>
       <Text style={{ color: t.muted }}>Använd samma konto som på hemsidan.</Text>
+      {a.signedOut && !a.busy && !password && !customerLinks?.pending && !pendingPush && signedOutNotice}
+      {customerLinks?.pending && <Text style={{ color: t.muted }}>Logga in för att öppna länken.</Text>}
       <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel="E-post" placeholder="E-post" placeholderTextColor={t.muted} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" textContentType="username" value={email} onChangeText={setEmail} editable={!a.busy} style={input} />
       <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel="Lösenord" placeholder="Lösenord" placeholderTextColor={t.muted} secureTextEntry autoComplete="current-password" returnKeyType="go" onSubmitEditing={submitLogin} textContentType="password" value={password} onChangeText={setPassword} editable={!a.busy} style={input} />
       <Pressable accessibilityRole="button" disabled={!canLogin} onPress={submitLogin} style={[button, { opacity: canLogin ? 1 : 0.5 }]}>
@@ -52,43 +116,108 @@ export function CustomerAccess({ brand, consumption = false }: { brand: MobileBr
       <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openRecovery()} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: t.accent }}>Glömt lösenord? Återställ på hemsidan</Text></Pressable>
     </> : <>
       <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>Mina sidor</Text>
-      {consumption && <ConsumptionPanel theme={t} read={a.readConsumption} initialPreference={a.consumptionPreference} onPreferenceChange={a.setConsumptionPreference} />}
+      {a.bindingProblem && <View style={{ gap: 8 }}>
+        <Text accessibilityRole="alert" style={{ color: t.text }}>{customerBindingMessage(a.bindingProblem)}</Text>
+        {customerWebOrigin && a.bindingProblem === 'customer_binding_required' && <Pressable accessibilityRole="link" style={button} onPress={() => void openBindingWeb('/aktivera-kundkonto')}>
+          <Text style={{ color: t.accentText }}>Koppla kundkontot på webben</Text>
+        </Pressable>}
+        {customerWebOrigin && a.bindingProblem === 'customer_binding_out_of_sync' && <Pressable accessibilityRole="link" style={button} onPress={() => void openBindingWeb('/kundservice')}>
+          <Text style={{ color: t.accentText }}>Kontakta kundservice</Text>
+        </Pressable>}
+      </View>}
+      {pushUnavailable && a.resource === 'notifications' && <Text accessibilityRole="alert" style={{ color: t.text }}>Aviseringens meddelande kunde inte öppnas. Inkorgen visas.</Text>}
+      {a.linkNotice && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.linkNotice}</Text>}
+      {paused && <Text accessibilityRole="alert" style={{ color: t.text }}>Funktionen är tillfälligt otillgänglig i appen.</Text>}
+      {consumption && !paused && <ConsumptionPanel theme={t} read={a.readConsumption} initialPreference={a.consumptionPreference} onPreferenceChange={a.setConsumptionPreference} />}
       {!consumption && <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {(Object.keys(labels) as Resource[]).map(resource => <Pressable key={resource} accessibilityRole="button" accessibilityState={{ selected: listResource === resource, disabled: a.navigationBlocked }} disabled={a.navigationBlocked} onPress={() => void a.switchView(resource)} style={{ minHeight: 48, padding: 10, borderWidth: 1, borderColor: listResource === resource ? t.accent : t.muted, borderRadius: 10 }}><Text style={{ color: t.text }}>{labels[resource]}</Text></Pressable>)}
       </View>
-      {a.rows && <CustomerList key={a.resource} resource={listResource} rows={a.rows} theme={t}>{row => <View key={row.reference} style={{ gap: 6, paddingVertical: 10 }}>
+      {!paused && <>
+      {a.resource === 'notifications' && a.rows && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: !unread }} onPress={() => setUnread(false)} style={button}><Text style={{ color: t.accentText }}>Alla</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: unread }} onPress={() => setUnread(true)} style={button}><Text style={{ color: t.accentText }}>Olästa</Text></Pressable>
+      </View>}
+      {visibleRows && <CustomerList key={a.resource} resource={listResource} rows={visibleRows} theme={t}>{row => {
+        const target = a.resource === 'notifications' && customerLinks ? notificationAppTarget(row.entityType, row.entityId) : null;
+        return <View key={row.reference} style={{ gap: 6, paddingVertical: 10 }}>
         <Text style={{ color: t.text, fontWeight: '600' }}>{String(row.name ?? row.address ?? row.number ?? row.title ?? row.reference)}</Text>
         {a.resource === 'profile' && <PhoneEditor key={row.reference} value={typeof row.phone==='string'?row.phone:null} theme={t} busy={a.busy} submit={a.updatePhone}/>}
         {a.resource === 'notifications' && row.status!=='read' && !row.readAt && <Pressable accessibilityRole="button" disabled={a.busy} onPress={()=>void a.markNotificationRead(row.reference)} style={button}><Text style={{color:t.accentText}}>Markera som läst</Text></Pressable>}
+        {target && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => a.openNotificationTarget(row)} style={button}>
+          <Text style={{ color: t.accentText }}>{customerAppTargetLabels[target.section]}</Text>
+        </Pressable>}
         {a.resource === 'support' && <>
           <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.select('supportDetail', row.reference)} style={button}><Text style={{ color: t.accentText }}>Öppna ärende och meddelanden</Text></Pressable>
         </>}
-        {a.resource === 'contracts' && <ContractSummary row={row} theme={t}/>}
+        {a.resource === 'contracts' && <>
+          <ContractSummary row={row} theme={t}/>
+          {customerWebOrigin && <>
+            <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openContractWeb('support', row.reference)} style={{ minHeight: 48, justifyContent: 'center' }}>
+              <Text style={{ color: t.accent }}>Få hjälp att byta avtalet</Text>
+            </Pressable>
+            <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openContractWeb('documents', row.reference)} style={{ minHeight: 48, justifyContent: 'center' }}>
+              <Text style={{ color: t.accent }}>Visa avtalsdokument på webben</Text>
+            </Pressable>
+          </>}
+        </>}
         {a.resource === 'sites' && <>
           <Text style={{ color: t.muted }}>{[row.postalCode, row.city].filter(Boolean).join(' ')}</Text>
           <Text style={{ color: t.muted }}>Anläggning: {row.facilityId ?? 'Uppgift saknas'}</Text>
           <Text style={{ color: t.muted }}>Elområde: {row.priceArea ?? 'Uppgift saknas'}</Text>
+          <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openMoveOutWeb(row.reference)} style={{ minHeight: 48, justifyContent: 'center' }}>
+            <Text style={{ color: t.accent }}>Flyttanmälan och kvitton på webben</Text>
+          </Pressable>
         </>}
         {a.resource === 'invoices' && <>
           <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.select('invoiceDetail', row.reference)} style={button}><Text style={{ color: t.accentText }}>Visa fakturadetaljer</Text></Pressable>
           <Text style={{ color: t.text }}>{row.amount === null ? 'Belopp saknas' : `${row.amount} ${row.currency ?? '(valuta saknas)'}`}</Text>
-          <Text style={{ color: t.muted }}>Förfallodag: {row.dueDate ?? 'Uppgift saknas'}</Text>
+          <Text style={{ color: t.muted }}>Förfallodag: {formatCustomerDate(typeof row.dueDate === 'string' ? row.dueDate : null)}</Text>
           {typeof row.paidAt === 'string' && formatCustomerDate(row.paidAt) !== '—' && <Text style={{ color: t.muted }}>Betald: {formatCustomerDate(row.paidAt)}</Text>}
         </>}
-        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url))} /> : <Text style={{ color: t.muted }}>Status: {row.status ?? 'Uppgift saknas'}</Text>}
-      </View>}</CustomerList>}
-      {a.resource === 'support' && <SupportComposer theme={t} busy={a.busy} submit={(title, message) => a.submitSupport(title, message)} />}
-      {a.support && a.support.status !== 'closed' && <SupportComposer key={a.support.reference} theme={t} busy={a.busy} reply submit={(title, message) => a.submitSupport(title, message, a.support!.reference)} />}
+        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url),typeof row.version === 'string' ? row.version : undefined)} /> : <Text style={{ color: t.muted }}>Status: {a.resource === 'invoices' ? customerInvoiceStatusLabel(typeof row.status === 'string' ? row.status : null) : row.status ?? 'Uppgift saknas'}</Text>}
+        </View>;
+      }}</CustomerList>}
+      {!a.bindingProblem && a.resource === 'support' && <SupportComposer theme={t} busy={a.busy} draft={a.supportDrafts.new}
+        changeDraft={draft => a.saveSupportDraft('new', draft)} submit={(title, message, category) => a.submitSupport(title, message, undefined, category)} />}
+      {a.support && a.support.status !== 'closed' && a.support.status !== 'resolved' && <SupportComposer key={a.support.reference} theme={t} busy={a.busy} reply
+        draft={a.supportDrafts[`case:${a.support.reference}`]} changeDraft={draft => a.saveSupportDraft(`case:${a.support!.reference}`, draft)}
+        submit={(title, message) => a.submitSupport(title, message, a.support!.reference)} />}
       {(a.resource === 'support' || a.resource === 'invoices') && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>{a.resource === 'invoices' ? 'Visa fler fakturor' : 'Visa fler ärenden'}</Text></Pressable>}
+      {['sites', 'documents', 'notifications'].includes(a.resource) && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler</Text></Pressable>}
       {a.invoice && <InvoicePanel invoice={a.invoice} theme={t} busy={a.busy} back={() => void a.select('invoices')} openDocument={reference => void a.openDocument(a.invoice!.reference, reference, url => Linking.openURL(url))} />}
+      {a.invoice && (!config || config.features.support === 'available') && <>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: invoiceQuestion === a.invoice.reference }} disabled={a.busy}
+          onPress={() => setInvoiceQuestion(invoiceQuestion === a.invoice!.reference ? null : a.invoice!.reference)} style={button}>
+          <Text style={{ color: t.accentText }}>Fråga om fakturan</Text>
+        </Pressable>
+        {invoiceQuestion === a.invoice.reference && <SupportComposer key={a.invoice.reference} theme={t} busy={a.busy} invoice
+          draft={a.supportDrafts[`invoice:${a.invoice.reference}`]} changeDraft={draft => a.saveSupportDraft(`invoice:${a.invoice!.reference}`, draft)}
+          submit={(title, message) => a.submitSupport(title, message, undefined, 'invoice', a.invoice!.reference)} />}
+      </>}
       {a.support && <SupportPanel detail={a.support} theme={t} busy={a.busy} back={() => void a.select('support')} openWeb={() => void openSupportWeb()} />}
       {a.support && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler meddelanden</Text></Pressable>}
       <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.retry()} style={button}><Text style={{ color: t.accentText, textAlign: 'center' }}>Hämta igen</Text></Pressable>
       </>}
+      </>}
     </>}
     {a.busy && <ActivityIndicator accessibilityLabel="Hämtar kunduppgifter" color={t.accent} />}
     {(a.error || linkError) !== '' && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.error || linkError}</Text>}
-    {(a.busy || a.authenticated || a.logoutFailed) && <Pressable accessibilityRole="button" disabled={a.busy && a.logoutFailed} onPress={() => { setPassword(''); setLinkError(''); a.logout(); }} style={button}><Text style={{ color: t.accentText, textAlign: 'center' }}>{a.logoutFailed ? 'Försök logga ut igen' : a.busy ? 'Avbryt och logga ut' : 'Logga ut'}</Text></Pressable>}
+    {a.active && a.account && !consumption && push?.settings(a.account, a.updatePush)}
+    {(a.busy || a.authenticated || a.logoutFailed) && <Pressable accessibilityRole="button" disabled={leaving || (a.busy && a.logoutFailed)} onPress={() => {
+      setPassword(''); setLinkError(''); setInvoiceQuestion(null); setPushUnavailable(false);
+      if (customerLinks?.pending) customerLinks.resolve(customerLinks.pending.sequence);
+      if (push?.pending) push.consume(push.pending);
+      if (!a.account || !push) { a.logout(); return; }
+      setLeaving(true);
+      const { account, updatePush } = a;
+      let cancelTimeout = () => {};
+      const deadline = new Promise(resolve => {
+        const timeout = setTimeout(resolve, 3_000);
+        cancelTimeout = () => clearTimeout(timeout);
+      });
+      void Promise.race([push.revoke(account, updatePush), deadline])
+        .catch(() => undefined).finally(() => { cancelTimeout(); setLeaving(false); a.logout(); });
+    }} style={button}><Text style={{ color: t.accentText, textAlign: 'center' }}>{a.logoutFailed ? 'Försök logga ut igen' : a.busy ? 'Avbryt och logga ut' : 'Logga ut'}</Text></Pressable>}
   </View>;
 }

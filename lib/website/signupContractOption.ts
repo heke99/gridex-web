@@ -39,6 +39,7 @@ export type SignupContractOption = {
   noticePeriodDays?: number | null;
   noticePeriodMonths?: number | null;
   automaticRenewal?: boolean | null;
+  priceTermsBlocked?: boolean;
   included?: string[] | string | null;
   excluded?: string[] | string | null;
   startInfo?: string | null;

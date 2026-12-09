@@ -21,11 +21,22 @@ for (const route of ['mina-sidor', 'dashboard', 'aktivera-kundkonto']) await cp(
 const invoiceApi = 'app/api/web/customer/invoices'
 await mkdir(join(isolated, invoiceApi), { recursive: true })
 await cp(join(root, invoiceApi), join(isolated, invoiceApi), { recursive: true })
-// These scenarios do not invoke profile/support actions; avoid registering unrelated forms.
-for (const route of ['profile', 'support', 'documents', 'approvals', 'privacy']) await rm(join(isolated, 'app/dashboard', route), { recursive: true, force: true })
+// Avoid registering forms outside the customer journeys in this fixture.
+for (const route of ['profile', 'documents', 'approvals', 'privacy']) await rm(join(isolated, 'app/dashboard', route), { recursive: true, force: true })
 await mkdir(join(isolated, 'app/checkout-fixture'), { recursive: true })
+await mkdir(join(isolated, 'app/catalog-fixture'), { recursive: true })
 await mkdir(join(isolated, 'app/login'), { recursive: true })
 await writeFile(join(isolated, 'app/checkout-fixture/page.tsx'), `export {default} from '@/tests/fixtures/customer-checkout'`)
+await writeFile(join(isolated, 'app/catalog-fixture/page.tsx'), `
+import { cookies } from 'next/headers'
+import ElectricityCalculator from '@/components/ElectricityCalculator'
+import { CUSTOMER_CATALOG_PAUSED_NOTICE } from '@/lib/website/customerFacingCopy'
+export default async function CatalogFixture() {
+  const mode = (await cookies()).get('journey-mode')?.value
+  const contracts = mode === 'withdrawn' ? [] : [{name:'Syntetiskt avtal', value:'test', offerReference:'test'}]
+  return <ElectricityCalculator contracts={contracts} contractsLoadError={mode === 'stale' ? CUSTOMER_CATALOG_PAUSED_NOTICE : null} />
+}
+`)
 await writeFile(join(isolated, 'app/login/page.tsx'), `export default function Login(){return <h1>Logga in</h1>}`)
 await writeFile(join(isolated, 'app/layout.tsx'), `import './globals.css';export default function Layout({children}:{children:React.ReactNode}){return <html lang="sv"><body className="bg-black text-white">{children}</body></html>}`)
 await cp(join(root, 'app/globals.css'), join(isolated, 'app/globals.css'))
@@ -52,7 +63,7 @@ try {
   }
   // Finish lazy development compilation before attaching a browser. A first
   // compile can otherwise trigger Fast Refresh during an in-flight Firefox nav.
-  for (const route of ['/dashboard', '/dashboard/contracts', '/dashboard/invoices', '/aktivera-kundkonto', '/login', '/checkout-fixture']) {
+  for (const route of ['/dashboard', '/dashboard/contracts', '/dashboard/invoices', '/dashboard/support', '/aktivera-kundkonto', '/login', '/checkout-fixture', '/catalog-fixture']) {
     const response = await fetch(origin + route, { signal: AbortSignal.timeout(60000) })
     const body = await response.text()
     if (!response.ok) throw Error(`Fixture warm-up failed at ${route}: ${body.slice(-1000)} ${output.slice(-1000)}`)

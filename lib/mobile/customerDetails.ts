@@ -24,20 +24,33 @@ export function approvedDocumentUrl(value: unknown, origins: readonly string[]):
   } catch { return null; }
 }
 
+export function configuredDocumentOrigins(): string[] {
+  return (process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS ?? '').split(',').map(origin => origin.trim()).filter(Boolean)
+}
+
+export function documentAllowsLookup(row: Record<string, unknown>, origins: readonly string[], invoiceAttachment = false): boolean {
+  const status = text(row, 'status')
+  if (status && ['revoked', 'deleted', 'withdrawn', 'draft', 'pending', 'unpublished', 'unavailable'].includes(status)) return false
+  if (status && ['available', 'published', 'sent', 'signed', 'released'].includes(status)) return true
+  return (!status && invoiceAttachment && row.secure_url == null) || approvedDocumentUrl(row.secure_url, origins) !== null
+}
+
 function invoiceData(payload: unknown, expected: string) {
   const data = record(record(payload).data); const invoice = record(data.invoice);
   if (reference(invoice, 'invoice_reference') !== expected) throw new Error('Invoice identity mismatch');
-  if (!Array.isArray(data.lines) || !Array.isArray(data.documents)) throw new Error('Invalid invoice detail envelope');
-  return { data, invoice, lines: data.lines, documents: data.documents };
+  if (!Array.isArray(data.documents)) throw new Error('Invalid invoice documents');
+  return { invoice, lines: data.lines, documents: data.documents };
 }
 
 export function invoiceDetail(payload: unknown, expected: string, origins: readonly string[]): InvoiceDetail {
   const { invoice, lines, documents } = invoiceData(payload, expected);
+  if (!Array.isArray(lines)) throw new Error('Invalid invoice lines');
   return {
     reference: expected, number: text(invoice, 'invoice_number'), status: text(invoice, 'status'), currency: text(invoice, 'currency'),
-    amount: amount(invoice, 'amount_inc_vat'), dueDate: text(invoice, 'due_date'), paidAt: text(invoice, 'paid_at'), issuedAt: text(invoice, 'issued_at'), periodStart: text(invoice, 'period_start'), periodEnd: text(invoice, 'period_end'),
+    amount: amount(invoice, 'amount_inc_vat'), amountExVat: amount(invoice, 'amount_ex_vat'), vatAmount: amount(invoice, 'vat_amount'),
+    dueDate: text(invoice, 'due_date'), paidAt: text(invoice, 'paid_at'), issuedAt: text(invoice, 'issued_at'), periodStart: text(invoice, 'period_start'), periodEnd: text(invoice, 'period_end'),
     lines: lines.map(value => { const line = record(value); return { reference: reference(line, 'line_reference'), description: text(line, 'description'), quantity: amount(line, 'quantity'), unitPrice: amount(line, 'unit_price'), amountExVat: amount(line, 'amount_ex_vat'), vatAmount: amount(line, 'vat_amount'), amountIncVat: amount(line, 'amount_inc_vat') }; }),
-    documents: documents.map(value => { const doc = record(value); return { reference: reference(doc, 'document_reference'), title: text(doc, 'title'), type: text(doc, 'document_type'), available: approvedDocumentUrl(doc.secure_url, origins) !== null }; }),
+    documents: documents.map(value => { const doc = record(value); return { reference: reference(doc, 'document_reference'), title: text(doc, 'title'), type: text(doc, 'document_type'), available: documentAllowsLookup(doc, origins, true) }; }),
   };
 }
 
@@ -45,7 +58,7 @@ export function invoiceDetail(payload: unknown, expected: string, origins: reado
 export function invoiceDocument(payload: unknown, expected: string, docRef: string, origins: readonly string[]) {
   const { documents } = invoiceData(payload, expected);
   const matches = documents.map(record).filter(doc => text(doc, 'document_reference') === docRef);
-  if (matches.length !== 1) throw new Error('Document is not attached to this invoice');
+  if (matches.length !== 1 || !documentAllowsLookup(matches[0], origins, true)) throw new Error('Document is not available for this invoice');
   const url = approvedDocumentUrl(matches[0].secure_url, origins);
   if (!url) throw new Error('Document link unavailable');
   return { reference: docRef, url };

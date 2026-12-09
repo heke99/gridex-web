@@ -1,7 +1,8 @@
 import { CHECKOUT_STREET_TOO_LONG, normalizeCheckoutStreet } from '@/lib/website/checkoutAddress'
-import { observeApiOperation } from '@/lib/observability/apiPerformance'
+import { observeApiOperation, observeCheckoutStep } from '@/lib/observability/apiPerformance'
 import { NextResponse } from 'next/server'
 import { opsRetryAfterHeaders } from '@/lib/ops/errors'
+import { publicContractOpaqueEtag } from '@/lib/ops/httpSafety'
 import {
   fetchOpsPublicContractsSnapshot,
   fetchOpsWebsiteQuoteAutoSelect,
@@ -16,8 +17,10 @@ import {
   websitePricingQuoteConfigured,
 } from '@/lib/website/pricingQuote'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 import { buildPublicContractDisplay } from '@/lib/website/publicContractDisplay'
-import { parseWebsiteCustomerType } from '@/lib/website/customerType'
+import { PRICE_OPTION_TERMS_UNAVAILABLE, verifiedPriceOptionTerms } from '@/lib/website/priceOptionTerms'
+import { contractSupportsCustomerType, parseWebsiteCustomerType } from '@/lib/website/customerType'
 import { parseRequestedStartSelection, PAST_REQUESTED_START_MESSAGE } from '@/lib/website/requestedStart'
 import { CUSTOMER_NETWORK_FEE_NOTICE } from '@/lib/website/customerFacingCopy'
 import { persistWebsitePricingSnapshot } from '@/lib/website/pricingSnapshotStore'
@@ -28,10 +31,15 @@ import {
 } from '@/lib/website/businessDate'
 import { readWebJson } from '@/lib/api/webBoundary'
 import { selectAutomaticPublicContractPriceOption } from '@/lib/website/publicContractContract'
+import { prepareWebsiteCheckoutHandoff, readWebsiteCheckoutHandoff, type WebsiteCheckoutIntent } from '@/lib/website/checkoutContextStore'
+import { checkoutHandoffContext } from '@/lib/website/checkoutHandoffContext'
+import { consumptionProfileMatchesMonthlyKwh, normalizeWebsiteConsumptionProfile } from '@/lib/website/consumptionEstimator'
+import type { WebsitePricingPreview } from '@/lib/website/publicApi'
 import {
   GRIDEX_FALLBACK_INVOICE_DELIVERY_METHOD,
   GRIDEX_WEBSITE_SITE_COUNT,
   gridexWebsiteSelectedComponentReferences,
+  matchesGridexWebsiteCheckoutPolicy,
 } from '@/lib/website/checkoutPolicy'
 
 export const dynamic = 'force-dynamic'
@@ -56,6 +64,8 @@ type PreviewPayload = {
   invoice_delivery_method?: unknown
   selected_component_references?: unknown
   site_count?: unknown
+  checkout_consumption_profile?: unknown
+  resume_checkout_attempt?: unknown
 }
 
 function text(value: unknown, max = 180): string | null {
@@ -74,6 +84,18 @@ function requestedPriceArea(value: unknown): OpsWebsitePriceArea | null {
   return AREAS.has(area as OpsWebsitePriceArea) ? area as OpsWebsitePriceArea : null
 }
 
+function quoteReply(preview: WebsitePricingPreview, checkoutToken?: string) {
+  const data = {
+    ...preview,
+    customerNotice: CUSTOMER_NETWORK_FEE_NOTICE,
+    quote_source: 'website' as const,
+    token_issuer: 'website' as const,
+    canonical_source: 'ops' as const,
+  }
+  return NextResponse.json({ data, ...(checkoutToken ? { checkout_token: checkoutToken } : {}) },
+    { headers: { 'Cache-Control': 'private, no-store' } })
+}
+
 async function handlePost(req: Request) {
   const requestId = globalThis.crypto.randomUUID()
   const rateLimit = await checkRateLimit(
@@ -81,9 +103,10 @@ async function handlePost(req: Request) {
     { limit: 30, windowMs: 5 * 60_000 },
   )
   if (!rateLimit.allowed) {
+    const { code, init } = checkoutRateLimitResponse(rateLimit)
     return NextResponse.json(
-      { error: 'För många prisförfrågningar. Vänta en stund och försök igen.' },
-      { status: 429, headers: { 'Retry-After': String(Math.max(1, Math.ceil((rateLimit.resetAt - Date.now()) / 1000))) } },
+      { error: init.status === 503 ? 'Prisverifieringen är tillfälligt otillgänglig.' : 'För många prisförfrågningar. Vänta en stund och försök igen.', code },
+      init,
     )
   }
   if (!getOpsClientStatus().configured || !websitePricingQuoteConfigured()) {
@@ -112,6 +135,7 @@ async function handlePost(req: Request) {
     : stockholmCalendarDate()
   const customerType = parseWebsiteCustomerType(body?.customer_type)
   const areaToken = text(body?.resolution_token, 12_000)
+  const consumptionProfile = normalizeWebsiteConsumptionProfile(body?.checkout_consumption_profile)
   const claimedArea = requestedPriceArea(body?.price_area_code)
   // Commercial defaults are server-owned. Values supplied by the browser are
   // intentionally ignored so the customer cannot override OPS/Gridex policy.
@@ -131,6 +155,15 @@ async function handlePost(req: Request) {
   if (!monthlyKwh || !annualKwh || !postalCode || !/^\d{5}$/.test(postalCode) || !city || !address || !offerReference || !areaToken || !isStrictCalendarDate(canonicalStartDate)) {
     return NextResponse.json({ error: 'Adress, avtal, förbrukning och verifierat elområde krävs.' }, { status: 400 })
   }
+  if (body.checkout_consumption_profile !== undefined && (!consumptionProfile ||
+    !consumptionProfileMatchesMonthlyKwh(consumptionProfile, monthlyKwh) || Math.abs(consumptionProfile.annual_kwh - annualKwh) > 0.001)) {
+    return NextResponse.json({ error: 'Förbrukningsunderlaget för teckning behöver kontrolleras.', code: 'checkout_consumption_mismatch' }, { status: 400 })
+  }
+  const intent: WebsiteCheckoutIntent | null = consumptionProfile ? {
+    customerType, selectedOffer: offerReference, quoteAttemptId, consumptionProfile,
+    location: { postalCode, city, address }, resolutionToken: areaToken,
+    requestedStartMode: requestedStart.value.mode, requestedStartDate: requestedStart.value.requestedDate ?? null,
+  } : null
 
   const verifiedArea = verifyWebsiteEnergyAreaToken({
     token: areaToken,
@@ -152,8 +185,15 @@ async function handlePost(req: Request) {
       )
     }
 
+    if (intent && body.resume_checkout_attempt === true) {
+      const cached = await observeCheckoutStep('handoff_lookup', () =>
+        readWebsiteCheckoutHandoff(intent, AbortSignal.any([req.signal, AbortSignal.timeout(2_500)]))).catch(() => null)
+      req.signal.throwIfAborted()
+      if (cached) return quoteReply(cached.context.pricingPreview, cached.token)
+    }
+
     req.signal.throwIfAborted()
-    const catalogue = fetchOpsPublicContractsSnapshot(customerType, { signal: req.signal })
+    const catalogue = fetchOpsPublicContractsSnapshot(customerType, { allowStaleFallback: false, signal: req.signal })
     const quoteController = new AbortController()
     const quoteSignal = AbortSignal.any([req.signal, quoteController.signal])
     const requestQuote = () => fetchOpsWebsiteQuoteAutoSelect({
@@ -178,11 +218,28 @@ async function handlePost(req: Request) {
       throw error
     })
     const contract = contractsSnapshot.contracts.find((item) => item.offer_reference === offerReference)
-    if (!contract || !buildPublicContractDisplay(contract).onlineReady) {
+    if (contractsSnapshot.stale || !contract) {
       quoteController.abort()
       return NextResponse.json({ error: 'Valt elavtal kunde inte verifieras.' }, { status: 404 })
     }
+    const presentation = buildPublicContractDisplay(contract)
+    if (!presentation.onlineReady) {
+      quoteController.abort()
+      if (presentation.onlineBlockedReasons?.includes(PRICE_OPTION_TERMS_UNAVAILABLE)) {
+        return NextResponse.json({ error: PRICE_OPTION_TERMS_UNAVAILABLE, code: 'price_option_terms_unverified' }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
+      }
+      return NextResponse.json({ error: 'Valt elavtal kunde inte verifieras.' }, { status: 404 })
+    }
     const opsQuote = await (earlyQuote ?? requestQuote())
+    const catalogueEtag = publicContractOpaqueEtag(contractsSnapshot.etag ?? null)
+    const quoteEtag = publicContractOpaqueEtag(opsQuote.public_contract_etag ?? null)
+    if ((opsQuote.publication_revision != null && opsQuote.publication_revision !== contractsSnapshot.publication_revision) ||
+      (opsQuote.public_contract_etag && (!quoteEtag || quoteEtag !== catalogueEtag))) {
+      return NextResponse.json({
+        error: 'Elavtalet uppdaterades medan priset räknades ut. Räkna om priset och granska det nya underlaget.',
+        code: 'ops_quote_publication_changed',
+      }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
+    }
     const priceStartDate = requestedStart.value.mode === 'earliest_possible' ? opsQuote.start_date : canonicalStartDate
     if (requestedStart.value.mode === 'earliest_possible' &&
       (!isStrictCalendarDate(priceStartDate) || priceStartDate < canonicalStartDate)) {
@@ -208,6 +265,10 @@ async function handlePost(req: Request) {
       )
     }
     const selectedPriceOptionReference = priceOptionSelection.option.price_option_reference
+    const priceOptionTerms = verifiedPriceOptionTerms(contract, priceOptionSelection.option)
+    if (!priceOptionTerms) {
+      return NextResponse.json({ error: PRICE_OPTION_TERMS_UNAVAILABLE, code: 'price_option_terms_unverified' }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
+    }
     const selectedAreaPriceReference = priceOptionSelection.area_price?.area_price_reference ?? null
     const selectableReferences = new Set(
       (contract.pricing_components ?? []).flatMap((component) =>
@@ -227,6 +288,7 @@ async function handlePost(req: Request) {
 
     if (
       opsQuote.contract.offer_reference !== offerReference ||
+      opsQuote.energy_direction !== contract.energy_direction ||
       opsQuote.resolution_id !== verifiedArea.payload.resolution_id ||
       opsQuote.priceArea !== verifiedArea.payload.price_area_code ||
       opsQuote.price_option_reference !== selectedPriceOptionReference ||
@@ -247,18 +309,14 @@ async function handlePost(req: Request) {
       return NextResponse.json({ error: message, code: 'ops_quote_start_date_changed' }, { status: 409 })
     }
 
-    const enrichedQuote = {
-      ...opsQuote,
-      public_contract_etag: opsQuote.public_contract_etag ?? contractsSnapshot.etag,
-      publication_revision: opsQuote.publication_revision ?? contractsSnapshot.publication_revision,
-    }
     req.signal.throwIfAborted()
+    const preview = { ...opsQuote, price_option_terms: priceOptionTerms }
     const pricingSnapshotReference = await persistWebsitePricingSnapshot({
-      preview: enrichedQuote,
+      preview,
       contract,
       customerType,
     })
-    const lockedPreview = { ...enrichedQuote, pricing_snapshot_reference: pricingSnapshotReference }
+    const lockedPreview = { ...preview, pricing_snapshot_reference: pricingSnapshotReference }
     const websiteQuote = issueWebsitePricingQuote({
       preview: lockedPreview,
       contract,
@@ -269,14 +327,18 @@ async function handlePost(req: Request) {
     })
     if (!websiteQuote) throw new Error('OPS quote could not be locked for checkout.')
 
-    const data = {
-      ...quoteToWebsitePricingPreview(websiteQuote.quote, websiteQuote.token),
-      customerNotice: CUSTOMER_NETWORK_FEE_NOTICE,
-      quote_source: 'website' as const,
-      token_issuer: 'website' as const,
-      canonical_source: 'ops' as const,
+    if (intent && contractSupportsCustomerType(contract.customer_types, customerType) && matchesGridexWebsiteCheckoutPolicy(websiteQuote.quote) &&
+      consumptionProfileMatchesMonthlyKwh(intent.consumptionProfile, websiteQuote.quote.estimated_monthly_kwh)) {
+      const context = checkoutHandoffContext(intent, websiteQuote.quote, websiteQuote.token, {
+        gridAreaCode: verifiedArea.payload.grid_area_code, gridOwnerName: verifiedArea.payload.grid_owner_name,
+      })
+      const prepared = await observeCheckoutStep('handoff_storage', () => prepareWebsiteCheckoutHandoff(intent, context, {
+        status: 'issued', pricingSnapshotReference, quoteReference: websiteQuote.quote.ops_quote_reference, issuedAt: websiteQuote.quote.issued_at,
+      }, AbortSignal.any([req.signal, AbortSignal.timeout(2_500)]))).catch(() => null)
+      req.signal.throwIfAborted()
+      if (prepared) return quoteReply(prepared.context.pricingPreview, prepared.token)
     }
-    return NextResponse.json({ data }, { headers: { 'Cache-Control': 'private, no-store' } })
+    return quoteReply(quoteToWebsitePricingPreview(websiteQuote.quote, websiteQuote.token))
   } catch (error) {
     if (req.signal.aborted) return new Response(null, { status: 499 })
     const opsCode = isOpsError(error) ? error.code : null

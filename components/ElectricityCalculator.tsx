@@ -2,8 +2,10 @@
 
 import { MAX_CHECKOUT_STREET_LENGTH } from "@/lib/website/checkoutAddress";
 import { parseRequestedStartSelection, PAST_REQUESTED_START_MESSAGE } from "@/lib/website/requestedStart";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import PriceResultCard from "@/components/PriceResultCard";
+import { PRICE_OPTION_TERMS_UNAVAILABLE } from '@/lib/website/priceOptionTerms';
 import {
   buildCustomerEnteredConsumptionProfile,
   buildEstimatedConsumptionProfile,
@@ -42,6 +44,7 @@ export type ContractOption = {
   offerReference: string;
   energyDirection?: 'consumption' | 'production';
   customerTypes?: string[] | null;
+  priceTermsBlocked?: boolean;
 };
 
 type Props = {
@@ -133,6 +136,14 @@ function areaLabel(area: WebsitePriceArea | null) {
   return area ? `Elområde: ${area}` : "Ange adress för att räkna pris";
 }
 
+const areaSources = {
+  facility_data: 'Anläggningsuppgifter',
+  grid_area_master: 'Nätområdesregistret',
+  address_polygon: 'Adressens geografiska läge',
+  postal_city_consensus: 'Postnummer och ort',
+  postal_consensus: 'Postnummer',
+};
+
 function inputNumber(value: string): number | null {
   const parsed = Number(value.replace(",", "."));
   return Number.isFinite(parsed) ? parsed : null;
@@ -184,6 +195,8 @@ export default function ElectricityCalculator({
   onContinue,
   resetSignal = 0,
 }: Props) {
+  const router = useRouter();
+  const [refreshingCatalog, refreshCatalog] = useTransition();
   const initialValue = contracts.some(
     (contract) => contract.value === initialSelectedValue,
   )
@@ -193,6 +206,7 @@ export default function ElectricityCalculator({
     () => restoredProfile(initialQuoteContext, initialPricingPreview),
     [initialPricingPreview, initialQuoteContext],
   );
+  const initialDirection = initialPricingPreview?.energy_direction ?? contracts.find(contract => contract.value === initialValue)?.energyDirection ?? 'consumption';
   const [postalCode, setPostalCode] = useState(initialQuoteContext?.postal_code ?? "");
   const [city, setCity] = useState(initialQuoteContext?.city ?? "");
   const [address, setAddress] = useState(initialQuoteContext?.address ?? "");
@@ -203,11 +217,10 @@ export default function ElectricityCalculator({
         ? "known"
         : null,
   );
-  const [annualKwhInput, setAnnualKwhInput] = useState(
-    initialConsumptionProfile?.source === "customer_entered"
-      ? String(initialConsumptionProfile.annual_kwh)
-      : "",
-  );
+  const [annualByDirection, setAnnualByDirection] = useState(() => ({
+    consumption: initialDirection === 'consumption' && initialConsumptionProfile?.source === 'customer_entered' ? String(initialConsumptionProfile.annual_kwh) : '',
+    production: initialDirection === 'production' && initialConsumptionProfile?.source === 'customer_entered' ? String(initialConsumptionProfile.annual_kwh) : '',
+  }));
   const [housingType, setHousingType] = useState<WebsiteHousingType | "">(
     initialConsumptionProfile?.housing_type ?? "",
   );
@@ -255,8 +268,10 @@ export default function ElectricityCalculator({
   const [result, setResultState] = useState<WebsitePricingPreview | null>(
     initialPricingPreview,
   );
+  const [comparison, setComparison] = useState<WebsitePricingPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const calculationGeneration = useRef(0);
+  const quoteAttempt = useRef<{ input: string; id: string } | null>(null);
   const calculationRequest = useRef<AbortController | null>(null);
   const cancelCalculation = useCallback(() => {
     calculationGeneration.current += 1;
@@ -279,7 +294,8 @@ export default function ElectricityCalculator({
   const [error, setError] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<
     | { status: "pending" }
-    | { status: "failed"; body: string }
+    | { status: "failed"; body: string; timedOut?: boolean }
+    | { status: "recalculate" }
     | { status: "ready"; href: string }
     | null
   >(null);
@@ -299,7 +315,11 @@ export default function ElectricityCalculator({
     [availableContracts, selectedValue],
   );
   const effectiveArea = resolution?.price_area_code ?? null;
+  const areaSource = resolution?.price_area_assurance?.source;
+  const areaSourceLabel = areaSource && Object.hasOwn(areaSources, areaSource) ? areaSources[areaSource] : null;
   const hasContracts = availableContracts.length > 0;
+  const direction = selectedContract?.energyDirection ?? 'consumption';
+  const annualKwhInput = annualByDirection[direction];
   const effectiveConsumptionMode: ConsumptionMode =
     customerType === "business" || selectedContract?.energyDirection === 'production' ? "known" : consumptionMode;
 
@@ -382,6 +402,7 @@ export default function ElectricityCalculator({
     if (!persistCheckoutContext) return;
     const savedType = withCheckoutStorage(storage => storage.getItem("gridex_checkout_customer_type"));
     const storedProfile = withCheckoutStorage(storage => storage.getItem("gridex_checkout_consumption_profile"));
+    const savedDirection = withCheckoutStorage(storage => storage.getItem("gridex_checkout_energy_direction"));
     let savedProfile: WebsiteConsumptionProfile | null = null;
     try {
       savedProfile = normalizeWebsiteConsumptionProfile(JSON.parse(storedProfile ?? "null"));
@@ -395,11 +416,11 @@ export default function ElectricityCalculator({
       setInternalCustomerType(savedType);
       onCustomerTypeChange?.(savedType);
     }
-    if (!initialConsumptionProfile && savedProfile) {
+    if (!initialConsumptionProfile && savedProfile && (savedDirection === 'consumption' || savedDirection === 'production')) {
       if (savedProfile.source === "customer_entered") {
-        setConsumptionMode("known");
-        setAnnualKwhInput(String(savedProfile.annual_kwh));
-      } else {
+        if (savedDirection === 'consumption') setConsumptionMode("known");
+        setAnnualByDirection(previous => ({ ...previous, [savedDirection]: String(savedProfile.annual_kwh) }));
+      } else if (savedDirection === 'consumption') {
         setConsumptionMode("estimate");
         setHousingType(savedProfile.housing_type ?? "");
         setAreaSqmInput(savedProfile.area_sqm ? String(savedProfile.area_sqm) : "");
@@ -427,14 +448,17 @@ export default function ElectricityCalculator({
     withCheckoutStorage(storage => {
       if (consumptionProfile) {
         storage.setItem("gridex_checkout_consumption_profile", JSON.stringify(consumptionProfile));
+        storage.setItem("gridex_checkout_energy_direction", direction);
         storage.setItem("gridex_checkout_monthly_kwh", String(consumptionProfile.monthly_kwh));
       } else {
         storage.removeItem("gridex_checkout_consumption_profile");
+        storage.removeItem("gridex_checkout_energy_direction");
         storage.removeItem("gridex_checkout_monthly_kwh");
       }
     });
   }, [
     consumptionProfile,
+    direction,
     monthlyKwh,
     onConsumptionProfileChange,
     onEstimatedMonthlyKwhChange,
@@ -500,14 +524,14 @@ export default function ElectricityCalculator({
   }, [areaInput, areaLookup, setResolution]);
 
   useEffect(() => {
-    if (!/^\d{5}$/.test(areaInput.postal_code ?? '') || !areaInput.city || !areaInput.address ||
+    if (contractsLoadError || !/^\d{5}$/.test(areaInput.postal_code ?? '') || !areaInput.city || !areaInput.address ||
         (areaInput.requested_start_mode === 'specific_date' && !isStrictCalendarDate(areaInput.requested_start_date ?? '')) ||
         restoredAreaKey.current === energyAreaLookupKey(areaInput)) return;
     // No polling/retry loop: one lookup after typing settles. Price retrieval
     // shares this request and its still-valid result.
     const timer = window.setTimeout(() => { void lookupArea().catch(() => {}); }, 800);
     return () => window.clearTimeout(timer);
-  }, [areaInput, lookupArea]);
+  }, [areaInput, contractsLoadError, lookupArea]);
 
   function setResult(value: WebsitePricingPreview | null) {
     setResultState(value);
@@ -515,9 +539,11 @@ export default function ElectricityCalculator({
   }
 
   function clearQuote() {
+    quoteAttempt.current = null;
     cancelCalculation();
     setLoading(false);
     setResult(null);
+    setComparison(null);
     onQuoteContextChange?.(null);
     setHandoff(null);
     setError(null);
@@ -539,7 +565,6 @@ export default function ElectricityCalculator({
 
   function updateEstimateInput(setter: (value: string) => void, value: string) {
     setter(value);
-    setEstimatedAnnualOverride(null);
     clearQuote();
   }
 
@@ -549,7 +574,6 @@ export default function ElectricityCalculator({
         ? current.filter((item) => item !== value)
         : [...current, value],
     );
-    setEstimatedAnnualOverride(null);
     clearQuote();
   }
 
@@ -593,11 +617,19 @@ export default function ElectricityCalculator({
         body,
         signal,
       });
-      const data = (await response.json().catch(() => null)) as { checkout_token?: unknown } | null;
+      const data = (await response.json().catch(() => null)) as { checkout_token?: unknown; code?: unknown } | null;
+      if (signal.aborted || generation !== calculationGeneration.current) return;
+      if (response.status === 409 && data?.code === "quote_attempt_mismatch") {
+        setHandoff({ status: "recalculate" });
+        return;
+      }
+      if (response.status === 503 && data?.code === "checkout_handoff_timeout") {
+        setHandoff({ status: "failed", body, timedOut: true });
+        return;
+      }
       if (!response.ok || typeof data?.checkout_token !== "string" || !data.checkout_token) {
         throw new Error("Checkout link unavailable");
       }
-      if (signal.aborted || generation !== calculationGeneration.current) return;
       setHandoff({ status: "ready", href: `/teckna-avtal?checkout=${encodeURIComponent(data.checkout_token)}` });
     } catch {
       if (!signal.aborted && generation === calculationGeneration.current) setHandoff({ status: "failed", body });
@@ -605,6 +637,7 @@ export default function ElectricityCalculator({
   }
 
   async function calculate() {
+    if (contractsLoadError || selectedContract?.priceTermsBlocked) return;
     if (!selectedContract)
       return setError("Välj ett avtal för att räkna pris.");
     const start = parseRequestedStartSelection({ mode: requestedStartMode, requestedDate: requestedStartMode === "specific_date" ? requestedStartDate : null });
@@ -635,11 +668,15 @@ export default function ElectricityCalculator({
     setResult(null);
     onQuoteContextChange?.(null);
     try {
-      const quoteAttemptId = crypto.randomUUID();
       const resolved = await resolveArea(generation);
       const resolvedArea = resolved.price_area_code;
       if (!resolvedArea) throw new Error("Elområdet kunde inte verifieras.");
-      const preview = await previewWebsitePricing({
+      const inputKey = JSON.stringify([customerType, selectedContract.offerReference, normalizedPostalCode, city.trim(), address.trim(),
+        start.value, resolved.resolution_token, consumptionProfile]);
+      const previousAttempt = quoteAttempt.current?.input === inputKey ? quoteAttempt.current : null;
+      const quoteAttemptId = previousAttempt?.id ?? crypto.randomUUID();
+      quoteAttempt.current = { input: inputKey, id: quoteAttemptId };
+      const { checkout_token: checkoutToken, ...preview } = await previewWebsitePricing({
         offer_reference: selectedContract.offerReference,
         price_area_code: resolvedArea,
         resolution_token: resolved.resolution_token ?? null,
@@ -653,6 +690,8 @@ export default function ElectricityCalculator({
         requested_start_mode: requestedStartMode,
         requested_start_date: requestedStartMode === "specific_date" ? requestedStartDate : null,
         quote_attempt_id: quoteAttemptId,
+        ...(persistCheckoutContext ? { checkout_consumption_profile: consumptionProfile } : {}),
+        ...(persistCheckoutContext && previousAttempt ? { resume_checkout_attempt: true } : {}),
       }, signal);
       if (generation !== calculationGeneration.current) return;
       assertQuoteMatchesArea(preview, resolved, selectedContract.offerReference);
@@ -696,7 +735,10 @@ export default function ElectricityCalculator({
 
       setResult(verifiedPreview);
       onQuoteContextChange?.(nextQuoteContext);
-      if (persistCheckoutContext && preview.pricing_token) {
+      quoteAttempt.current = null;
+      if (persistCheckoutContext && checkoutToken) {
+        setHandoff({ status: "ready", href: `/teckna-avtal?checkout=${encodeURIComponent(checkoutToken)}` });
+      } else if (persistCheckoutContext && preview.pricing_token) {
         void saveCheckoutContext(JSON.stringify({
           customer_type: customerType,
           offer_reference: selectedContract.offerReference,
@@ -747,9 +789,13 @@ export default function ElectricityCalculator({
           </div>
         </div>
 
-        {!hasContracts ? (
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-            {contractsLoadError ?? "Det finns inga aktuella elavtal att räkna på just nu."}
+        {contractsLoadError || !hasContracts ? (
+          <div className="space-y-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100" role="status">
+            <p>{contractsLoadError ?? "Det finns inga aktuella elavtal att räkna på just nu."}</p>
+            {contractsLoadError && <button type="button" className="underline disabled:opacity-60" disabled={refreshingCatalog}
+              onClick={() => refreshCatalog(() => router.refresh())}>
+              {refreshingCatalog ? 'Kontrollerar elavtal…' : 'Kontrollera aktuella elavtal igen'}
+            </button>}
           </div>
         ) : null}
 
@@ -841,11 +887,14 @@ export default function ElectricityCalculator({
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-gray-300">
             <div role="status" aria-live="polite" aria-busy={areaState.state === 'checking'}>
               <div className="font-medium text-white">
-                {areaState.state === 'checking' ? 'Kontrollerar ditt elområde…' : resolution?.price_area_code ? `Ditt elområde: ${resolution.price_area_code}` : 'Se ditt elområde'}
+                {areaState.state === 'checking' ? 'Kontrollerar ditt elområde…' : resolution?.price_area_code
+                  ? `${resolution.price_area_assurance?.status === 'estimated' ? 'Uppskattat elområde' : resolution.price_area_assurance?.status === 'verified' ? 'Verifierat elområde' : 'Elområde i prisunderlaget'}: ${resolution.price_area_code}`
+                  : 'Se ditt elområde'}
               </div>
               <p className="mt-2 text-xs leading-5 text-gray-400">
                 {areaState.message ?? (resolution?.price_area_code ? 'Området gäller adressen ovan och används för din prisjämförelse.' : 'Fyll i adress, postnummer och ort. Då visas ditt elområde automatiskt, innan du hämtar pris.')}
               </p>
+              {areaSourceLabel && <p className="mt-1 text-xs text-gray-400">Underlag från {areaSourceLabel.toLocaleLowerCase('sv-SE')}.</p>}
               {areaState.state === 'error' ? <button type="button" onClick={() => { void lookupArea().catch(() => {}); }} className="mt-3 text-sm text-cyan-300 underline">Kontrollera elområdet igen</button> : null}
             </div>
           </div>
@@ -898,7 +947,8 @@ export default function ElectricityCalculator({
                 max={2400000}
                 placeholder="Till exempel 5000"
                 onChange={(event) => {
-                  setAnnualKwhInput(event.target.value);
+                  const value = event.target.value;
+                  setAnnualByDirection(previous => ({ ...previous, [direction]: value }));
                   clearQuote();
                 }}
                 className="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-white outline-none transition placeholder:text-white/30 focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/30"
@@ -924,7 +974,6 @@ export default function ElectricityCalculator({
                     value={housingType}
                     onChange={(event) => {
                       setHousingType(event.target.value as WebsiteHousingType | "");
-                      setEstimatedAnnualOverride(null);
                       clearQuote();
                     }}
                     className="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-white outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/30"
@@ -953,7 +1002,6 @@ export default function ElectricityCalculator({
                     value={heatingType}
                     onChange={(event) => {
                       setHeatingType(event.target.value as WebsiteHeatingType | "");
-                      setEstimatedAnnualOverride(null);
                       clearQuote();
                     }}
                     className="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-white outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/30"
@@ -1101,17 +1149,18 @@ export default function ElectricityCalculator({
             Elområde: {resolution.price_area_code}
           </div>
         ) : null}
+        {selectedContract?.priceTermsBlocked && <p className="text-sm text-amber-100" role="status">{PRICE_OPTION_TERMS_UNAVAILABLE}</p>}
         <div className="grid gap-4 md:grid-cols-[1.3fr_0.7fr]">
           <button
             type="button"
             onClick={calculate}
-            disabled={loading || !hasContracts}
+            disabled={loading || !hasContracts || Boolean(contractsLoadError || selectedContract?.priceTermsBlocked)}
             className="w-full rounded-2xl bg-cyan-500 py-4 font-bold text-black transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-cyan-300/70"
           >
             {loading ? "Beräknar..." : "Hämta pris"}
           </button>
           <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-gray-300">
-            Kalkylen använder valt avtal, verifierat elområde och den förbrukning du har angett eller godkänt. Rörligt pris följer marknaden enligt den valda avtalsmodellen.
+            Kalkylen använder valt avtal, uppslaget elområde och den förbrukning du har angett eller godkänt. Rörligt pris följer marknaden enligt den valda avtalsmodellen.
           </div>
         </div>
         <div id={calculationStatusId} aria-live="polite">
@@ -1125,9 +1174,10 @@ export default function ElectricityCalculator({
           <div className="pt-2" aria-live="polite">
             {persistCheckoutContext && !handoff ? <p className="mb-3 text-sm text-white/70">Teckningslänken är inte tillgänglig. Hämta ett nytt pris för att försöka igen.</p> : null}
             {handoff?.status === "pending" ? <p className="mb-3 text-sm text-white/70">Skapar teckningslänken…</p> : null}
-            {handoff?.status === "failed" ? (
+            {handoff?.status === "recalculate" ? <p className="mb-3 text-sm text-amber-100">Hämta och granska ett nytt pris för att skapa teckningslänken.</p> : null}
+            {handoff?.status === "failed" && !contractsLoadError ? (
               <div className="mb-3 space-y-2 text-sm text-amber-100">
-                <p>Priset är beräknat. Teckningslänken kunde inte skapas.</p>
+                <p>{handoff.timedOut ? "Priset är beräknat. Teckningslänken kunde inte bekräftas i tid." : "Priset är beräknat. Teckningslänken kunde inte skapas."}</p>
                 <button type="button" className="underline" onClick={() => void saveCheckoutContext(handoff.body, calculationGeneration.current, startCalculationRequest())}>
                   Försök skapa teckningslänken igen
                 </button>
@@ -1136,14 +1186,38 @@ export default function ElectricityCalculator({
             <PriceResultCard
               data={result}
               updatedAt={new Date()}
-              continueHref={persistCheckoutContext ? (handoff?.status === "ready" ? handoff.href : null) : undefined}
+              continueHref={contractsLoadError || !selectedContract ? null : persistCheckoutContext ? (handoff?.status === "ready" ? handoff.href : null) : undefined}
               onSelect={onContinue}
               onCompare={() => {
+                setComparison(result);
                 const control = document.getElementById('calculator-contract');
                 control?.focus({ preventScroll: true });
                 control?.scrollIntoView({ behavior: 'smooth', block: 'center' });
               }}
             />
+            {comparison && comparison.contract.offer_reference !== result.contract.offer_reference &&
+              comparison.energy_direction === result.energy_direction && comparison.customer_type === result.customer_type &&
+              comparison.priceArea === result.priceArea && comparison.annual_consumption_kwh === result.annual_consumption_kwh &&
+              comparison.start_date === result.start_date && (
+                <section className="space-y-2 rounded-2xl border border-white/10 p-4 text-sm" aria-label="Jämförelse av elavtal">
+                  <h3 className="font-semibold">Beräknade månadsbelopp {result.customer_type === 'business' ? 'exkl. moms' : 'inkl. moms'}</h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {[comparison, result].map((quote) => {
+                      const amount = quote.customer_type === 'business' ? quote.totalMonthlyCostSek : quote.totalMonthlyCostInclVatSek;
+                      const fees = quote.specification?.fees;
+                      return <div key={quote.contract.offer_reference} className="rounded-xl border border-white/10 p-3">
+                        <h4 className="font-medium">{quote.contract.name}</h4>
+                        <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
+                          {amount != null && <><dt>Månadsbelopp</dt><dd>{amount.toLocaleString('sv-SE', { maximumFractionDigits: 2 })} kr</dd></>}
+                          {Number.isFinite(quote.pricePerKwhOre) && <><dt>Energipris exkl. moms</dt><dd>{quote.pricePerKwhOre.toLocaleString('sv-SE', { maximumFractionDigits: 4 })} öre/kWh</dd></>}
+                          {fees?.monthlyFeeSek != null && <><dt>Månadsavgift {fees.vatIncluded === undefined ? '' : fees.vatIncluded ? 'inkl. moms' : 'exkl. moms'}</dt><dd>{fees.monthlyFeeSek.toLocaleString('sv-SE', { maximumFractionDigits: 2 })} kr</dd></>}
+                          {quote.source_period && <><dt>Underlagsperiod</dt><dd>{quote.source_period}</dd></>}
+                        </dl>
+                      </div>;
+                    })}
+                  </div>
+                </section>
+            )}
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-sm text-white/40">

@@ -6,8 +6,10 @@ import {
   randomBytes,
 } from 'node:crypto'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
-import { createClient } from '@supabase/supabase-js'
 import type { OpsCustomerApplicationResult } from '@/lib/ops/client/types'
+import { scopedSupabaseService } from '@/lib/supabase/service'
+import { websiteServerSigningKeyring } from '@/lib/website/serverTokenSecret'
+import type { WebsitePriceEvidence } from '@/lib/website/priceEvidence'
 
 export type WebsiteCommunicationItem = {
   event_type?: string
@@ -23,6 +25,7 @@ export type WebsiteApplicationPublicResult = {
   workflowState: string | null
   continuationJobId?: string | null
   signatureSnapshotSha256: string
+  priceEvidence?: WebsitePriceEvidence | null
   status: string
   energyDirection: 'consumption' | 'production'
   portalStatus: string
@@ -78,9 +81,12 @@ export type WebsiteApplicationResultReadState =
   | { status: 'missing' | 'invalid' | 'expired' | 'storage_error'; result: null; source: null; expiresAt: string | null }
 
 const TOKEN_VERSION = 'wr1'
-const TOKEN_AAD = Buffer.from('gridex.website-application-result.v1', 'utf8')
+const CHECKOUT_KEY_TOKEN_VERSION = 'wr2'
 const RESULT_TTL_MS = 24 * 60 * 60_000
+const RECEIPT_STORAGE_TIMEOUT_MS = 2_500
 const MAX_TOKEN_LENGTH = 12_000
+type ResultTokenVersion = typeof TOKEN_VERSION | typeof CHECKOUT_KEY_TOKEN_VERSION
+type ResultTokenCipher = { version: ResultTokenVersion; key: Buffer }
 
 function env(name: string): string | null {
   const value = process.env[name]?.trim()
@@ -88,10 +94,7 @@ function env(name: string): string | null {
 }
 
 function serviceClient() {
-  const url = env('NEXT_PUBLIC_SUPABASE_URL')
-  const key = env('SUPABASE_SERVICE_ROLE_KEY')
-  if (!url || !key) throw new Error('Website result storage is not configured.')
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+  return scopedSupabaseService(AbortSignal.timeout(RECEIPT_STORAGE_TIMEOUT_MS))
 }
 
 function configuredResultTokenSecret(): string | null {
@@ -99,16 +102,19 @@ function configuredResultTokenSecret(): string | null {
   return secret && secret.length >= 32 ? secret : null
 }
 
-function resultTokenSecret(): string {
-  const secret = configuredResultTokenSecret()
-  if (!secret) {
-    throw new Error('WEBSITE_RESULT_TOKEN_SECRET must be configured with at least 32 characters.')
-  }
-  return secret
+function legacyResultKey(secret: string): Buffer {
+  return createHash('sha256').update(secret, 'utf8').digest()
 }
 
-function encryptionKey(): Buffer {
-  return createHash('sha256').update(resultTokenSecret(), 'utf8').digest()
+function activeResultCipher(): ResultTokenCipher | null {
+  const legacy = configuredResultTokenSecret()
+  if (legacy) return { version: TOKEN_VERSION, key: legacyResultKey(legacy) }
+  const checkoutKey = websiteServerSigningKeyring('application-result')?.active.key
+  return checkoutKey ? { version: CHECKOUT_KEY_TOKEN_VERSION, key: Buffer.from(checkoutKey, 'base64url') } : null
+}
+
+function resultTokenAad(version: ResultTokenVersion): Buffer {
+  return Buffer.from(`gridex.website-application-result.${version === TOKEN_VERSION ? 'v1' : 'v2'}`, 'utf8')
 }
 
 function tokenHash(token: string): string {
@@ -141,36 +147,31 @@ function validPublicResult(value: unknown): value is WebsiteApplicationPublicRes
   )
 }
 
-function encodeStatelessResult(payload: StatelessResultPayload): string {
+function encodeStatelessResult(payload: StatelessResultPayload, encryption: ResultTokenCipher): string {
   const serialized = Buffer.from(JSON.stringify(payload), 'utf8')
   // Deterministic per immutable checkout result: retries for the same attempt
   // return the same token instead of creating multiple active result links.
   // The IV is HMAC-derived from the full payload, so different plaintexts do
   // not reuse an IV under the same key.
-  const iv = createHmac('sha256', encryptionKey())
-    .update('gridex.website-result.iv.v1\0')
+  const iv = createHmac('sha256', encryption.key)
+    .update(encryption.version === TOKEN_VERSION ? 'gridex.website-result.iv.v1\0' : 'gridex.website-result.iv.v2\0')
     .update(serialized)
     .digest()
     .subarray(0, 12)
-  const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv)
-  cipher.setAAD(TOKEN_AAD)
+  const cipher = createCipheriv('aes-256-gcm', encryption.key, iv)
+  cipher.setAAD(resultTokenAad(encryption.version))
   const compressed = deflateRawSync(serialized)
   const ciphertext = Buffer.concat([cipher.update(compressed), cipher.final()])
   const tag = cipher.getAuthTag()
   return [
-    TOKEN_VERSION,
+    encryption.version,
     iv.toString('base64url'),
     ciphertext.toString('base64url'),
     tag.toString('base64url'),
   ].join('.')
 }
 
-function decodeStatelessResult(token: string): WebsiteApplicationResultReadState {
-  const parts = token.split('.')
-  if (parts.length !== 4 || parts[0] !== TOKEN_VERSION) {
-    return { status: 'invalid', result: null, source: null, expiresAt: null }
-  }
-
+function decodeStatelessResult(parts: string[], version: ResultTokenVersion, key: Buffer): WebsiteApplicationResultReadState {
   try {
     const iv = Buffer.from(parts[1], 'base64url')
     const ciphertext = Buffer.from(parts[2], 'base64url')
@@ -179,8 +180,8 @@ function decodeStatelessResult(token: string): WebsiteApplicationResultReadState
       return { status: 'invalid', result: null, source: null, expiresAt: null }
     }
 
-    const decipher = createDecipheriv('aes-256-gcm', encryptionKey(), iv)
-    decipher.setAAD(TOKEN_AAD)
+    const decipher = createDecipheriv('aes-256-gcm', key, iv)
+    decipher.setAAD(resultTokenAad(version))
     decipher.setAuthTag(tag)
     const compressed = Buffer.concat([decipher.update(ciphertext), decipher.final()])
     const parsed = JSON.parse(inflateRawSync(compressed).toString('utf8')) as Partial<StatelessResultPayload>
@@ -215,11 +216,24 @@ function decodeStatelessResult(token: string): WebsiteApplicationResultReadState
   }
 }
 
+function readStatelessResult(token: string, version: ResultTokenVersion): WebsiteApplicationResultReadState {
+  const legacy = version === TOKEN_VERSION ? configuredResultTokenSecret() : null
+  const keys = version === TOKEN_VERSION
+    ? legacy ? [legacyResultKey(legacy)] : []
+    : (websiteServerSigningKeyring('application-result')?.verification ?? []).map(({ key }) => Buffer.from(key, 'base64url'))
+  const parts = token.split('.')
+  for (const key of keys) {
+    const decoded = decodeStatelessResult(parts, version, key)
+    if (decoded.status !== 'invalid') return decoded
+  }
+  return { status: 'invalid', result: null, source: null, expiresAt: null }
+}
+
 export function isWebsiteApplicationResultTokenShape(token: string | null | undefined): boolean {
   const normalized = token?.trim() ?? ''
   if (!normalized || normalized.length > MAX_TOKEN_LENGTH) return false
-  if (normalized.startsWith(`${TOKEN_VERSION}.`)) {
-    return /^wr1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/.test(normalized)
+  if (normalized.startsWith(`${TOKEN_VERSION}.`) || normalized.startsWith(`${CHECKOUT_KEY_TOKEN_VERSION}.`)) {
+    return /^wr[12]\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/.test(normalized)
   }
   return /^[A-Za-z0-9_-]{32,160}$/.test(normalized)
 }
@@ -234,16 +248,18 @@ export async function createWebsiteApplicationResult(input: {
     throw new Error('Website result cannot be created from an unverified OPS application result.')
   }
 
-  // A received application may not have been signed yet. Use the immutable
-  // submission time for that receipt; never turn null into the Unix epoch.
-  const issuedAtValue = input.result.signedAt ?? input.receivedAt
-  if (!issuedAtValue || Number.isNaN(Date.parse(issuedAtValue))) {
+  // Keep the original receipt's time on ordinary retries. A newly issued
+  // link still needs time to be usable when the underlying evidence is older.
+  const evidenceAt = input.result.signedAt ?? input.receivedAt
+  if (!evidenceAt || Number.isNaN(Date.parse(evidenceAt))) {
     throw new Error('Website result requires a valid signed or received timestamp.')
   }
-  const issuedAt = new Date(issuedAtValue)
+  const signedOrReceivedAt = Date.parse(evidenceAt)
+  const now = Date.now()
+  const issuedAt = new Date(signedOrReceivedAt + RESULT_TTL_MS > now ? signedOrReceivedAt : now)
   const expiresAt = new Date(issuedAt.getTime() + RESULT_TTL_MS).toISOString()
-  const useStatelessToken = Boolean(configuredResultTokenSecret())
-  const token = useStatelessToken
+  const encryption = activeResultCipher()
+  const token = encryption
     ? encodeStatelessResult({
         version: 1,
         issuedAt: issuedAt.toISOString(),
@@ -251,7 +267,7 @@ export async function createWebsiteApplicationResult(input: {
         submissionAttemptId: input.submissionAttemptId,
         userId: input.userId,
         result: input.result,
-      })
+      }, encryption)
     : createOpaqueResultToken()
 
   try {
@@ -268,7 +284,7 @@ export async function createWebsiteApplicationResult(input: {
     )
     if (error) throw new Error(error.message)
   } catch (error) {
-    if (useStatelessToken) {
+    if (encryption) {
       // OPS has already committed the business transaction. A configured
       // encrypted token remains independently verifiable, while reconciliation
       // can restore the database projection later.
@@ -276,10 +292,7 @@ export async function createWebsiteApplicationResult(input: {
       return token
     }
 
-    // Without the dedicated stateless secret, never redirect with an
-    // unverifiable token. The caller will keep the accepted submission in its
-    // reconciliation path instead of claiming the result page is verified.
-    console.error('[website signup] durable result row upsert failed and no stateless result token secret is configured', error)
+    console.error('[website signup] durable result row upsert failed and no receipt encryption key is configured', error)
     throw new Error('Website result storage is unavailable.')
   }
 
@@ -295,8 +308,9 @@ export async function readWebsiteApplicationResultState(
     return { status: 'invalid', result: null, source: null, expiresAt: null }
   }
 
-  if (normalized.startsWith(`${TOKEN_VERSION}.`)) {
-    const decoded = decodeStatelessResult(normalized)
+  if (normalized.startsWith(`${TOKEN_VERSION}.`) || normalized.startsWith(`${CHECKOUT_KEY_TOKEN_VERSION}.`)) {
+    const version = normalized.startsWith(`${TOKEN_VERSION}.`) ? TOKEN_VERSION : CHECKOUT_KEY_TOKEN_VERSION
+    const decoded = readStatelessResult(normalized, version)
     if (decoded.status !== 'verified') return decoded
 
     // The signed token is the customer-facing source of truth after OPS success.

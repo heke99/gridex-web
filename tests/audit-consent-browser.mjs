@@ -92,6 +92,20 @@ try {
     }
     await measured.close()
   }
+  for (const path of ['/dashboard/invoices/invoice-fixture-ref', '/app-lank/support/case-fixture-ref', '/mina-sidor']) {
+    const privatePage = await browser.newPage()
+    await privatePage.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.fulfill({ contentType: 'application/javascript', body: '' }))
+    await privatePage.addInitScript(privatePath => {
+      localStorage.setItem('gridex_cookie_consent', 'accepted')
+      history.replaceState(history.state, '', privatePath)
+      window.dataLayer = []
+    }, path)
+    await privatePage.goto(origin + '/audit-consent', { waitUntil: 'networkidle' })
+    await privatePage.getByText('Accepterat', { exact: true }).waitFor()
+    assert.equal(await privatePage.evaluate(() => window.dataLayer.some(entry => entry[0] === 'event' && entry[1] === 'page_view')), false)
+    await privatePage.close()
+  }
   console.log('PASSED GW115: page views omit checkout, receipt, login and referrer references')
   console.log('PASSED GW117: both saved consent values hydrate from a neutral state without a banner flash')
   console.log('PASSED GW116: blocked browser storage keeps consent controls usable and marketing disabled')

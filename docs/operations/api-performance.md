@@ -18,6 +18,7 @@ kundreferenser, API-nycklar, cookies, tokens, underlag och svarsinnehåll ingår
 | Avtalssnapshot | `hit` enbart när en databaspost klarar identitets-, ålders- och innehållskontrollerna; annars `miss` eller `error`. |
 | Next avtalscache | `lookup` och faktisk `fill`-körning redovisas separat. De räknas inte om till en påstådd exakt träffgrad, eftersom Next kan återvalidera i bakgrunden och dela arbete. |
 | Bakgrundsuppdatering | Schemalagda och delade feed-uppdateringar samt deras separata OPS-anrop. |
+| Teckningslänk | Tid för uppslag av sparat försök, ny katalogläsning, offertvalidering och lagring. Rapporten visar antalet mätningar och p50/p95 för varje steg som körts. |
 
 HTTP-operationens mätpost samlar dess OPS-anrop och cachebeslut i en loggrad.
 Nästlade mätningar dubbelräknas inte. Parallella besök hålls isär med

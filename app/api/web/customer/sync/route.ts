@@ -104,7 +104,7 @@ export async function POST(req: Request) {
       profile: prepared.profile as Record<string, unknown> | null,
       metadata: { source: 'gridex_web_customer_sync_route' },
     })
-    if (receipt && result.ok) {
+    if (receipt && result.ok && result.status === 'accepted') {
       await completeCustomerSyncReceipt(receipt).catch(() => {
         console.error('[customer-sync] accepted consent receipt requires reconciliation')
       })

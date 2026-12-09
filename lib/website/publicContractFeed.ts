@@ -17,7 +17,7 @@ import { applyPublicContractValidity, buildPublicContractPresentation, type Publ
 import type { WebsiteCustomerType } from '@/lib/website/customerType'
 import { emitPublicContractMetrics } from '@/lib/website/publicContractObservability'
 import { CONTRACT_PARSER_VERSION } from '@/lib/website/publicContractPolicy'
-import { maxWebsitePublicContractSnapshotAgeMs, readWebsitePublicContractSnapshot, storeWebsitePublicContractSnapshot } from '@/lib/website/publicContractSnapshotStore'
+import { maxWebsitePublicContractSnapshotAgeMs, readWebsitePublicContractSnapshot } from '@/lib/website/publicContractSnapshotStore'
 import { WEBSITE_PUBLIC_CONTRACTS_CACHE_TAG } from '@/lib/website/publicContractCache'
 import { observeApiOperation, recordApiCache } from '@/lib/observability/apiPerformance'
 
@@ -25,7 +25,7 @@ const FAST_PUBLIC_CONTRACT_SNAPSHOT_MAX_AGE_MS = 60_000
 const FAST_PUBLIC_CONTRACT_REVALIDATE_AFTER_MS = 10_000
 const PUBLIC_CONTRACT_DATA_CACHE_SECONDS = 15
 const publicContractRevalidations = new Set<string>()
-const publicContractRefreshRequests = new Map<string, Promise<boolean>>()
+const publicContractRefreshRequests = new Map<string, Promise<OpsPublicContractsSnapshot>>()
 
 export type WebsitePublicContractFeedState =
   | 'feed_loaded_with_contracts'
@@ -129,10 +129,12 @@ const readCachedPublicContractSnapshot = unstable_cache(
     customerType: WebsiteCustomerType | null,
   ): Promise<{ snapshot: OpsPublicContractsSnapshot; presentation: PublicContractDisplay[] }> => {
     recordApiCache('public_contract_data', 'fill')
-    const snapshot = await readFastPublicContractSnapshot(customerType) ?? await fetchOpsPublicContractsSnapshot(customerType)
+    const snapshot = await readFastPublicContractSnapshot(customerType) ?? await fetchOpsPublicContractsSnapshot(customerType, {
+      signal: AbortSignal.timeout(8_000),
+    })
     return { snapshot, presentation: snapshot.contracts.map(buildPublicContractPresentation) }
   },
-  ['gridex-public-contract-presentation-v1'],
+  ['gridex-public-contract-presentation-v2'],
   {
     revalidate: PUBLIC_CONTRACT_DATA_CACHE_SECONDS,
     tags: [WEBSITE_PUBLIC_CONTRACTS_CACHE_TAG],
@@ -141,47 +143,35 @@ const readCachedPublicContractSnapshot = unstable_cache(
 
 // after() inherits the ISR render's work-unit. Run the no-store upstream read
 // inside Next's supported cache scope so static rendering does not abort it.
-// Cache only a successful marker, scoped like the snapshot and invalidated by
-// the same publication webhook; final forceFresh validation bypasses this path.
+// Store only confirmed snapshots. The previous verification timestamp is part
+// of the key so an expired Next cache value can be revalidated in the request.
 const refreshPublicContractSnapshot = unstable_cache(
-  async (cacheIdentity: string, customerType: WebsiteCustomerType | null): Promise<boolean> => {
-    // On dynamic requests Next can return a stale marker before its callback
-    // finishes. Coalesce the provider promise itself until that work settles.
-    const pending = publicContractRefreshRequests.get(cacheIdentity)
+  async (cacheIdentity: string, customerType: WebsiteCustomerType | null, previousVerification: string): Promise<OpsPublicContractsSnapshot> => {
+    const refreshIdentity = `${cacheIdentity}:${previousVerification.replace(/^expired:/, '')}`
+    const pending = publicContractRefreshRequests.get(refreshIdentity)
     if (pending) return pending
-    const request = fetchOpsPublicContractsSnapshot(customerType).then(async (snapshot) => {
-      // The regular client always contacts OPS and can validate an existing
-      // representation with ETag/304 instead of repeating the full feed reads.
-      // A fallback is useful for display, but is not a confirmed refresh.
+    const request = fetchOpsPublicContractsSnapshot(customerType, {
+      allowStaleFallback: false,
+      signal: AbortSignal.timeout(8_000),
+    }).then((snapshot) => {
       if (snapshot.stale) {
         throw new OpsError('OPS kunde inte bekräfta avtalskatalogens aktualitet.', 503, {
           code: 'ops_public_contracts_revalidation_unconfirmed', retryable: true,
         })
       }
-      if (snapshot.upstream_status === 304) {
-        const result = await storeWebsitePublicContractSnapshot({
-          cacheKey: cacheIdentity,
-          customerType: customerType ?? 'all',
-          snapshot: { ...snapshot, fetched_at: new Date().toISOString() },
-        })
-        if (!result.stored) {
-          throw new OpsError('Avtalskatalogens bekräftade revision kunde inte sparas.', 503, {
-            code: 'ops_public_contracts_revalidation_unconfirmed', retryable: true,
-          })
-        }
-      }
-      return true
+      assertPublicContractSnapshotAge(Date.now() - Date.parse(snapshot.fetched_at))
+      return snapshot
     })
-    publicContractRefreshRequests.set(cacheIdentity, request)
+    publicContractRefreshRequests.set(refreshIdentity, request)
     try {
       return await request
     } finally {
-      if (publicContractRefreshRequests.get(cacheIdentity) === request) {
-        publicContractRefreshRequests.delete(cacheIdentity)
+      if (publicContractRefreshRequests.get(refreshIdentity) === request) {
+        publicContractRefreshRequests.delete(refreshIdentity)
       }
     }
   },
-  ['gridex-public-contract-refresh-v1'],
+  ['gridex-public-contract-refresh-v2'],
   {
     revalidate: PUBLIC_CONTRACT_DATA_CACHE_SECONDS,
     tags: [WEBSITE_PUBLIC_CONTRACTS_CACHE_TAG],
@@ -205,7 +195,7 @@ function schedulePublicContractRevalidation(
 
   after(async () => {
     try {
-      await refreshPublicContractSnapshot(cacheKey, customerType ?? null)
+      await refreshPublicContractSnapshot(cacheKey, customerType ?? null, snapshot.fetched_at)
     } catch (error) {
       console.warn(`[${context}] public contracts post-response revalidation failed`, safeOpsError(error))
     } finally {
@@ -218,6 +208,14 @@ type FeedInput = {
   context: string
   customerType?: WebsiteCustomerType | null
   forceFresh?: boolean
+}
+
+function assertPublicContractSnapshotAge(age: number) {
+  if (!Number.isFinite(age) || age > maxWebsitePublicContractSnapshotAgeMs()) {
+    throw new OpsError('Aktuella elavtal kunde inte verifieras.', 503, {
+      code: 'public_contract_snapshot_expired', retryable: true,
+    })
+  }
 }
 
 export async function loadWebsitePublicContractFeed(input: FeedInput): Promise<WebsitePublicContractFeed> {
@@ -235,19 +233,23 @@ async function readWebsitePublicContractFeed(input: FeedInput): Promise<WebsiteP
     presentation = snapshot.contracts.map(buildPublicContractPresentation)
   } else {
     recordApiCache('public_contract_data', 'lookup')
-    const cached = await readCachedPublicContractSnapshot(publicContractsCacheKey(customerType), customerType)
+    const cacheKey = publicContractsCacheKey(customerType)
+    const cached = await readCachedPublicContractSnapshot(cacheKey, customerType)
     snapshot = cached.snapshot
     presentation = cached.presentation
-    schedulePublicContractRevalidation(input.context, snapshot, customerType)
+    const age = Date.now() - Date.parse(snapshot.fetched_at)
+    if (!Number.isFinite(age) || age > maxWebsitePublicContractSnapshotAgeMs()) {
+      // The expired result must never authorize checkout or be used as an
+      // outage fallback. A verified 304 or a new 200 can answer this request.
+      snapshot = await refreshPublicContractSnapshot(cacheKey, customerType, `expired:${snapshot.fetched_at}`)
+      presentation = snapshot.contracts.map(buildPublicContractPresentation)
+    } else {
+      schedulePublicContractRevalidation(input.context, snapshot, customerType)
+    }
   }
 
   const snapshotAge = Date.now() - Date.parse(snapshot.fetched_at)
-  if (!Number.isFinite(snapshotAge) || snapshotAge > maxWebsitePublicContractSnapshotAgeMs()) {
-    throw new OpsError('Aktuella elavtal kunde inte verifieras.', 503, {
-      code: 'public_contract_snapshot_expired',
-      retryable: true,
-    })
-  }
+  assertPublicContractSnapshotAge(snapshotAge)
   if (!input.forceFresh && !snapshot.stale && snapshotAge > FAST_PUBLIC_CONTRACT_SNAPSHOT_MAX_AGE_MS) {
     snapshot = { ...snapshot, stale: true, stale_reason: 'cached_snapshot_age' }
   }

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PriceArea } from '@/lib/gridex/pricing/types'
 
-const AREAS: PriceArea[] = ['SE1', 'SE2', 'SE3', 'SE4']
+export const POSTAL_PRICE_AREAS = ['SE1', 'SE2', 'SE3', 'SE4'] as const satisfies readonly PriceArea[]
 
 type PostalAreaRow = {
   postal_code: string
@@ -15,7 +15,7 @@ export function normalizePostalCode(input: string): string {
 }
 
 export function isPriceArea(value: unknown): value is PriceArea {
-  return typeof value === 'string' && AREAS.includes(value as PriceArea)
+  return POSTAL_PRICE_AREAS.some((area) => area === value)
 }
 
 export function assertPostalCode(input: string): string {

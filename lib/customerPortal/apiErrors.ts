@@ -66,7 +66,7 @@ export function customerApiErrorResponse(
     const status = (error as { status: number }).status
     const code = (error as { code: string }).code
     return webErrorResponse(
-      { code, message: error.message || options.fallbackMessage, retryable: false },
+      { code, message: error.message || options.fallbackMessage, retryable: 'retryable' in error && error.retryable === true },
       status,
     )
   }

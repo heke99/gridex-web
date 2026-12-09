@@ -5,6 +5,7 @@ import {requireAdminPageAccess,requireAdminActionAccess} from '../lib/admin/guar
 import {hasPermission} from '../lib/admin/permissions.ts'
 import {POST as replay} from '../app/api/admin/customer-portal/outbox/route.ts'
 import {POST as cis} from '../app/api/admin/cis/actions/route.ts'
+import {OpsError} from '../lib/ops/errors.ts'
 
 const user={id:'11111111-1111-4111-8111-111111111111',email:'staff@example.invalid'}
 let permissions,roles,signedIn,readError
@@ -35,4 +36,20 @@ test('expired login and authority read failures cannot construct privileged oper
  signedIn=true;readError={message:'authority unavailable'}
  await assert.rejects(getAdminContext(),/authority unavailable/)
  assert.equal(globalThis.__adminBoundary.privilegedWrites,0)
+})
+
+test('the integration console passes the viewed queue version and returns the confirmed outcome', async () => {
+ permissions=['admin.access']
+ const id='22222222-2222-4222-8222-222222222222'
+ const updatedAt='2026-12-08T11:00:00.123456+00:00'
+ assert.equal((await replay(request({id,updatedAt:'0'}))).status,400)
+ assert.equal(globalThis.__adminBoundary.privilegedWrites,0)
+ globalThis.__adminBoundary.replay=(actualId,actualUpdatedAt,actorId)=>assert.deepEqual([actualId,actualUpdatedAt,actorId],[id,updatedAt,user.id])
+ const confirmed=await replay(request({id,updatedAt}))
+ assert.equal(confirmed.status,200)
+ assert.deepEqual(await confirmed.json(),{ok:true,status:'pending'})
+ globalThis.__adminBoundary.replay=()=>{throw new OpsError('Posten behandlas.',409,{code:'outbox_retry_in_progress'})}
+ const claimed=await replay(request({id,updatedAt}))
+ assert.equal(claimed.status,409)
+ assert.equal((await claimed.json()).code,'outbox_retry_in_progress')
 })

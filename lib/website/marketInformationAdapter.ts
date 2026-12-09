@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { unstable_cache } from 'next/cache.js'
 import type { PriceArea } from '@/lib/gridex/pricing/types'
 import { getLivePriceSummary, type LivePriceSummary } from '@/lib/gridex/livePrices'
-import { fetchMonthlySpotAverageFromElprisetJustNu } from '@/lib/gridex/pricing/elprisetjustnu'
+import { fetchMonthlySpotAverageFromElprisetJustNu, marketSourceTemplate } from '@/lib/gridex/pricing/elprisetjustnu'
+import { marketMonthArchiveEnabled, readMarketMonth } from '@/lib/gridex/pricing/marketMonthArchive'
 
 /**
  * Informational-only adapter for generic SE1–SE4 and historical pages.
@@ -22,7 +23,7 @@ export async function getGenericCurrentMarketInformation(input: {
 class MonthlyMarketInformationNotPublished extends Error {}
 
 const sourceCacheKey = createHash('sha256')
-  .update(process.env.SPOT_PRICE_API_URL_TEMPLATE ?? 'elprisetjustnu-default')
+  .update(marketSourceTemplate())
   .digest('hex')
 
 const readPublishedMonthlyMarketInformation = unstable_cache(
@@ -40,6 +41,7 @@ export async function getGenericMonthlyMarketInformation(input: {
   month: number
   priceArea: PriceArea
 }) {
+  if (marketMonthArchiveEnabled()) return readMarketMonth(input)
   try {
     return await readPublishedMonthlyMarketInformation(input.year, input.month, input.priceArea)
   } catch (error) {

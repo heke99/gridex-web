@@ -19,6 +19,7 @@ declare global {
 }
 
 const GOOGLE_ADS_PURCHASE_SEND_TO = 'AW-18268724498/tA4dCL_0hOgcEJK6modE'
+const privatePath = /^\/(?:dashboard|admin|mina-sidor|app-lank)(?:\/|$)/
 
 function eventKey(event: string, applicationNumber?: string | null) {
   const suffix = (applicationNumber || 'verified').replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -31,7 +32,7 @@ export default function GoogleMarketingTags() {
   const primaryTagId = gaId || adsId
   const pathname = usePathname()
   const consent = useSyncExternalStore(subscribeToCookieConsent, measurementCookieConsent, serverCookieConsent)
-  const measurementConsentGranted = consent === 'accepted'
+  const measurementConsentGranted = consent === 'accepted' && !privatePath.test(pathname)
 
   const bootstrap = useMemo(() => {
     if (!primaryTagId) return ''
@@ -73,6 +74,7 @@ export default function GoogleMarketingTags() {
       }
 
       const url = new URL(window.location.href)
+      if (privatePath.test(url.pathname)) return
       const isResultPage = url.pathname === '/teckna-avtal/tack'
       const referrer = URL.canParse(document.referrer) ? new URL(document.referrer).origin : ''
 

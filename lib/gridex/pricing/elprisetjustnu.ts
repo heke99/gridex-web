@@ -73,21 +73,34 @@ function apiTimeoutMs(): number {
     : 8_000
 }
 
+export function marketSourceTemplate(): string {
+  return process.env.SPOT_PRICE_API_URL_TEMPLATE ??
+    'https://www.elprisetjustnu.se/api/v1/prices/{YEAR}/{MONTH}-{DAY}_{AREA}.json'
+}
+
 function marketUrl(params: {
   year: number
   month: number
   day: number
   area: PriceArea
 }): string {
-  const template =
-    process.env.SPOT_PRICE_API_URL_TEMPLATE ??
-    'https://www.elprisetjustnu.se/api/v1/prices/{YEAR}/{MONTH}-{DAY}_{AREA}.json'
-
-  return template
+  return marketSourceTemplate()
     .replaceAll('{YEAR}', String(params.year))
     .replaceAll('{MONTH}', pad2(params.month))
     .replaceAll('{DAY}', pad2(params.day))
     .replaceAll('{AREA}', params.area)
+}
+
+const stockholmOffset = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Stockholm', timeZoneName: 'shortOffset' })
+
+function parseMarketInstant(value: unknown): number {
+  if (typeof value !== 'string') return NaN
+  const match = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(Z|\+00:00|\+01:00|\+02:00)$/.exec(value)
+  if (!match || !isStrictCalendarDate(match[1])) return NaN
+  const instant = Date.parse(value)
+  if (!Number.isFinite(instant) || match[2] === 'Z' || match[2] === '+00:00') return instant
+  const offset = stockholmOffset.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value
+  return offset === `GMT+${Number(match[2].slice(1, 3))}` ? instant : NaN
 }
 
 function parsedTimeRange(entry: ElprisetJustNuEntry): {
@@ -95,9 +108,8 @@ function parsedTimeRange(entry: ElprisetJustNuEntry): {
   startMs: number
   endMs: number
 } | null {
-  if (typeof entry.time_start !== 'string' || typeof entry.time_end !== 'string') return null
-  const start = Date.parse(entry.time_start)
-  const end = Date.parse(entry.time_end)
+  const start = parseMarketInstant(entry.time_start)
+  const end = parseMarketInstant(entry.time_end)
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
   const minutes = (end - start) / 60_000
   return Number.isFinite(minutes) && minutes > 0 && minutes <= 180
@@ -164,6 +176,12 @@ export class SpotPriceCoverageError extends Error {}
 
 function validateSampleTimeline(samples: SpotSample[], date: string): SpotSample[] {
   const ordered = [...samples].sort((a, b) => a.startMs - b.startMs)
+  const bounds = stockholmDayBounds(date)
+  if (ordered.some((sample) => sample.startMs < bounds.start || sample.endMs > bounds.end ||
+    ![15, 60].includes(sample.durationMinutes) || sample.durationMinutes !== ordered[0]?.durationMinutes ||
+    sample.startMs % (sample.durationMinutes * 60_000) !== 0)) {
+    throw new Error('Elprisetjustnu API returnerade prisintervall utanför dygnet eller med ogiltig upplösning.')
+  }
   for (let index = 1; index < ordered.length; index += 1) {
     const previous = ordered[index - 1]
     const current = ordered[index]
@@ -171,30 +189,27 @@ function validateSampleTimeline(samples: SpotSample[], date: string): SpotSample
     if (current.startMs < previous.endMs) {
       throw new Error('Elprisetjustnu API returnerade överlappande prisintervall.')
     }
-    if (current.startMs > previous.endMs) {
-      throw new SpotPriceCoverageError('Elprisetjustnu API returnerade ett ofullständigt marknadsdygn med luckor i prisintervallen.')
-    }
-  }
-  if (ordered.length) {
-    const bounds = stockholmDayBounds(date)
-    if (ordered[0].startMs !== bounds.start || ordered[ordered.length - 1].endMs !== bounds.end) {
-      throw new SpotPriceCoverageError('Elprisetjustnu API returnerade inte ett komplett marknadsdygn.')
-    }
   }
   return ordered
 }
 
-async function fetchDailySpotSamples(params: {
+type SpotDayRequest = {
   year: number
   month: number
   day: number
   area: PriceArea
   signal?: AbortSignal
-}): Promise<SpotSample[]> {
+  forceFresh?: boolean
+}
+
+async function loadDailySpotSamples(params: SpotDayRequest): Promise<SpotSample[]> {
   if (!['SE1', 'SE2', 'SE3', 'SE4'].includes(params.area) || !isStrictCalendarDate(`${params.year}-${pad2(params.month)}-${pad2(params.day)}`)) throw new Error('Ogiltigt datum eller elområde.')
-  const requestInit: RequestInit & { next: { revalidate: number } } = {
+  const date = `${params.year}-${pad2(params.month)}-${pad2(params.day)}`
+  const today = stockholmDateParts()
+  const historical = date < `${today.year}-${pad2(today.month)}-${pad2(today.day)}`
+  const requestInit: RequestInit & { next?: { revalidate: number } } = {
     headers: { accept: 'application/json' },
-    next: { revalidate: 5 * 60 },
+    ...(params.forceFresh ? { cache: 'no-store' } : { next: { revalidate: historical ? 300 : 60 } }),
     signal: params.signal
       ? AbortSignal.any([params.signal, AbortSignal.timeout(apiTimeoutMs())])
       : AbortSignal.timeout(apiTimeoutMs()),
@@ -218,7 +233,65 @@ async function fetchDailySpotSamples(params: {
   if (samples.length !== data.length) {
     throw new Error('Elprisetjustnu API saknade giltiga SEK-priser eller tidsintervall.')
   }
-  return validateSampleTimeline(samples, `${params.year}-${pad2(params.month)}-${pad2(params.day)}`)
+  return validateSampleTimeline(samples, date)
+}
+
+const pendingSpotDays = new Map<string, {
+  controller: AbortController
+  promise: Promise<SpotSample[]>
+  readers: number
+}>()
+
+export async function fetchAvailableSpotSamples(params: SpotDayRequest): Promise<SpotSample[]> {
+  params.signal?.throwIfAborted()
+  const key = `${marketUrl(params)}:${params.forceFresh ? 'fresh' : 'cache'}`
+  let pending = pendingSpotDays.get(key)
+  if (!pending) {
+    const controller = new AbortController()
+    const promise = loadDailySpotSamples({ ...params, signal: controller.signal }).finally(() => {
+      controller.abort()
+      if (pendingSpotDays.get(key)?.controller === controller) pendingSpotDays.delete(key)
+    })
+    pending = { controller, promise, readers: 0 }
+    pendingSpotDays.set(key, pending)
+  }
+  const reading = pending
+  reading.readers += 1
+  return new Promise((resolve, reject) => {
+    function release() {
+      params.signal?.removeEventListener('abort', abort)
+      reading.readers -= 1
+      if (reading.readers === 0 && pendingSpotDays.get(key) === reading) {
+        pendingSpotDays.delete(key)
+        reading.controller.abort()
+      }
+    }
+    function abort() {
+      release()
+      reject(params.signal?.reason)
+    }
+    params.signal?.addEventListener('abort', abort, { once: true })
+    reading.promise.then((samples) => {
+      if (params.signal?.aborted) return
+      release()
+      resolve(samples)
+    }, (error) => {
+      if (params.signal?.aborted) return
+      release()
+      reject(error)
+    })
+  })
+}
+
+async function fetchDailySpotSamples(params: SpotDayRequest): Promise<SpotSample[]> {
+  const samples = await fetchAvailableSpotSamples(params)
+  if (!samples.length) return samples
+  const bounds = stockholmDayBounds(`${params.year}-${pad2(params.month)}-${pad2(params.day)}`)
+  const coveredMs = samples.reduce((sum, sample) => sum + sample.endMs - sample.startMs, 0)
+  if (coveredMs !== bounds.end - bounds.start) {
+    throw new SpotPriceCoverageError('Elprisetjustnu API returnerade inte ett komplett marknadsdygn.')
+  }
+  return samples
 }
 
 export function stockholmDateParts(now = new Date()): {
@@ -305,6 +378,7 @@ async function calculateMonthlySpotAverage(params: {
   month: number
   priceArea: PriceArea
   throughDay?: number
+  forceFresh?: boolean
 }): Promise<MonthlySpotApiAverage | null> {
   const calendarDayCount = daysInMonth(params.year, params.month)
   const dayCount = params.throughDay === undefined
@@ -325,6 +399,7 @@ async function calculateMonthlySpotAverage(params: {
             day: days[index],
             area: params.priceArea,
             signal: controller.signal,
+            forceFresh: params.forceFresh,
           })
         } catch (error) {
           controller.abort(error)
@@ -370,21 +445,22 @@ async function calculateMonthlySpotAverage(params: {
 // Share concurrent calculations and retain a bounded number of short-lived aggregates.
 const monthlyCache = new Map<string, { expires: number; result: Promise<MonthlySpotApiAverage | null> }>()
 export function fetchMonthlySpotAverageFromElprisetJustNu(params: {
-  year: number; month: number; priceArea: PriceArea; throughDay?: number
+  year: number; month: number; priceArea: PriceArea; throughDay?: number; forceFresh?: boolean
 }): Promise<MonthlySpotApiAverage | null> {
   if (!['SE1', 'SE2', 'SE3', 'SE4'].includes(params.priceArea)) throw new Error('Ogiltigt elområde.')
   if (!Number.isInteger(params.year) || params.year < 2000 || params.year > 2100 || !Number.isInteger(params.month) || params.month < 1 || params.month > 12 ||
     (params.throughDay !== undefined && (!Number.isInteger(params.throughDay) || params.throughDay < 1 || params.throughDay > daysInMonth(params.year, params.month)))) {
     return Promise.reject(new TypeError('Ogiltig marknadsmånad eller dag.'))
   }
-  const key = `${params.priceArea}:${params.year}:${params.month}:${params.throughDay ?? 'full'}`
+  const key = `${marketUrl({ ...params, area: params.priceArea, day: 1 })}:${params.throughDay ?? 'full'}`
   const now = Date.now()
   for (const [key, entry] of monthlyCache) if (entry.expires <= now) monthlyCache.delete(key)
-  const cached = monthlyCache.get(key)
+  const cached = params.forceFresh ? undefined : monthlyCache.get(key)
   if (cached) return cached.result
   if (monthlyCache.size >= 24) monthlyCache.delete(monthlyCache.keys().next().value!)
   const result = calculateMonthlySpotAverage(params)
   monthlyCache.set(key, { expires: now + 5 * 60_000, result })
-  void result.catch(() => { if (monthlyCache.get(key)?.result === result) monthlyCache.delete(key) })
+  const discard = () => { if (monthlyCache.get(key)?.result === result) monthlyCache.delete(key) }
+  void result.then(average => { if (!average) discard() }, discard)
   return result
 }

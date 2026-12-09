@@ -54,6 +54,11 @@ const BASE_NAV: NavItem[] = [
     description: 'Villkor och fullmakt',
   },
   {
+    label: 'Meddelanden',
+    href: '/dashboard/notifications',
+    description: 'Din kundinkorg',
+  },
+  {
     label: 'Kundservice',
     href: '/dashboard/support',
     description: 'Dina ärenden och meddelanden',

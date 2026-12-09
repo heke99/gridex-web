@@ -6,6 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,appendFileSync,mkdtempSync,existsSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {customerContractVersion} from './customer-contract-version.mjs';
 
 export const ANDROID_REFERENCE={source:'b270ddf792f889dc0a05e4a83bc73954b5e12fef',ops:'6819d12d35a8d8ce560889b29c91f330a2655724',run:43317701063,artifact:13993066937,digest:'6623f87fe67f50123798eebaea409a7e65b447be6a83d8394e95c5b48dbefb01'};
 export const APPROVED_WORKFLOWS={reference:'11b5a9ded609fb15a0af3529d073eb84d0cb9d9e025b9158a70a7e98821c23b1',reuse:'af625cb21e5ec35d48e9c7b95be2fadeb49f079018abb027b58727dcd9b169cf'};
@@ -62,7 +63,14 @@ export function qualifiedSourceInputs(){
  return {source:current,paths,referenceGateway,currentGateway,referenceWorkflow,currentWorkflow,referenceIosSmoke,currentIosSmoke,ops:process.env.GRIDEX_OPS_COMMIT};
 }
 async function prepare(reportPath){
- const inputs=qualifiedSourceInputs(),{source:current,paths,referenceGateway,currentGateway,referenceWorkflow,currentWorkflow}=inputs;
+ const currentSource=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+ assert.equal(currentSource,process.env.QUALIFICATION_WEB_COMMIT);
+ assert.match(process.env.GRIDEX_OPS_COMMIT??'',/^[a-f0-9]{40}$/);
+ let inputs;
+ try { inputs=qualifiedSourceInputs(); }
+ catch { console.log('Historical Android inputs could not be read.'); }
+ if(!inputs){rmSync(reportPath,{force:true});appendFileSync(process.env.GITHUB_OUTPUT,'approved=false\n');return;}
+ const {source:current,paths,referenceGateway,currentGateway,referenceWorkflow,currentWorkflow}=inputs;
  if(!canReuseAndroid({paths,referenceGateway,currentGateway,referenceWorkflow,currentWorkflow,ops:process.env.GRIDEX_OPS_COMMIT})){
   rmSync(reportPath,{force:true});appendFileSync(process.env.GITHUB_OUTPUT,'approved=false\n');console.log('Android inputs changed; fresh Android qualification is required.');return;
  }
@@ -78,23 +86,25 @@ async function prepare(reportPath){
   const report={status:'PASS_REUSED',currentSource:current,opsSource:process.env.GRIDEX_OPS_COMMIT,reference:ANDROID_REFERENCE,workflowDigests:APPROVED_WORKFLOWS,nativeScenarios:77,sourceEquivalent:true,changedPaths:paths,normalizedGatewaySHA256:sha(normalizedGateway(currentGateway)),publicReadersCredentialFree:true,androidSystemChecks:checks};
   assertReuseReport(report,current,process.env.GRIDEX_OPS_COMMIT);writeFileSync(reportPath,JSON.stringify(report,null,2)+'\n',{mode:0o600});rmSync(directory,{recursive:true,force:true});
   appendFileSync(process.env.GITHUB_OUTPUT,'approved=true\n');console.log('Reusing 77 passed Android checks from run '+ANDROID_REFERENCE.run+'; no Android emulator or build is started.');
- }catch{throw Error('Qualified Android proof unavailable or invalid; no duplicate Android run was started');}
+ }catch{rmSync(reportPath,{force:true});appendFileSync(process.env.GITHUB_OUTPUT,'approved=false\n');console.log('Qualified Android proof is unavailable or invalid. Fresh Android qualification is required.');}
 }
 function terminal(reportPath,target){
  const source=process.env.QUALIFICATION_WEB_COMMIT,ops=process.env.GRIDEX_OPS_COMMIT;let receipt;
  if(existsSync(reportPath)){const report=assertReuseReport(read(reportPath),source,ops);receipt={status:'reused',source,ops,reference:report.reference,nativeScenarios:77};}
  else receipt={status:process.env.ANDROID_RESULT,source,ops};
- writeFileSync(target,JSON.stringify(receipt)+'\n');
+ writeFileSync(target,JSON.stringify({...receipt,contractVersion:customerContractVersion})+'\n');
 }
-export function assertAndroidTerminal(receipt,source){
- assert.equal(receipt?.source,source);assert.equal(receipt.ops,ANDROID_REFERENCE.ops);
- if(receipt.status==='reused'){assert.deepEqual(receipt.reference,ANDROID_REFERENCE);assert.equal(receipt.nativeScenarios,77);}
+export function assertAndroidTerminal(receipt,source,ops=ANDROID_REFERENCE.ops,contractVersion){
+ assert.match(ops??'',/^[a-f0-9]{40}$/);
+ assert.equal(receipt?.source,source);assert.equal(receipt.ops,ops);
+ if(contractVersion)assert.equal(receipt.contractVersion,contractVersion);
+ if(receipt.status==='reused'){assert.equal(ops,ANDROID_REFERENCE.ops);assert.deepEqual(receipt.reference,ANDROID_REFERENCE);assert.equal(receipt.nativeScenarios,77);}
  else assert.equal(receipt.status,'success');
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const [action,...args]=process.argv.slice(2);
  if(action==='prepare')await prepare(args[0]);
  else if(action==='terminal')terminal(args[0],args[1]);
- else if(action==='verify-terminal')assertAndroidTerminal(read(args[0]),process.env.QUALIFICATION_WEB_COMMIT);
+ else if(action==='verify-terminal')assertAndroidTerminal(read(args[0]),process.env.QUALIFICATION_WEB_COMMIT,process.env.GRIDEX_OPS_COMMIT,customerContractVersion);
  else throw Error('Unknown qualified Android operation');
 }

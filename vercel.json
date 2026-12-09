@@ -29,6 +29,14 @@
       "schedule": "20 * * * *"
     },
     {
+      "path": "/api/internal/customer-portal/messages/process",
+      "schedule": "*/2 * * * *"
+    },
+    {
+      "path": "/api/internal/customer-portal/push/process",
+      "schedule": "*/2 * * * *"
+    },
+    {
       "path": "/api/internal/webhooks/retry",
       "schedule": "35 * * * *"
     },

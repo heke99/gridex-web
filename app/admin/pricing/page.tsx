@@ -1,6 +1,7 @@
-// app/admin/pricing/page.tsx
 import Link from 'next/link'
+import { Suspense } from 'react'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
+import PublicCatalogStatus from './PublicCatalogStatus'
 
 export const dynamic = 'force-dynamic'
 
@@ -150,8 +151,7 @@ export default async function AdminPricingIndexPage() {
         <div>
           <h1 className="text-3xl font-bold">Prishantering</h1>
           <p className="mt-2 text-sm text-gray-400">
-            Översikt över avtalsprodukter, draft-versioner, LIVE-versioner och
-            kommande schemalagda publiceringar.
+            Hantera lokala prisunderlag och se vilken avtalskatalog webben visar för kunder.
           </p>
         </div>
 
@@ -171,7 +171,12 @@ export default async function AdminPricingIndexPage() {
         </div>
       </div>
 
+      <Suspense fallback={<p className="text-sm text-gray-300" role="status">Hämtar webbens publika avtalskatalog…</p>}>
+        <PublicCatalogStatus />
+      </Suspense>
+
       <div className="grid gap-4">
+        <h2 className="font-semibold text-gray-100">Lokala prisversioner</h2>
         {(contracts ?? []).map((c) => {
           const live = liveByContract.get(c.id)
           const scheduled = scheduledByContract.get(c.id)
@@ -230,7 +235,7 @@ export default async function AdminPricingIndexPage() {
 
                   <div className="mt-4 grid gap-2 text-sm text-gray-300">
                     <div>
-                      Live prisversion (Hero/Kalkylator/API):{' '}
+                      Aktiv lokal prisversion{' '}
                       <span className="text-gray-200">
                         {live
                           ? `v${live.version_number} (från ${new Date(
@@ -262,7 +267,7 @@ export default async function AdminPricingIndexPage() {
                           href={`/admin/pricing/${c.slug}?previewVersionId=${live.id}`}
                           className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200 hover:bg-emerald-500/15"
                         >
-                          Öppna LIVE
+                          Öppna lokal förhandsvisning
                         </Link>
                       ) : null}
 

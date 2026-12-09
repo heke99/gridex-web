@@ -1,11 +1,13 @@
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { invoicePayload, invoiceId, documentId, caseId, supportPayload, messagesPayload } from './mobile-detail-fixtures.mjs';
+import { parseCustomerRows } from '../apps/mobile/src/customerData.ts';
+import { OpsError } from '../lib/ops/errors.ts';
 const env = ['GRIDEX_MOBILE_API_ENABLED','NEXT_PUBLIC_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_ANON_KEY','GRIDEX_MOBILE_DOCUMENT_ORIGINS'];
 const old = env.map(k => process.env[k]);
 after(() => { env.forEach((k,i) => old[i] === undefined ? delete process.env[k] : process.env[k] = old[i]); delete globalThis.__mobileReadFixture; });
 const tokens = { 'mobile-session-one-123456': 'customer-one', 'mobile-session-two-123456': 'customer-two' };
-let calls, documentUrl, paidAt;
+let calls, documentUrl, paidAt, suppressListDocumentLink, customerProfile;
 const users = token => tokens[token] ? { id: tokens[token], email_confirmed_at: '2026-01-01' } : null;
 function assertIdentity(identity) { assert.ok(['customer-one','customer-two'].includes(identity.userId)); assert.equal(identity.customerNumber, `number-${identity.userId}`); }
 globalThis.__mobileReadFixture = {
@@ -14,7 +16,7 @@ globalThis.__mobileReadFixture = {
     from: table => { assert.equal(table, 'customer_profiles'); return { select: () => ({ eq: (column, subject) => {
       assert.equal(column, 'user_id'); const bearer = options.global.headers.Authorization.slice(7);
       assert.equal(users(bearer)?.id, subject); calls.push(`profile:${subject}`);
-      return { maybeSingle: async () => ({ data: { customer_number: `number-${subject}`, external_customer_id: `external-${subject}` }, error: null }) };
+      return { maybeSingle: async () => customerProfile(subject) };
     } }) }; },
   }),
   resource: async (identity, resource, reference, cursor) => {
@@ -36,8 +38,10 @@ globalThis.__mobileReadFixture = {
     if (paidAt) Object.assign(p.data.invoice, { paid_at: paidAt, status: "paid" });
     if (cursor instanceof URLSearchParams) {
       calls.push('ops-document-projection');
-      p.data.lines = [];
+      delete p.data.lines;
       p.data.documents = p.data.documents.filter(row => row.document_reference === cursor.get('document_reference'));
+    } else if (suppressListDocumentLink) {
+      delete p.data.documents[0].secure_url;
     }
     return p;
   },
@@ -49,7 +53,7 @@ const invoice = (await import('../app/api/mobile/customer/invoices/[id]/route.ts
 const document = (await import('../app/api/mobile/customer/invoices/[id]/documents/[documentRef]/route.ts')).GET;
 const cases = (await import('../app/api/mobile/customer/support/route.ts')).GET;
 const detail = (await import('../app/api/mobile/customer/support/[id]/route.ts')).GET;
-beforeEach(() => { calls = []; paidAt = null; documentUrl = 'https://files.example.test/invoice.pdf?signature=test-only'; process.env.GRIDEX_MOBILE_API_ENABLED = 'true'; process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://tenant.supabase.co'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'public-test-key'; process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS = 'https://files.example.test'; });
+beforeEach(() => { calls = []; paidAt = null; suppressListDocumentLink = false; documentUrl = 'https://files.example.test/invoice.pdf?signature=test-only'; process.env.GRIDEX_MOBILE_API_ENABLED = 'true'; process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://tenant.supabase.co'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'public-test-key'; process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS = 'https://files.example.test'; customerProfile = subject => ({ data: { customer_number: `number-${subject}`, external_customer_id: `external-${subject}` }, error: null }); });
 const request = (token = 'mobile-session-one-123456', query = '') => new Request(`https://tenant.test/api/mobile/customer/resource${query}`, { headers: { Authorization: `Bearer ${token}`, 'x-gridex-customer-number': 'foreign-customer', 'x-gridex-auth-user-id': 'foreign-user' } });
 const context = (id = invoiceId, doc = documentId) => ({ params: Promise.resolve({ id, documentRef: doc }) });
 
@@ -57,8 +61,99 @@ test('actual invoice route uses verified subject and the correct detail envelope
   const response = await invoice(request(), context()); assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   const data = (await response.json()).data.invoiceDetail[0]; assert.equal(data.reference, invoiceId); assert.equal(data.lines[0].amountIncVat, 125);
+  assert.deepEqual([data.amountExVat, data.vatAmount, data.amount], [100, 25, 125]);
   assert.equal(data.paidAt, null);
   assert.ok(!JSON.stringify(data).includes('must-not-leak')); assert.ok(calls.includes('profile:customer-one'));
+});
+
+test('an authenticated app session distinguishes missing, pending and revoked customer binding from storage failure', async () => {
+  const { GET } = await import('../app/api/mobile/customer/contracts/route.ts');
+  for (const [profile, status, code] of [[{ data: null, error: null }, 409, 'customer_binding_required'],
+    [{ data: { onboarding_state: 'portal_email_confirmation_sent' }, error: null }, 409, 'customer_binding_pending'],
+    [{ data: null, error: new Error('internal storage problem') }, 503, undefined]]) {
+    calls.length = 0;
+    customerProfile = () => profile;
+    const response = await GET(request());
+    assert.equal(response.status, status);
+    assert.equal((await response.json()).code, code);
+    assert.deepEqual(calls, ['auth', 'profile:customer-one']);
+  }
+  customerProfile = () => ({ data: { contract_customer_ref: 'number-customer-one', external_customer_id: 'external-customer-one' }, error: null });
+  const fixture = globalThis.__mobileReadFixture;
+  const original = fixture.resource;
+  try {
+    fixture.resource = async identity => { assertIdentity(identity); throw new OpsError('internal OPS denial', 403, { code: 'customer_portal_link_required' }); };
+    const denied = await GET(request());
+    assert.equal(denied.status, 409);
+    assert.equal((await denied.json()).code, 'customer_binding_out_of_sync');
+    fixture.resource = async identity => { assertIdentity(identity); return { data: [{ contract_reference: 'linked-contract', status: 'active' }] }; };
+    const restored = await GET(request());
+    assert.equal(restored.status, 200);
+    assert.equal((await restored.json()).data.contracts[0].reference, 'linked-contract');
+  } finally { fixture.resource = original; }
+});
+test('invoice attachment keeps its open action when the list response omits its temporary link', async () => {
+  suppressListDocumentLink = true;
+  const listed = (await (await invoice(request(), context())).json()).data.invoiceDetail[0].documents[0];
+  assert.equal(listed.available, true);
+  assert.equal(listed.url, undefined);
+  const opened = await document(request(), context());
+  assert.equal(opened.status, 200);
+  assert.equal((await opened.json()).data.invoiceDocument[0].url, documentUrl);
+});
+test('cancelling the mobile contracts request also cancels the scoped OPS read', async () => {
+  const { GET } = await import('../app/api/mobile/customer/contracts/route.ts');
+  const controller = new AbortController();
+  const fixture = globalThis.__mobileReadFixture;
+  const original = fixture.resource;
+  const started = Promise.withResolvers();
+  fixture.resource = (_identity, resource, _reference, _cursor, signal) => {
+    assert.equal(resource, 'contracts');
+    started.resolve(signal);
+    return new Promise(() => {});
+  };
+  try {
+    const response = GET(new Request(request(), { signal: controller.signal }));
+    const signal = await started.promise;
+    assert.equal(signal.aborted, false);
+    controller.abort();
+    assert.equal((await response).status, 499);
+    assert.equal(signal.aborted, true);
+  } finally {
+    fixture.resource = original;
+  }
+});
+
+test('actual contracts API and app parser retain scoped prices, dates and binding terms', async () => {
+  const { GET } = await import('../app/api/mobile/customer/contracts/route.ts');
+  const fixture = globalThis.__mobileReadFixture;
+  const original = fixture.resource;
+  fixture.resource = (identity, resource) => {
+    assertIdentity(identity);
+    assert.equal(resource, 'contracts');
+    return { data: [
+      { contract_reference: `${identity.userId}-scheduled`, status: 'signed', start_date: '2099-12-09',
+        requested_start_date: '2099-12-01', confirmed_start_date: '2099-12-09', actual_start_date: null,
+        contract_type: 'mixed', facility_reference: 'facility_fixture', energy_direction: 'consumption',
+        fixed_price_ore_per_kwh: 86.25, variable_fee_ore_per_kwh: 2.5, monthly_fee_sek: 49, invoice_fee_sek: 0, binding_months: 12,
+        notice_months: 0, auto_renew_enabled: false, internal_note: 'must-not-leak' },
+      { contract_reference: `${identity.userId}-active`, status: 'active', actual_start_date: '2026-11-01', facility_reference: 'facility_other', energy_direction: 'production' },
+    ] };
+  };
+  try {
+    const response = await GET(request());
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.doesNotMatch(JSON.stringify(body), /must-not-leak/);
+    const [scheduled, active] = parseCustomerRows('contracts', body);
+    assert.deepEqual(scheduled, { reference: 'customer-one-scheduled', name: null, status: 'signed', startDate: '2099-12-09',
+      requestedStartDate: '2099-12-01', confirmedStartDate: '2099-12-09', facilityReference: 'facility_fixture', lifecycle: 'upcoming',
+      energyDirection: 'consumption', priceModel: 'mixed', monthlyFee: 49, invoiceFee: 0, fixedPrice: 86.25,
+      variableFee: 2.5, bindingMonths: 12, noticeMonths: 0, autoRenew: 'no' });
+    assert.equal(active.lifecycle, 'current');
+    assert.equal(active.actualStartDate, '2026-11-01');
+    assert.equal(active.fixedPrice, undefined);
+  } finally { fixture.resource = original; }
 });
 test('paid invoice detail retains the payment instant and shares Swedish date formatting', async () => {
   paidAt = '2026-11-30T23:30:00Z';
@@ -180,20 +275,35 @@ test('general document opening rechecks ownership and approved origins', async (
 
 test('actual mobile phone update uses verified profile and requires accepted OPS completion',async()=>{
  const post=(await import('../app/api/mobile/customer/profile/route.ts')).POST;
- let status='accepted';globalThis.__mobileReadFixture.profileUpdate=async input=>{assert.equal(input.identity.userId,'customer-one');assert.deepEqual(input.profile,{phone:'0701234567'});assert.equal(input.idempotencyKey,'phone-update-123');return {status,data:{profile_updated:true}};};
+ let status='accepted';globalThis.__mobileReadFixture.profileUpdate=async input=>{assert.equal(input.identity.userId,'customer-one');assert.deepEqual(input.profile,{phone:'0701234567'});assert.equal(input.idempotencyKey,'phone-update-123');return {ok:true,status,data:{profile_updated:true}};};
  const req=(phone='0701234567')=>new Request('https://tenant.test/profile',{method:'POST',headers:{authorization:'Bearer mobile-session-one-123456','content-type':'application/json','idempotency-key':'phone-update-123'},body:JSON.stringify({phone})});
  assert.equal((await post(req())).status,200);status='submitted';assert.equal((await post(req())).status,503);
+ status='accepted';globalThis.__mobileReadFixture.profileProjectionPending=true;
+ assert.deepEqual((await (await post(req())).json()).data,{accepted:true,projectionPending:true});
+ globalThis.__mobileReadFixture.profileProjectionPending=false;
  assert.equal((await post(req('070+1234567'))).status,400);
  globalThis.__mobileReadFixture.profileUpdate=async()=>{throw Object.assign(new Error('Invalid phone'),{status:422});};
  assert.equal((await post(req())).status,422);
 });
-test('actual notification read verifies ownership and read-back before native success',async()=>{
- const post=(await import('../app/api/mobile/customer/notifications/read/route.ts')).POST;const reference=`notification_${'a'.repeat(24)}`;let confirmed=true;
- globalThis.__mobileReadFixture.readNotification=async(identity,input)=>{if(identity.userId!=='customer-one')throw Object.assign(Error('foreign'),{status:404});assert.deepEqual(input.notificationIds,[reference]);};
- const previous=globalThis.__mobileReadFixture.resource;
- globalThis.__mobileReadFixture.resource=async(identity,resource)=>{assert.equal(identity.userId,'customer-one');assert.equal(resource,'notifications');return {data:[{notification_reference:reference,status:confirmed?'read':'unread',read_at:confirmed?'2026-11-06T12:00:00Z':null}]};};
- try{const req=(token='mobile-session-one-123456')=>new Request('https://tenant.test/notifications/read',{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json','idempotency-key':'notification-read-123'},body:JSON.stringify({reference})});
- const response=await post(req());assert.equal(response.status,200);assert.equal((await response.json()).data.readAt,'2026-11-06T12:00:00Z');
- confirmed=false;assert.equal((await post(req())).status,503);assert.equal((await post(req('mobile-session-two-123456'))).status,404);
- }finally{globalThis.__mobileReadFixture.resource=previous;}
+test('actual notification read uses the verified write receipt without rereading the notification list', async () => {
+  const post = (await import('../app/api/mobile/customer/notifications/read/route.ts')).POST;
+  const reference = `notification_${'a'.repeat(24)}`;
+  let confirmed = true;
+  globalThis.__mobileReadFixture.readNotification = async (identity, input) => {
+    if (identity.userId !== 'customer-one') throw Object.assign(Error('foreign'), { status: 404 });
+    assert.deepEqual(input.notificationIds, [reference]);
+    if (!confirmed) throw new Error('response missing a read receipt');
+    return { readAt: '2026-11-06T12:00:00Z' };
+  };
+  const req = (token = 'mobile-session-one-123456') => new Request('https://tenant.test/notifications/read', {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'idempotency-key': 'notification-read-123' },
+    body: JSON.stringify({ reference }),
+  });
+  const response = await post(req());
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).data.readAt, '2026-11-06T12:00:00Z');
+  assert.ok(!calls.some(call => call.includes(':notifications:')));
+  confirmed = false;
+  assert.equal((await post(req())).status, 503);
+  assert.equal((await post(req('mobile-session-two-123456'))).status, 404);
 });

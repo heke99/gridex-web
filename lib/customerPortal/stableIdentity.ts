@@ -45,6 +45,7 @@ export async function writePortalProfileWithStableIdentity(
   application: StablePortalIdentity,
   payload: Record<string, unknown>,
   assertClaim: () => Promise<void>,
+  initialProfile?: Record<string, unknown>,
 ): Promise<void> {
   const { data: profile, error: readError } = await supabase
     .from('customer_profiles')
@@ -71,7 +72,7 @@ export async function writePortalProfileWithStableIdentity(
   } else {
     // A concurrent INSERT wins without being overwritten, even if its identity conflicts.
     write = supabase.from('customer_profiles')
-      .upsert([payload], { onConflict: 'user_id', ignoreDuplicates: true, defaultToNull: false })
+      .upsert([{ ...initialProfile, ...payload }], { onConflict: 'user_id', ignoreDuplicates: true, defaultToNull: false })
       .select('user_id').maybeSingle<{ user_id: string }>()
   }
   const { data, error } = await write

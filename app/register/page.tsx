@@ -131,6 +131,7 @@ export default function RegisterPage() {
         password,
         options: {
           emailRedirectTo: confirmationRedirect(window.location.origin, next),
+          data: { source: 'gridex_web_registration' },
         },
       })
 

@@ -27,6 +27,45 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${path}: horizontal overflow at ${viewport.width}px`)
       checks++
     }
+    await mode('contract-support')
+    await page.goto(origin + '/dashboard/contracts', { waitUntil: 'networkidle' })
+    await page.locator('article').filter({ has: page.getByRole('heading', { name: 'Kundens andra avtal', exact: true }) })
+      .getByRole('link', { name: 'Få hjälp med avtalet' }).click()
+    const supportForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Skapa nytt ärende' }) })
+    await supportForm.getByText('Anläggning Andra gatan 2').waitFor()
+    assert.equal(await supportForm.getByLabel('Kategori', { exact: true }).inputValue(), 'contract')
+    await supportForm.getByLabel('Ämne', { exact: true }).fill('Fråga om det valda avtalet')
+    await supportForm.getByLabel('Beskrivning', { exact: true }).fill('Syntetisk fråga för kundresan')
+    await supportForm.getByRole('checkbox').check()
+    await supportForm.getByRole('button', { name: 'Skapa ärende', exact: true }).click()
+    await supportForm.getByRole('alert').filter({ hasText: 'Vi kunde inte bekräfta' }).waitFor()
+    assert.equal(await supportForm.getByLabel('Beskrivning', { exact: true }).inputValue(), 'Syntetisk fråga för kundresan')
+    await supportForm.getByRole('button', { name: 'Försök skicka igen', exact: true }).click()
+    const receipt = page.getByRole('link', { name: /^Ärendereferens support_case_/ })
+    await receipt.waitFor()
+    const thread = new URL(await receipt.getAttribute('href'), origin)
+    assert.equal(thread.hash, '#' + thread.searchParams.get('case'))
+    await page.goto(thread.href, { waitUntil: 'networkidle' })
+    await page.getByRole('heading', { name: 'Fråga om det valda avtalet' }).waitFor()
+    checks++
+    await mode('move-out')
+    await context.route('**/api/web/customer/move-out', route => {
+      assert.equal(route.request().method(), 'GET')
+      return route.fulfill({ json: { data: [{ id: 'saved-move', facilityReference: 'fixture-site-two',
+        requestedDate: '2026-12-08', status: 'submitted', receipt: { completion_reference: 'synthetic-web-receipt' },
+      }] } })
+    })
+    const appMoveOut = origin + '/dashboard?flytt=fixture-site-two#flyttanmalan'
+    for (const navigation of [() => page.goto(appMoveOut, { waitUntil: 'networkidle' }), () => page.reload({ waitUntil: 'networkidle' })]) {
+      await navigation()
+      const moveOut = page.locator('#flyttanmalan')
+      await moveOut.getByRole('heading', { name: 'Flyttanmälan' }).waitFor()
+      assert.equal(await moveOut.getByLabel('Anläggning', { exact: true }).inputValue(), 'fixture-site-two')
+      await moveOut.getByRole('button', { name: 'Visa tidigare flyttanmälningar' }).click()
+      await moveOut.getByText('Kvitto synthetic-web-receipt', { exact: true }).waitFor()
+      assert.equal(await moveOut.getByText('Önskat utflyttningsdatum 2026-12-08', { exact: true }).count(), 1)
+    }
+    checks++
     await mode('variable')
     await page.goto(origin + '/dashboard/contracts', { waitUntil: 'networkidle' })
     assert.equal(await page.getByText('Fast energipris', { exact: true }).count(), 0)
@@ -109,6 +148,22 @@ try {
     await page.goto(origin + '/mina-sidor', { waitUntil: 'networkidle' })
     assert.equal(new URL(page.url()).pathname, '/login')
     checks++
+    await mode('stale')
+    await page.goto(origin + '/catalog-fixture', { waitUntil: 'networkidle', timeout: 60000 })
+    await page.getByText('Prisberäkning och teckning är tillfälligt pausade', { exact: false }).waitFor()
+    const priceButton = page.getByRole('button', { name: 'Hämta pris' })
+    assert.equal(await priceButton.isDisabled(), true)
+    const city = page.locator('#calculator-city')
+    await city.fill('Syntetisk ort')
+    await mode('fixed')
+    await page.getByRole('button', { name: 'Kontrollera aktuella elavtal igen' }).click()
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Hämta pris' && !button.disabled))
+    assert.equal(await city.inputValue(), 'Syntetisk ort')
+    await mode('withdrawn')
+    await page.reload({ waitUntil: 'networkidle' })
+    await page.getByText('Det finns inga aktuella elavtal att räkna på just nu.', { exact: true }).waitFor()
+    assert.equal(await priceButton.isDisabled(), true)
+    checks++
     await mode('fixed')
     for (const customerType of ['private', 'business']) {
       await page.goto(origin + '/checkout-fixture', { waitUntil: 'networkidle', timeout: 60000 })
@@ -139,6 +194,20 @@ try {
       }
       await page.getByRole('button', { name: 'Granska teckningen', exact: true }).click()
       await page.getByRole('heading', { name: 'Granska innan du tecknar', exact: true }).waitFor()
+      await page.getByText('Preliminärt startdatum i beräkningen', { exact: true }).waitFor()
+      await page.getByText('2026-11-01', { exact: true }).waitFor()
+      await page.getByText(/den faktiska energikostnaden på fakturan/i).waitFor()
+      const taxLabels = page.locator('dt').filter({ hasText: /Beräknat (inkl\.|exkl\.) moms/ })
+      assert.deepEqual(await taxLabels.allTextContents(), customerType === 'business'
+        ? ['Beräknat exkl. moms', 'Beräknat inkl. moms'] : ['Beräknat inkl. moms', 'Beräknat exkl. moms'])
+      await page.getByText('147,6 kr/mån', { exact: true }).waitFor()
+      await page.getByText('184,5 kr/mån', { exact: true }).waitFor()
+      const bindingTerm = page.locator('dt').filter({ hasText: /^Bindningstid$/ })
+      assert.equal(await bindingTerm.count(), 1)
+      assert.equal(await bindingTerm.locator('xpath=following-sibling::dd').textContent(), '0 mån')
+      const renewalTerm = page.locator('dt').filter({ hasText: /^Automatisk förlängning$/ })
+      assert.equal(await renewalTerm.count(), 1)
+      assert.equal(await renewalTerm.locator('xpath=following-sibling::dd').textContent(), 'Nej')
       const reviewedBilling = customerType === 'private' ? 'invoice@example.invalid' : 'Testgatan 1, 11122 Teststad, SE'
       await page.getByText(reviewedBilling, { exact: true }).waitFor()
       await page.getByText('735999123456789012', { exact: true }).waitFor()

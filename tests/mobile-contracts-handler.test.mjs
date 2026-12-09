@@ -54,14 +54,15 @@ test('support cursor paging accepts only one bounded cursor and returns explicit
 test('foreign invoice denial is a sanitized 404; other OPS failures stay unavailable', async () => {
   const { OpsError } = await import('../lib/ops/errors.ts');
   for (const status of [403, 404, 401, 500, 503]) {
+    const notFound = [403, 404].includes(status);
     const handler = createContractsHandler({ enabled: () => true, authenticate: async () => 'verified',
-      contracts: async () => { throw new OpsError('private upstream detail ' + token, status, { code: 'invoice_not_found' }); },
+      contracts: async () => { throw new OpsError('private upstream detail ' + token, status, { code: 'private_upstream_code' }); },
     }, 'invoiceDetail');
     const response = await handler(req());
-    assert.equal(response.status, [403, 404].includes(status) ? 404 : 503);
+    assert.equal(response.status, notFound ? 404 : 503);
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
-    const body = await response.json();
-    assert.deepEqual(Object.keys(body), ['error']);
-    assert.ok(!JSON.stringify(body).includes(token));
+    assert.deepEqual(await response.json(), notFound
+      ? { code: 'invoice_not_found', error: 'Fakturan hittades inte.' }
+      : { error: 'Kunduppgifterna kan inte hämtas just nu.' });
   }
 });

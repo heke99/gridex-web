@@ -81,6 +81,9 @@ export async function processOpsWebhookRetries(options?: { limit?: number }) {
   let retryableFailures = 0
   let permanentFailures = 0
   let identifierConflicts = 0
+  let invoiceProjectionsWaiting = 0
+  let invoiceProjectionsForReview = 0
+  let superseded = 0
   let unrecorded = 0
   async function record(row: RetryableWebhookRow, malformed = false) {
     try {
@@ -138,7 +141,12 @@ export async function processOpsWebhookRetries(options?: { limit?: number }) {
     }
 
     const result = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as RetryResult | null
-    switch (result?.result) {
+    const outcome = result?.result
+    if (outcome?.startsWith('duplicate:')) {
+      duplicates += 1
+      continue
+    }
+    switch (outcome) {
       case 'applied':
         applied += 1
         break
@@ -153,6 +161,18 @@ export async function processOpsWebhookRetries(options?: { limit?: number }) {
         break
       case 'retryable_failure':
         retryableFailures += 1
+        break
+      case 'waiting_for_invoice':
+        invoiceProjectionsWaiting += 1
+        break
+      case 'unresolved_customer':
+      case 'invalid_invoice_reference':
+      case 'ambiguous_invoice':
+      case 'ordering_conflict':
+        invoiceProjectionsForReview += 1
+        break
+      case 'superseded':
+        superseded += 1
         break
       default:
         await record(row)
@@ -172,5 +192,8 @@ export async function processOpsWebhookRetries(options?: { limit?: number }) {
     retryable_failures: retryableFailures,
     permanent_failures: permanentFailures,
     identifier_conflicts: identifierConflicts,
+    invoice_projections_waiting: invoiceProjectionsWaiting,
+    invoice_projections_for_review: invoiceProjectionsForReview,
+    superseded,
   }
 }

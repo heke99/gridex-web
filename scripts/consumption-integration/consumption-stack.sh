@@ -73,7 +73,7 @@ for attempt in $(seq 1 90); do
 done
 export GRIDEX_DEVICE_PUBLIC_ORIGIN
 test "$healthy" = true
-node gridex-web/scripts/mobile-integration/await-artifact.mjs ios-device-public-key "$RUNNER_TEMP/ios-public-key"
+node gridex-web/scripts/mobile-integration/await-artifact.mjs consumption-ios-public-key "$RUNNER_TEMP/ios-public-key"
 node gridex-web/scripts/mobile-integration/device-fixture.mjs encrypt "$RUNNER_TEMP/mobile-fixtures/customers.json" "$RUNNER_TEMP/ios-encrypted-fixture"
 umask 077
 for variable in DB_URL NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY GRIDEX_OPS_COMMIT GRIDEX_WEB_COMMIT GRIDEX_DEVICE_PUBLIC_ORIGIN GITHUB_SHA GRIDEX_QUALIFICATION_CONTROL_KEY; do printf 'export %s=%q\n' "$variable" "${!variable}"; done > "$RUNNER_TEMP/mobile-runtime.env"

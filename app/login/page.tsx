@@ -21,6 +21,7 @@ export default async function LoginPage({ searchParams }: Props) {
   const error = readParam(sp.error)
   const reason = readParam(sp.reason)
   const status = readParam(sp.status)
+  const portalLinkPending = readParam(sp.portal_link) === 'pending'
   const next = safeRedirectPath(readParam(sp.next), '/mina-sidor')
 
   let banner = ''
@@ -126,9 +127,10 @@ export default async function LoginPage({ searchParams }: Props) {
               </div>
             </div>
 
-            {(banner || error) && (
+            {(banner || error || portalLinkPending) && (
               <div className="mt-5 rounded-2xl border border-white/10 bg-black/40 p-4 text-sm text-white/80">
                 {banner ? <div className={error ? 'mb-2' : ''}>{banner}</div> : null}
+                {portalLinkPending && <div role="status">Kopplingen till Mina sidor väntar på att slutföras.</div>}
                 {error ? <div className="text-rose-300">{error}</div> : null}
               </div>
             )}

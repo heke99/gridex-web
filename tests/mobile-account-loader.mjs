@@ -1,6 +1,64 @@
 import { stat } from 'node:fs/promises';
 const moduleUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
 export async function resolve(specifier, context, next) {
+  if (context.parentURL?.endsWith('/useGridexOta.ts')) {
+    if (specifier === 'react-native') return { url: moduleUrl('export const AppState = globalThis.__gridexOtaFixture.appState;'), shortCircuit: true };
+    if (specifier === 'expo-updates') return { url: moduleUrl(`
+      export const isEnabled = true, isEmergencyLaunch = false, runtimeVersion = 'runtime-a', channel = 'gridex-preview';
+      export const checkForUpdateAsync = () => globalThis.__gridexOtaFixture.check();
+      export const fetchUpdateAsync = () => globalThis.__gridexOtaFixture.download();
+      export const reloadAsync = () => { throw Error('Unexpected reload'); };
+    `), shortCircuit: true };
+  }
+  if (context.parentURL?.endsWith('/gridexPush.ts')) {
+    if (specifier === 'react-native') return { url: moduleUrl("export const Platform = { OS: 'ios' };"), shortCircuit: true };
+    if (specifier === 'expo-crypto') return { url: moduleUrl("export const randomUUID = () => '88888888-8888-4888-8888-888888888888';"), shortCircuit: true };
+    if (specifier === 'expo-secure-store') return { url: moduleUrl(`
+      export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1;
+      export const getItemAsync = async key => globalThis.__nativePushFixture.storage.get(key) ?? null;
+      export const setItemAsync = async (key, value) => { globalThis.__nativePushFixture.storage.set(key, value); };
+      export const deleteItemAsync = async key => { globalThis.__nativePushFixture.storage.delete(key); };
+    `), shortCircuit: true };
+    if (specifier === 'expo-notifications') return { url: moduleUrl(`
+      const fixture = globalThis.__nativePushFixture;
+      export const DEFAULT_ACTION_IDENTIFIER = 'default';
+      export const getPermissionsAsync = () => fixture.permission();
+      export const requestPermissionsAsync = () => fixture.prompt();
+      export const getExpoPushTokenAsync = options => fixture.token(options);
+      export const setNotificationHandler = handler => fixture.handler = handler;
+      export const addNotificationResponseReceivedListener = listener => { fixture.receive = listener; return {remove: () => { fixture.receive = null; }}; };
+      export const clearLastNotificationResponseAsync = async () => { fixture.cold = null; };
+      export const getLastNotificationResponseAsync = async () => fixture.cold;
+    `), shortCircuit: true };
+  }
+  if (context.parentURL?.endsWith('/useCustomerAppLinks.ts')) {
+    if (specifier === 'react-native') return { url: moduleUrl('export const Linking = globalThis.__customerAppLinkFixture.linking;'), shortCircuit: true };
+    if (specifier === 'expo-secure-store') return { url: moduleUrl('export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1; export const getItemAsync = async key => globalThis.__customerAppLinkFixture.storage.get(key) ?? null; export const setItemAsync = async (key, value) => { globalThis.__customerAppLinkFixture.storage.set(key, value); }; export const deleteItemAsync = async key => { globalThis.__customerAppLinkFixture.storage.delete(key); };'), shortCircuit: true };
+  }
+  if (context.parentURL?.endsWith('/mobileInstallation.ts')) {
+    if (specifier === 'react-native') return { url: moduleUrl("export const Platform = { OS: 'ios', Version: '18.2' };"), shortCircuit: true };
+    if (specifier === 'expo-application') return { url: moduleUrl("export const applicationId = 'se.gridex.el.fixture', nativeApplicationVersion = '1.2.3', nativeBuildVersion = '45';"), shortCircuit: true };
+  }
+  if (context.parentURL?.endsWith('/useMobileConfig.ts')) {
+    if (specifier === 'react-native') return { url: moduleUrl('export const AppState = globalThis.__mobileVersionFixture.appState;'), shortCircuit: true };
+    if (specifier === 'expo-secure-store') return { url: moduleUrl('export const getItemAsync = async key => globalThis.__mobileVersionFixture.storage.get(key) ?? null; export const setItemAsync = async (key, value) => { globalThis.__mobileVersionFixture.storage.set(key, value); };'), shortCircuit: true };
+  }
+  if (context.parentURL?.endsWith('/MobileUpdateNotice.tsx') && specifier === 'react-native') {
+    return { url: moduleUrl("export const Pressable='Pressable', Text='Text', View='View', Platform={OS:'ios'}; export const Linking={openURL:(url)=>globalThis.__mobileVersionFixture.open(url)};"), shortCircuit: true };
+  }
+  if (context.parentURL?.endsWith('/mobileWriteAttempt.ts') && specifier === 'expo-secure-store') {
+    return { url: moduleUrl("const store = new Map(); export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1; export const getItemAsync = async key => store.get(key) ?? null; export const setItemAsync = async (key,value) => { store.set(key,value); }; export const deleteItemAsync = async key => { store.delete(key); };"), shortCircuit: true };
+  }
+  if (context.parentURL?.endsWith('/supportDraftStorage.ts') && specifier === 'expo-secure-store') {
+    return { url: moduleUrl(`
+      const store = new Map();
+      const local = () => globalThis.__supportDraftFixture?.storage ?? store;
+      export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1;
+      export const getItemAsync = async key => local().get(key) ?? null;
+      export const setItemAsync = async (key, value) => { local().set(key, value); };
+      export const deleteItemAsync = async key => { if (globalThis.__supportDraftFixture?.rejectDeletion) throw Error('Secure storage unavailable'); local().delete(key); };
+    `), shortCircuit: true };
+  }
   if (context.parentURL?.includes('/accountClient.ts')) {
     if (specifier === 'react-native-url-polyfill/auto') return { url: moduleUrl('export {};'), shortCircuit: true };
     if (specifier === '@supabase/supabase-js') return { url: moduleUrl('export const createClient = (...args) => globalThis.__mobileAdapterFixture.createClient(...args);'), shortCircuit: true };
@@ -23,7 +81,7 @@ export async function resolve(specifier, context, next) {
 }
 
 export async function load(url,context,next){
- if(url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||url.endsWith('/CustomerList.tsx')){
+ if(url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||url.endsWith('/CustomerList.tsx')||url.endsWith('/MobileUpdateNotice.tsx')){
   const {readFile}=await import('node:fs/promises');
   const ts=(await import('../apps/mobile/node_modules/typescript/lib/typescript.js')).default;
   const result=ts.transpileModule(await readFile(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.React,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});

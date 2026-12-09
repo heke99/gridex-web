@@ -2,6 +2,8 @@ import Link from 'next/link'
 import { readWebsiteApplicationResultState, type WebsiteCommunicationItem } from '@/lib/website/applicationResultStore'
 import SwitchStatusCard from '@/components/signup/SwitchStatusCard'
 import ApplicationStatusCard from '@/components/signup/ApplicationStatusCard'
+import SignedPriceEvidence from '@/components/customer/SignedPriceEvidence'
+import { isWebsitePriceEvidence } from '@/lib/website/priceEvidence'
 
 type PortalStatus =
   | 'email_confirmation_sent'
@@ -29,8 +31,9 @@ function portalMessage(status: PortalStatus | undefined, detail?: string | null)
     case 'profile_linked':
       return { title: 'Redan kund? Logga in', body: 'Den här teckningen är kopplad till ditt befintliga kundkonto. Ett nytt avtal eller en ny anläggning läggs till separat och tidigare avtal och anläggningar ligger kvar.', tone: 'info' as const, showLogin: true, needsClaim: false }
     case 'pending':
+      return { title: 'Kundkopplingen pågår', body: 'Har du redan ett konto kan du logga in för att koppla avtalet. För ett nytt konto skickas en separat länk när inloggningen är klar.', tone: 'info' as const, showLogin: true, needsClaim: true }
     case 'failed':
-      return { title: 'Inloggning skickas separat', body: 'Din teckning är mottagen. Om inloggningsmailet inte kommer fram skickar vi en ny länk när Mina sidor är klart.', tone: 'warning' as const, showLogin: false, needsClaim: false }
+      return { title: 'Kundkopplingen behöver följas upp', body: 'Kontakta kundservice om inloggningslänken saknas. Har du redan ett konto kan du logga in för att koppla avtalet.', tone: 'warning' as const, showLogin: true, needsClaim: true }
     case 'skipped':
       return { title: 'Inloggning kommer separat', body: 'Din teckning är mottagen. Du får information om Mina sidor när ditt konto är klart.', tone: 'info' as const, showLogin: false, needsClaim: false }
     default:
@@ -63,6 +66,7 @@ export default async function SignupThanksPage({
   }
 
   const stored = resultState.result
+  const priceEvidence = stored.contractStatus === 'signed' && isWebsitePriceEvidence(stored.priceEvidence) ? stored.priceEvidence : null
   const portal = portalMessage(stored.portalStatus, stored.portalMessage)
   const isNewCustomer = newCustomerState(stored.portalStatus, stored.portalMessage)
   const confirmationFailed = includesCommunicationEvent(stored.communicationFailed, 'contract.confirmation_sent')
@@ -142,7 +146,9 @@ export default async function SignupThanksPage({
           <Link href="/" className="rounded-xl bg-cyan-500 px-6 py-3 text-center font-bold text-black transition hover:bg-cyan-400">Till startsidan</Link>
           {portal.showLogin ? <Link href={portalActionHref} className="rounded-xl border border-white/10 px-6 py-3 text-center text-gray-200 transition hover:border-cyan-500/40 hover:bg-white/5">{portalActionLabel}</Link> : null}
           <Link href="/kundservice" className="rounded-xl border border-white/10 px-6 py-3 text-center text-gray-200 transition hover:border-cyan-500/40 hover:bg-white/5">Kontakta oss</Link>
+          {priceEvidence && <a href="#prisunderlag" className="px-3 py-3 text-center text-cyan-200 underline">Visa prisunderlaget</a>}
         </div>
+        {priceEvidence && <div className="mt-5"><SignedPriceEvidence evidence={priceEvidence} /></div>}
       </section>
     </div>
   )

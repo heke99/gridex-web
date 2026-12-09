@@ -3,6 +3,7 @@ import { cookies } from 'next/headers'
 import { cache } from 'react'
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchWithin } from '@/lib/ops/httpSafety'
 
 function getSupabaseUrl(): string {
   const v = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -21,10 +22,11 @@ function getSupabaseAnonKey(): string {
  * Share the cookie-backed client only within one React server render.
  * React.cache is request scoped; route handlers/actions get a fresh client.
  */
-export const createSupabaseServerClient = cache(async (): Promise<SupabaseClient> => {
+export const createSupabaseServerClient = cache(async (signal?: AbortSignal): Promise<SupabaseClient> => {
   const cookieStore = await cookies()
 
   return createServerClient(getSupabaseUrl(), getSupabaseAnonKey(), {
+    ...(signal ? { global: { fetch: fetchWithin(signal) } } : {}),
     cookies: {
       get(name: string): string | undefined {
         return cookieStore.get(name)?.value

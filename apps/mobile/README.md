@@ -11,7 +11,7 @@ production database or customer copy is created.
 In apps/mobile run `npm ci --workspaces=false`, `npm run typecheck` and
 `npm start`. Native dependencies are isolated from the website's React version.
 A native development build is needed to exercise SecureStore on a real device;
-Hermes exports alone are not installable signed apps. OTA updates are disabled.
+Hermes exports alone are not installable signed apps. OTA updates default to disabled.
 
 The shell uses SafeAreaProvider/insets and iOS keyboard insets. iOS text fields
 share an explicit keyboard-dismiss accessory, including phone-pad and multiline
@@ -25,9 +25,28 @@ Public build configuration:
 - EXPO_PUBLIC_CUSTOMER_API_URL: HTTPS tenant backend origin.
 - EXPO_PUBLIC_CONTRACT_WEB_ORIGIN: optional HTTPS customer website origin for
   recovery/contracts/support handoffs when the API is hosted separately.
+- EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL: `store` for the public store or
+  `preview` for TestFlight or Play testing. Leave it empty for development.
 
 Never embed OPS credentials, service-role keys, secrets or customer data. The
 adapter rejects secret/service-role keys and shares one SDK instance per brand.
+
+## Native build profiles
+
+`eas.json` separates the iOS simulator, signed internal device testing and store
+distribution. The `internal` profile uses the `preview` environment and OTA
+channel. The `store` profile uses the `production` environment and can supply
+the TestFlight candidate for the existing App Store Connect app. Both signed
+profiles request centralized, incrementing build numbers from the linked EAS
+project.
+
+Configure `GRIDEX_EAS_PROJECT_ID`, `GRIDEX_APP_VERSION`, `GRIDEX_APP_SCHEME` and
+the existing store application's `GRIDEX_IOS_BUNDLE_IDENTIFIER` or
+`GRIDEX_ANDROID_APPLICATION_ID` in the signed build environment. The profile
+sets `EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL`. Keep the simulator's development
+identity separate from signed distribution. The distribution identifier,
+signing team and actual assigned build number must agree with App Store Connect
+or Play Console and with the signed release manifest.
 
 ## Current customer features
 
@@ -72,6 +91,161 @@ comma-separated list of explicitly approved HTTPS origins. The default is empty,
 so links remain unavailable. Origin entries must have no path, query, fragment or
 credentials. Verify the provider's real link access/expiry behavior in staging.
 The backend does not fetch or proxy arbitrary URLs and never appends API tokens.
+
+## Push delivery
+
+Set `EXPO_PUBLIC_GRIDEX_PUSH_PROJECT_ID` to the Expo project UUID for the
+signed build and set `EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL` to its distribution
+channel. Android uses the `gridex-meddelanden` notification channel. Configure APNs
+and FCM credentials for the same signed application identities. The app asks
+for notification permission when the signed-in customer turns on notifications.
+
+On the web server, apply the push migration and set
+`GRIDEX_CUSTOMER_PUSH_ENABLED=true` and `GRIDEX_CUSTOMER_MESSAGES_ENABLED=true`.
+Match `GRIDEX_EXPO_PUSH_CHANNEL` to the build channel and keep
+`GRIDEX_EXPO_PUSH_ACCESS_TOKEN` on the server. Admin chooses whether each
+publication should request push after the recipient's inbox entry is confirmed.
+Provider tickets and handoff receipts measure delivery attempts. The inbox
+records reading separately. A send with an unknown outcome is recorded for
+review. Receipt lookups and explicit provider rate limits can be retried.
+
+Qualify signed preview builds on a physical iPhone and Android device with
+test accounts. Check permission approval, foreground and cold-start navigation,
+logout, account switching, revocation and an expired or withdrawn message. Check
+the generic lock-screen text and the provider result alongside the same inbox
+entry in the web and app. Keep the production flag disabled until those checks
+have passed with the corresponding release configuration.
+
+## Compatible OTA updates
+
+OTA is opt-in for a signed native build. Enable it in a qualified build with
+`GRIDEX_OTA_ENABLED=true`, the tenant's `GRIDEX_EAS_PROJECT_ID`, and
+`GRIDEX_OTA_CERTIFICATE` pointing to the public RSA X.509 PEM certificate.
+`GRIDEX_OTA_KEY_ID` defaults to `main`. When the build also enables push, both
+project IDs must match. `EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL=preview` uses
+`gridex-preview`. `store` uses `gridex-production`. Match the EAS build profile
+channel to the selected value. Supply the same public certificate at the same
+project-relative path in EAS Build and the update export environment. Keep the
+matching private key in the authorized release environment and pass it to EAS
+Update for signing. Use a new signing key ID when rotating the certificate.
+
+The native client uses Expo's `fingerprint` runtime policy with the embedded
+bundle available for recovery. It checks for compatible updates on startup and
+foreground return. The download button is available when the signed-out state
+has been confirmed and the login form and customer links are idle. Downloading
+prepares the update for the next cold launch. Current account operations and
+drafts continue in the running app. A failed download preserves the current
+bundle. An embedded rollback directive is staged the same way.
+
+Unsent support drafts are written to device-protected storage per verified
+account and support context. The app restores them after sign-in. A confirmed
+submission clears the stored draft before releasing its idempotency key so that
+an interrupted local cleanup can still replay the same operation on restart.
+
+Qualify a change on the installed signed build first. Export the proposed update
+with the matching build environment. Run `npx --no-install expo-updates
+fingerprint:generate --platform ios` or `--platform android` under the same
+project settings and compare its hash with that build's recorded runtime. Publish the tested
+JavaScript and assets to the preview channel through the release pipeline. Run
+offline startup, account restore, an interrupted support submission with the same
+operation ID, and a deliberate runtime mismatch. Prove an update and rollback on
+the same signed build. Repeat on the selected store release before broad rollout.
+Native dependency, entitlement, runtime or update-signing certificate changes
+go through the signed native release process. Apply the store's rules before
+publishing an OTA change, including Apple App Review Guideline 2.5.2.
+
+Use EAS Update rollout controls to stage production delivery. To restore a prior
+working bundle, republish the previous compatible signed group or stage an
+embedded rollback for the affected runtime. Preserve API and stored-data
+compatibility with the restored client. Record confirmed EAS results in the
+signed release manifest using the build entry's optional `ota` object with
+`runtimeFingerprint`, `updateGroup`, `mode`, `rolloutPercent` and `verifiedAt`.
+Use `rollout`, `republished` or `embedded_rollback` for `mode`. An embedded
+rollback can use `null` for `updateGroup` when EAS supplies no group ID. The admin
+page displays this signed snapshot and its verification time. EAS manages actual
+distribution and rollback.
+
+## Version policies in the release chain
+
+The app reports the signed binary's installed application ID, marketing version,
+build number and current OS level alongside its build-time channel. The web
+backend uses these values to match update guidance. Customer access uses the
+separate verified customer identity in the API.
+
+1. Set `GRIDEX_APP_VERSION`, `GRIDEX_IOS_BUNDLE_IDENTIFIER` and
+   `GRIDEX_IOS_BUILD_NUMBER` for the iOS candidate. For Android use
+   `GRIDEX_ANDROID_APPLICATION_ID` and `GRIDEX_ANDROID_VERSION_CODE` with
+   `GRIDEX_APP_VERSION`. Build with the matching distribution channel.
+2. Verify the signed replacement and its installation from the relevant store or
+   testing channel. Record the public link, installed identity, supported OS
+   range and signed artifact's SHA-256. Set `allEligibleStorefronts` to `true`
+   once the release is available in every storefront eligible for those installs.
+   For iOS `minimumOs` and `maximumOs` use the OS version. For Android they use
+   the API level. `maximumOs` can be `null` when the replacement has no upper
+   compatibility bound. Record `availableAt` in UTC.
+3. Use a release signing key to generate the envelope. From the repository root,
+   run `npm run --silent mobile:sign-release -- release.json /path/to/ed25519-private.pem`.
+   Store the envelope from standard output as `GRIDEX_MOBILE_RELEASE_MANIFEST`
+   and the public key from standard error as `GRIDEX_MOBILE_RELEASE_PUBLIC_KEY`
+   on the web server. The release key stays in the signing environment.
+
+An example manifest document is shown below. The dates, identifier, artifact
+hash and store listing are synthetic.
+
+```json
+{
+  "schemaVersion": 1,
+  "issuedAt": "2026-12-08T12:00:00Z",
+  "validUntil": "2026-12-15T12:00:00Z",
+  "releases": [{
+    "platform": "ios",
+    "channel": "store",
+    "applicationId": "se.gridex.el.fixture",
+    "version": "1.2.3",
+    "build": "48",
+    "minimumOs": "18.1",
+    "maximumOs": null,
+    "availableAt": "2026-12-08T11:00:00Z",
+    "allEligibleStorefronts": true,
+    "artifactSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "storeUrl": "https://apps.apple.com/app/id12345678"
+  }]
+}
+```
+
+Use the existing **App och meddelanden** revision workflow to set minimum and
+recommended versions per platform and channel. Use the store's canonical listing
+or tester link. Server guidance evaluates current signed evidence before using
+these levels. Web API enforcement uses `GRIDEX_MOBILE_CONFIG_ENABLED=true`,
+`GRIDEX_MOBILE_VERSION_POLICY_ENABLED=true` and `GRIDEX_MOBILE_API_ENABLED=true`.
+The first two flags enable the app's public configuration and update notice.
+Publish a new revision with lower or empty levels to roll back a policy. The
+client rechecks on foreground return, after `app_update_required`, and on retry.
+An offline update notice expires after at most two minutes without verification.
+
+## Links to customer records
+
+Set `EXPO_PUBLIC_APP_LINK_ORIGIN` in the signed native build to the website's
+canonical HTTPS origin. Set `GRIDEX_APP_LINK_ORIGIN` to the same origin on Gridex
+Web. The build declares iOS Associated Domains and verifies Android App Links
+for `/app-lank/faktura/<reference>`, `/app-lank/avtal/<reference>`,
+`/app-lank/support/<reference>` and `/app-lank/inkorg`.
+
+On Gridex Web set `GRIDEX_IOS_ASSOCIATED_APP_ID` to the Apple Team ID followed by
+the bundle identifier. Set `GRIDEX_ANDROID_APPLICATION_ID` and
+`GRIDEX_ANDROID_APP_LINK_SHA256` to the published package and its SHA-256 signing
+certificate fingerprint. The Android setting accepts comma-separated
+fingerprints for active signing certificates. For Play distribution use the Play
+App Signing certificate. Verify JSON directly on the canonical domain at
+`/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`.
+
+First verify an installed signed build against the final website association.
+Exercise a cold launch, a running app, foreground return, expired session and
+account switching. Test the HTTPS destination with the app uninstalled. Account
+access is verified when the destination is read. An account-bound pending link
+can resume through a restart for up to 30 minutes using SecureStore. An expired
+or missing target opens the app inbox. The website fallback opens the inbox at
+`/dashboard/notifications`, with all and unread views and continued paging.
 
 ## Remaining qualification and functionality
 

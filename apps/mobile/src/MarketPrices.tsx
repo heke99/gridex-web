@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {ActivityIndicator,AppState,Pressable,Text,View} from 'react-native';
 import type {MobileTheme} from '../../../packages/mobile-foundation/src/brand';
 import {currentMarketPrice,nextMarketEntry,relativeMarketDate,marketPriceUrl,parseMarketDay,priceAreas,type MarketDay,type PriceArea} from './marketPriceData';
@@ -8,18 +8,25 @@ const marketTimeFormatter = new Intl.DateTimeFormat('sv-SE', {
 });
 const time = (value: string) => marketTimeFormatter.format(new Date(value));
 const dayOptions = [[-1, 'Igår'], [0, 'Idag'], [1, 'Imorgon']] as const;
-export function MarketPrices({origin,theme:t}:{origin?:string;theme:MobileTheme}){
- const [area, setArea] = useState<PriceArea>('SE3');
- const [loaded, setLoaded] = useState<{ origin: string; day: MarketDay } | null>(null);
+type CachedDay = { day: MarketDay; checkedAt: number; refreshAt: number };
+const marketDays = new Map<string, CachedDay>();
+
+export function MarketPrices({origin,theme:t,initialArea='SE3',onAreaChange}:{origin?:string;theme:MobileTheme;initialArea?:PriceArea;onAreaChange?:(area:PriceArea)=>void}){
+ const [area, setArea] = useState<PriceArea>(initialArea);
+ const [, setLoaded] = useState<CachedDay | null>(null);
  const [busy, setBusy] = useState(false);
  const [error, setError] = useState('');
  const [refreshCount, setRefreshCount] = useState(0);
+ const handledRefresh = useRef(0);
  const [now, setNow] = useState(() => Date.now());
  const [dayOffset, setDayOffset] = useState<-1 | 0 | 1>(0);
  const [showIntervals, setShowIntervals] = useState(false);
  const [active, setActive] = useState(AppState.currentState === 'active');
  const date = relativeMarketDate(dayOffset, new Date(now));
- const publicationWindow = dayOffset === -1 ? null : Math.floor(now / (15 * 60_000));
+ const url = origin ? marketPriceUrl(origin, area, date, process.env.EXPO_PUBLIC_PRICES_PATH) : null;
+ const cached = url ? marketDays.get(url) : undefined;
+ const refreshAt = cached?.refreshAt;
+ const retryWindow = refreshAt !== undefined && now >= refreshAt ? Math.floor(now / (5 * 60_000)) : 0;
 
  useEffect(() => {
   const sub = AppState.addEventListener('change', state => {
@@ -39,7 +46,14 @@ export function MarketPrices({origin,theme:t}:{origin?:string;theme:MobileTheme}
   let current = true;
   const controller = new AbortController();
   setError('');
-  if (!origin || !active) {
+  if (!url || !active) {
+   setBusy(false);
+   return () => controller.abort();
+  }
+  const manual = handledRefresh.current !== refreshCount;
+  handledRefresh.current = refreshCount;
+  const existing = marketDays.get(url);
+  if (!manual && existing && Date.now() < existing.refreshAt) {
    setBusy(false);
    return () => controller.abort();
   }
@@ -48,14 +62,23 @@ export function MarketPrices({origin,theme:t}:{origin?:string;theme:MobileTheme}
   const timer = setTimeout(() => controller.abort(), 15_000);
   void (async () => {
    try {
-    const response = await fetch(marketPriceUrl(origin, area, date, process.env.EXPO_PUBLIC_PRICES_PATH), {
+    const response = await fetch(url, {
      signal: controller.signal,
      redirect: 'error',
     });
     if (!response.ok) throw Error('Unavailable');
     const parsed = parseMarketDay(await response.json(), area, date);
     if (controller.signal.aborted) throw Error('Timed out');
-    if (current) setLoaded({ origin, day: parsed });
+    if (current) {
+     const checkedAt = Date.now();
+     const historical = date < relativeMarketDate(0, new Date(checkedAt));
+     const ttl = parsed.complete || (historical && parsed.entries.length) ? 3 * 60 * 60_000 : parsed.entries.length ? 15 * 60_000 : 5 * 60_000;
+     const entry = { day: parsed, checkedAt, refreshAt: checkedAt + ttl };
+     marketDays.delete(url);
+     marketDays.set(url, entry);
+     if (marketDays.size > 12) marketDays.delete(marketDays.keys().next().value!);
+     setLoaded(entry);
+    }
    } catch {
     if (current) setError('Elpriserna kunde inte hämtas. Försök igen.');
    } finally {
@@ -68,12 +91,10 @@ export function MarketPrices({origin,theme:t}:{origin?:string;theme:MobileTheme}
    controller.abort();
    clearTimeout(timer);
   };
- }, [origin, area, active, refreshCount, publicationWindow, date]);
+ }, [url, area, active, refreshCount, retryWindow, date]);
 
  if (!origin) return <Text style={{color:t.muted}}>Pristjänsten är inte ansluten.</Text>;
- const shownDay = active && loaded?.origin === origin && loaded.day.area === area && loaded.day.date === date
-  ? loaded.day
-  : null;
+ const shownDay = active ? cached?.day ?? null : null;
  const current=shownDay?currentMarketPrice(shownDay,now):null;
  const next = shownDay && dayOffset === 0 ? nextMarketEntry(shownDay,now) : null;
  const prices = shownDay?.entries.map(entry => entry.sekPerKwh) ?? [];
@@ -83,7 +104,7 @@ export function MarketPrices({origin,theme:t}:{origin?:string;theme:MobileTheme}
  ) : null;
  return <View style={{gap:14,backgroundColor:t.surface,padding:20,borderRadius:20}}>
   <Text accessibilityRole="header" style={{color:t.text,fontSize:20}}>Spotpriser</Text>
-  <View style={{flexDirection:'row',gap:12,flexWrap:'wrap'}}>{priceAreas.map(value=><Pressable key={value} accessibilityRole="button" accessibilityState={{selected:value===area}} onPress={()=>{setShowIntervals(false);setArea(value);}} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:value===area?t.accent:t.muted}}>{value}</Text></Pressable>)}</View>
+  <View style={{flexDirection:'row',gap:12,flexWrap:'wrap'}}>{priceAreas.map(value=><Pressable key={value} accessibilityRole="button" accessibilityState={{selected:value===area}} onPress={()=>{setShowIntervals(false);setArea(value);onAreaChange?.(value);}} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:value===area?t.accent:t.muted}}>{value}</Text></Pressable>)}</View>
   <View style={{flexDirection:'row',gap:16,flexWrap:'wrap'}}>
    {dayOptions.map(([offset,label])=><Pressable key={offset} accessibilityRole="button" accessibilityState={{selected:offset===dayOffset}} onPress={()=>{setShowIntervals(false);setDayOffset(offset);}} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:offset===dayOffset?t.accent:t.muted}}>{label}</Text></Pressable>)}
   </View>
@@ -92,7 +113,9 @@ export function MarketPrices({origin,theme:t}:{origin?:string;theme:MobileTheme}
    <Text style={{color:t.text}}>{shownDay.date} · {shownDay.area}</Text>
    {dayOffset===0&&<Text style={{color:t.text,fontSize:24}}>Just nu: {current===null?'Uppgift saknas':ore(current)}</Text>}
    {next&&<Text style={{color:t.text}}>Nästa publicerade intervall från {time(next.timeStart)}: {ore(next.sekPerKwh)}</Text>}
-   <Text style={{color:t.text}}>Medelpris för publicerade intervall: {shownDay.average===null?'Uppgift saknas':ore(shownDay.average)}</Text>
+   <Text style={{color:t.text}}>{shownDay.complete ? 'Dygnsmedel' : 'Medelpris för publicerade intervall'}: {shownDay.average===null?'Uppgift saknas':ore(shownDay.average)}</Text>
+   {!shownDay.complete && shownDay.entries.length > 0 && <Text style={{color:t.muted}}>Priserna täcker bara delar av dygnet.</Text>}
+   {cached && (error || now >= cached.refreshAt) && <Text style={{color:t.muted}}>Senast hämtat {time(new Date(cached.checkedAt).toISOString())}</Text>}
    {range&&<Text style={{color:t.text}}>Lägsta: {ore(range[0])} · Högsta: {ore(range[1])}</Text>}
    <Text style={{color:t.muted}}>Källa: {shownDay.source}</Text><Text style={{color:t.muted}}>{shownDay.disclaimer}</Text>
    {shownDay.entries.length===0&&<Text style={{color:t.muted}}>Inga priser har publicerats för det valda dygnet.</Text>}

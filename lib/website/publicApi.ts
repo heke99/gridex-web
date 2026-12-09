@@ -1,5 +1,6 @@
 import type { WebsiteConsumptionProfile } from '@/lib/website/consumptionEstimator'
 import type { PublicEnergyDirection, PublicProductionPricing } from '@/lib/website/publicContractContract'
+import { isWebsitePriceOptionTerms, type WebsitePriceOptionTerms } from '@/lib/website/priceOptionTerms'
 import type { components as WebsiteApiComponents } from '@/lib/ops/generated/website-api'
 
 export const WEBSITE_PRICE_AREAS = ["SE1", "SE2", "SE3", "SE4"] as const;
@@ -81,6 +82,8 @@ export type WebsitePricingPreviewInput = {
   start_date?: string | null;
   quote_attempt_id: string;
   customer_type: "private" | "business";
+  checkout_consumption_profile?: WebsiteConsumptionProfile;
+  resume_checkout_attempt?: boolean;
   price_option_reference?: string | null;
   invoice_delivery_method?: WebsiteInvoiceDeliveryMethod | null;
   selected_component_references?: string[] | null;
@@ -176,6 +179,7 @@ export type WebsitePricingPreview = {
   totalMonthlyCostSek: number;
   totalMonthlyCostInclVatSek?: number;
   totalYearlyCostSek?: number;
+  yearlyVatIncluded?: boolean;
   customerNotice?: string;
   legalText?: string;
   specification?: {
@@ -214,6 +218,7 @@ export type WebsitePricingPreview = {
   pricing_snapshot_schema_version?: string;
   valid_until: string;
   price_option_reference: string;
+  price_option_terms?: WebsitePriceOptionTerms;
   area_price_reference: string | null;
   invoice_delivery_method: WebsiteInvoiceDeliveryMethod;
   selected_component_references: string[];
@@ -292,6 +297,7 @@ function isPricingPreview(value: unknown): value is WebsitePricingPreview {
     (["private", "business"] as readonly unknown[]).includes(quote.customer_type) &&
     (["email", "e_invoice", "paper", "direct_debit"] as readonly unknown[]).includes(quote.invoice_delivery_method) &&
     (quote.area_price_reference === null || nonEmptyText(quote.area_price_reference)) &&
+    (quote.price_option_terms === undefined || isWebsitePriceOptionTerms(quote.price_option_terms)) &&
     Array.isArray(quote.selected_component_references) && quote.selected_component_references.every(nonEmptyText) &&
     typeof settlement.energy_price_locked_at_signup === "boolean" &&
     settlement.uses_actual_metered_consumption === true;
@@ -336,7 +342,7 @@ export async function resolveWebsiteEnergyArea(
 export async function previewWebsitePricing(
   input: WebsitePricingPreviewInput,
   signal?: AbortSignal,
-): Promise<WebsitePricingPreview> {
+): Promise<WebsitePricingPreview & { checkout_token?: string }> {
   const res = await fetch("/api/checkout/quote", {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -351,7 +357,10 @@ export async function previewWebsitePricing(
     const requestId = responseError(res, data, "").requestId;
     throw new WebsiteApiError("Prissvaret var ofullständigt. Försök räkna pris igen.", res.status, "invalid_quote_response", requestId);
   }
-  return preview;
+  const checkoutToken = envelope?.checkout_token;
+  return typeof checkoutToken === "string" && /^[A-Za-z0-9_-]{43}$/.test(checkoutToken)
+    ? { ...preview, checkout_token: checkoutToken }
+    : preview;
 }
 
 export async function verifyWebsitePricingSnapshot(input: {

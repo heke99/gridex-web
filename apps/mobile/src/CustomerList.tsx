@@ -1,12 +1,39 @@
 import React,{useState} from 'react';
 import {Pressable,Text,TextInput,View} from 'react-native';
 import type {MobileTheme} from '../../../packages/mobile-foundation/src/brand';
+import { customerInvoiceStatusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
 import type {CustomerRow,Resource} from './customerData';
 import {visibleCustomerRows,loadedSummary,calendarDate} from './listTools';
-export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme}){return <View style={{gap:6}}><Text style={{color:t.text}}>Avtalsstart: {calendarDate(row.startDate)}</Text><Text selectable style={{color:t.muted}}>Avtalsreferens: {row.reference}</Text><Text style={{color:t.muted}}>För avtalsändringar och bindningstid, öppna befintliga avtal på webben.</Text></View>;}
+export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme}){
+ const dates = [ ['Önskat startdatum',row.requestedStartDate], ['Bekräftat startdatum',row.confirmedStartDate], ['Faktiskt startdatum',row.actualStartDate] ] as const;
+ const prices = [ [row.priceModel==='mixed'?'Fast del':'Fast energipris',row.fixedPrice,'öre/kWh'], ['Påslag',row.markup,'öre/kWh'], ['Rörlig avgift',row.variableFee,'öre/kWh'],
+  ['Månadsavgift',row.monthlyFee,'kr/mån'], ['Fakturaavgift',row.invoiceFee,'kr/faktura'],
+  ['Bindningstid',row.bindingMonths,'månader'], ['Uppsägningstid',row.noticeMonths,'månader'] ] as const;
+ const label = row.lifecycle === 'current' ? 'Gällande avtal' : row.lifecycle === 'upcoming' ? 'Kommande avtal' : row.lifecycle === 'ended' ? 'Avslutat avtal' : row.lifecycle === 'unconfirmed' ? 'Leveransstatus behöver bekräftas' : null;
+ return <View style={{gap:6}}>
+  {label && <Text style={{color:t.text}}>{label}</Text>}
+  {dates.some(([,value])=>typeof value==='string') ? dates.map(([name,value])=> typeof value==='string' &&
+    <Text key={name} style={{color:t.text}}>{name}: {calendarDate(value)}</Text>) : <Text style={{color:t.text}}>Avtalsstart: {calendarDate(row.startDate)}</Text>}
+  <Text selectable style={{color:t.muted}}>Avtalsreferens: {row.reference}</Text>
+  {row.facilityReference && <Text style={{color:t.muted}}>Anläggning: {row.facilityReference}</Text>}
+  {(row.energyDirection==='production'||row.energyDirection==='consumption') && <Text style={{color:t.muted}}>{row.energyDirection==='production'?'Produktion':'Förbrukning'}</Text>}
+  {row.priceArea && <Text style={{color:t.muted}}>Elområde: {row.priceArea}</Text>}
+  {prices.map(([name,value,unit])=>typeof value==='number' && <Text key={name} style={{color:t.muted}}>{name}: {value.toLocaleString('sv-SE',{maximumFractionDigits:4})} {unit}</Text>)}
+  {row.priceModel==='mixed' && <Text style={{color:t.muted}}>Rörlig del beräknas enligt avtalet.</Text>}
+  {(row.autoRenew==='yes'||row.autoRenew==='no') && <Text style={{color:t.muted}}>Automatisk förlängning: {row.autoRenew==='yes'?'Ja':'Nej'}</Text>}
+ </View>;
+}
 export function CustomerList({resource,rows,theme:t,children}:{resource:Resource;rows:CustomerRow[];theme:MobileTheme;children:(row:CustomerRow)=>React.ReactNode}){
  const [query,setQuery]=useState(''),[status,setStatus]=useState('all');
- const summary=loadedSummary(resource,rows),visible=visibleCustomerRows(resource,rows,query,status);
+ const summary = loadedSummary(resource, rows);
+ const statuses = new Map<string, number>();
+ for (const [label, count] of summary.statuses) {
+  const display = resource === 'invoices' ? customerInvoiceStatusLabel(label) : label;
+  statuses.set(display, (statuses.get(display) ?? 0) + count);
+ }
+ const visible = resource === 'invoices' && status !== 'all'
+  ? visibleCustomerRows(resource, rows.filter(row => customerInvoiceStatusLabel(typeof row.status === 'string' ? row.status : null) === status), query, 'all')
+  : visibleCustomerRows(resource, rows, query, status);
  const searchLabels: Partial<Record<Resource, string>> = {
   invoices: 'Sök fakturanummer eller referens',
   support: 'Sök bland hämtade ärenden',
@@ -21,11 +48,10 @@ export function CustomerList({resource,rows,theme:t,children}:{resource:Resource
   <Text style={{color:t.muted}}>Översikten gäller endast poster som hämtats till den här vyn.</Text>
   {resource==='invoices'&&<Text style={{color:t.muted}}>Tidigaste förfallodag först</Text>}
   {resource==='support'&&<Text style={{color:t.muted}}>Senast uppdaterade först</Text>}
-  {resource==='contracts'&&<Text style={{color:t.muted}}>Senaste avtalsstart först</Text>}
-  {summary.statuses.map(([label,count])=><Text key={label} style={{color:t.muted}}>{label}: {count}</Text>)}
+  {[...statuses].map(([label,count])=><Text key={label} style={{color:t.muted}}>{label}: {count}</Text>)}
   {searchLabel&&<>
    <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel={searchLabel} placeholder="Sök i hämtade poster" placeholderTextColor={t.muted} value={query} onChangeText={setQuery} maxLength={160} autoCorrect={false} style={{color:t.text,borderWidth:1,borderColor:t.muted,padding:12,borderRadius:10}}/>
-   <View style={{flexDirection:'row',flexWrap:'wrap',gap:10}}>{['all',...summary.statuses.map(([s])=>s).filter(s=>s!=='Uppgift saknas')].map(value=><Pressable key={value} accessibilityRole="button" accessibilityState={{selected:status===value}} onPress={()=>setStatus(value)} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:status===value?t.accent:t.muted}}>{value==='all'?'Alla statusar':value}</Text></Pressable>)}</View>
+   <View style={{flexDirection:'row',flexWrap:'wrap',gap:10}}>{['all',...[...statuses.keys()].filter(s=>s!=='Uppgift saknas')].map(value=><Pressable key={value} accessibilityRole="button" accessibilityState={{selected:status===value}} onPress={()=>setStatus(value)} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:status===value?t.accent:t.muted}}>{value==='all'?'Alla statusar':value}</Text></Pressable>)}</View>
    {(query||status!=='all')&&<Pressable accessibilityRole="button" onPress={()=>{setQuery('');setStatus('all');}} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:t.accent}}>Rensa sökning och filter</Text></Pressable>}
    <Text accessibilityLiveRegion="polite" style={{color:t.muted}}>Visar {visible.length} av {rows.length} hämtade poster</Text>
   </>}

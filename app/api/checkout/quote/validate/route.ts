@@ -8,6 +8,7 @@ import { validateCanonicalWebsiteQuote } from '@/lib/website/canonicalQuoteValid
 import { parseRequestedStartSelection, PAST_REQUESTED_START_MESSAGE } from '@/lib/website/requestedStart'
 import { readWebJson } from '@/lib/api/webBoundary'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 import { MAX_WEBSITE_PRICING_TOKEN_LENGTH, verifyWebsitePricingQuote } from '@/lib/website/pricingQuote'
 
 export const dynamic = 'force-dynamic'
@@ -19,13 +20,10 @@ function text(value: unknown, max = 12_000): string {
 
 async function handlePost(req: Request) {
   const rate = await checkRateLimit(`quote-validate:${clientIpFromHeaders(req.headers)}`, { limit: 30, windowMs: 10 * 60_000 })
-  if (!rate.allowed) return NextResponse.json({ error: { code: 'rate_limited' } }, {
-    status: 429,
-    headers: {
-      'Cache-Control': 'private, no-store',
-      'Retry-After': String(Math.max(1, Math.ceil((rate.resetAt - Date.now()) / 1000))),
-    },
-  })
+  if (!rate.allowed) {
+    const { code, init } = checkoutRateLimitResponse(rate)
+    return NextResponse.json({ error: { code } }, init)
+  }
   const parsedBody = await readWebJson<unknown>(req)
   if (!parsedBody.ok) return parsedBody.response
   if (!parsedBody.value || typeof parsedBody.value !== 'object' || Array.isArray(parsedBody.value)) {
@@ -70,7 +68,8 @@ async function handlePost(req: Request) {
   try {
     // Revalidate with OPS on every check. An authenticated304 confirms the
     // unchanged representation; errors must never fall back to cached prices.
-    const { contracts } = await fetchOpsPublicContractsSnapshot(customerType, { allowStaleFallback: false })
+    const { contracts } = await fetchOpsPublicContractsSnapshot(customerType, { allowStaleFallback: false, signal: req.signal })
+    req.signal.throwIfAborted()
     const contract = contracts.find((item) => item.offer_reference === offerReference)
     if (!contract || !contractSupportsCustomerType(contract.customer_types, customerType)) {
       return NextResponse.json({ ok: false, error: { code: 'offer_not_available' } }, { status: 409 })
@@ -86,7 +85,7 @@ async function handlePost(req: Request) {
       requestedStartMode: requestedStart.value.mode,
       requestedStartDate: requestedStart.value.requestedDate,
       location: { postalCode, city, address },
-    })
+    }, { signal: req.signal })
     if (!result.ok) {
       return NextResponse.json({ ok: false, error: { code: result.reason } }, { status: 409 })
     }
@@ -99,6 +98,7 @@ async function handlePost(req: Request) {
       valid_until: result.value.opsValidation.valid_until,
     })
   } catch (error) {
+    if (req.signal.aborted) return new Response(null, { status: 499 })
     const status = isOpsError(error) && error.status >= 400 && error.status < 500 ? error.status : 503
     const code = isOpsError(error) && error.code
       ? error.code

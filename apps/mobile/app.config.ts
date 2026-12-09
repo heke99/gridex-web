@@ -1,14 +1,95 @@
-import type { ExpoConfig } from 'expo/config';
+/// <reference types="node" />
+import { X509Certificate } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import type { ConfigContext, ExpoConfig } from 'expo/config';
 
-// No API credentials or customer data in this public build configuration.
-const config: ExpoConfig = {
-  name: 'Gridex El', slug: 'gridex-el', version: '0.1.0',
-  orientation: 'portrait', userInterfaceStyle: 'dark',
-  scheme: 'gridex-el-dev',
-  ios: { bundleIdentifier: 'se.gridex.el.dev', buildNumber: '1', supportsTablet: false,
-    infoPlist: { ITSAppUsesNonExemptEncryption: false } },
-  android: { package: 'se.gridex.el.dev', versionCode: 1 },
-  updates: { enabled: false },
-  plugins: [['expo-secure-store', { faceIDPermission: false }]],
-};
-export default config;
+const nativeProfile = process.env.GRIDEX_NATIVE_BUILD_PROFILE ?? 'development';
+if (!['development', 'simulator', 'internal', 'store'].includes(nativeProfile)) throw new Error('Unknown Gridex native build profile');
+const signedBuild = nativeProfile === 'internal' || nativeProfile === 'store';
+const platform = process.env.EAS_BUILD_PLATFORM;
+const version = process.env.GRIDEX_APP_VERSION ?? '0.1.0';
+const iosIdentifier = process.env.GRIDEX_IOS_BUNDLE_IDENTIFIER ?? 'se.gridex.el.dev';
+const androidPackage = process.env.GRIDEX_ANDROID_APPLICATION_ID ?? 'se.gridex.el.dev';
+const iosBuild = process.env.GRIDEX_IOS_BUILD_NUMBER ?? '1';
+const androidBuild = process.env.GRIDEX_ANDROID_VERSION_CODE ?? '1';
+const pushProjectId = process.env.EXPO_PUBLIC_GRIDEX_PUSH_PROJECT_ID;
+const easProjectId = process.env.GRIDEX_EAS_PROJECT_ID ?? pushProjectId;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const scheme = process.env.GRIDEX_APP_SCHEME ?? 'gridex-el-dev';
+if ((easProjectId && !uuid.test(easProjectId)) || (pushProjectId && !uuid.test(pushProjectId)) ||
+  (easProjectId && pushProjectId && easProjectId.toLowerCase() !== pushProjectId.toLowerCase())) throw new Error('Invalid or inconsistent Expo project ID');
+if (!/^[a-z][a-z0-9+.-]*$/.test(scheme)) throw new Error('Invalid Gridex app scheme');
+if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[1-9]\d*(?:\.\d+){0,2}$/.test(iosBuild) ||
+  !/^[1-9]\d*$/.test(androidBuild) || Number(androidBuild) > 2_100_000_000) throw new Error('Invalid Gridex native version');
+if (!/^[\w-]+(?:\.[\w-]+)+$/.test(iosIdentifier) || !/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(androidPackage)) {
+  throw new Error('Invalid Gridex native application identifier');
+}
+if (signedBuild) {
+  const channel = nativeProfile === 'store' ? 'store' : 'preview';
+  if (!process.env.GRIDEX_APP_VERSION || !easProjectId || !process.env.GRIDEX_APP_SCHEME || scheme === 'gridex-el-dev' ||
+    process.env.EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL !== channel) throw new Error('Signed Gridex builds require an explicit version, EAS project, app scheme and distribution channel');
+  if ((platform !== 'android' && (!process.env.GRIDEX_IOS_BUNDLE_IDENTIFIER || iosIdentifier === 'se.gridex.el.dev')) ||
+    (platform !== 'ios' && (!process.env.GRIDEX_ANDROID_APPLICATION_ID || androidPackage === 'se.gridex.el.dev'))) {
+    throw new Error('Signed Gridex builds require the distribution identifiers for the selected platform');
+  }
+}
+const linkOrigin = process.env.EXPO_PUBLIC_APP_LINK_ORIGIN;
+const linkHost = linkOrigin ? new URL(linkOrigin) : null;
+if (linkHost && (linkHost.protocol !== 'https:' || linkHost.origin !== linkOrigin?.replace(/\/$/, '') || linkHost.port)) {
+  throw new Error('Invalid Gridex app link origin');
+}
+const intentLinks = linkHost ? [
+  ...['faktura', 'avtal', 'support'].map(section => ({ scheme: 'https', host: linkHost.host, pathPrefix: `/app-lank/${section}/` })),
+  { scheme: 'https', host: linkHost.host, path: '/app-lank/inkorg' },
+] : null;
+
+function configuredUpdates(projectRoot: string): { projectId: string; updates: NonNullable<ExpoConfig['updates']> } | null {
+  if (process.env.GRIDEX_OTA_ENABLED !== 'true') return null;
+  const distribution = process.env.EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL;
+  if (distribution !== 'preview' && distribution !== 'store') throw new Error('OTA requires an explicit Gridex distribution channel');
+  const projectId = easProjectId;
+  if (!projectId || !uuid.test(projectId) || (pushProjectId && pushProjectId.toLowerCase() !== projectId.toLowerCase())) {
+    throw new Error('OTA requires the matching EAS project ID');
+  }
+  const certificatePath = process.env.GRIDEX_OTA_CERTIFICATE;
+  const keyId = process.env.GRIDEX_OTA_KEY_ID ?? 'main';
+  if (!certificatePath || !/^[a-zA-Z0-9_-]{1,60}$/.test(keyId)) throw new Error('OTA requires its public certificate and valid signing key ID');
+  const certificateFile = resolve(projectRoot, certificatePath);
+  const pem = readFileSync(certificateFile, 'utf8').trim();
+  if (!/^-----BEGIN CERTIFICATE-----\r?\n[a-zA-Z0-9+/=\r\n]+\r?\n-----END CERTIFICATE-----$/.test(pem)) {
+    throw new Error('OTA requires a PEM public certificate');
+  }
+  const certificate = new X509Certificate(pem);
+  const key = certificate.publicKey;
+  if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
+    Date.parse(certificate.validFrom) > Date.now() || Date.parse(certificate.validTo) <= Date.now()) {
+    throw new Error('OTA requires a current RSA public certificate with at least 2048 bits');
+  }
+  return { projectId, updates: {
+    enabled: true,
+    url: `https://u.expo.dev/${projectId}`,
+    requestHeaders: { 'expo-channel-name': distribution === 'store' ? 'gridex-production' : 'gridex-preview' },
+    checkAutomatically: 'NEVER', fallbackToCacheTimeout: 0, useEmbeddedUpdate: true,
+    codeSigningCertificate: relative(projectRoot, certificateFile), codeSigningMetadata: { keyid: keyId, alg: 'rsa-v1_5-sha256' },
+  } };
+}
+
+export default function gridexConfig({ projectRoot }: ConfigContext): ExpoConfig {
+  const ota = configuredUpdates(projectRoot);
+  const projectId = ota?.projectId ?? easProjectId;
+  return {
+    name: 'Gridex El', slug: 'gridex-el', version,
+    orientation: 'portrait', userInterfaceStyle: 'dark',
+    scheme,
+    ios: { bundleIdentifier: iosIdentifier, buildNumber: iosBuild, supportsTablet: false,
+      ...(linkHost ? { associatedDomains: [`applinks:${linkHost.host}`] } : {}),
+      infoPlist: { ITSAppUsesNonExemptEncryption: false } },
+    android: { package: androidPackage, versionCode: Number(androidBuild),
+      ...(intentLinks ? { intentFilters: [{ action: 'VIEW', autoVerify: true, data: intentLinks, category: ['BROWSABLE', 'DEFAULT'] }] } : {}) },
+    updates: ota?.updates ?? { enabled: false },
+    ...(ota ? { runtimeVersion: { policy: 'fingerprint' } } : {}),
+    ...(projectId ? { extra: { eas: { projectId } } } : {}),
+    plugins: [['expo-secure-store', { faceIDPermission: false }], ...(pushProjectId ? [['expo-notifications', { defaultChannel: 'gridex-meddelanden' }] as [string, { defaultChannel: string }]] : [])],
+  };
+}

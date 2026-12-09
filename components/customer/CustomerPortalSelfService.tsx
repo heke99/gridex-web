@@ -2,14 +2,16 @@
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { readCustomerWriteResponse, readMoveOutReceipt, pendingCustomerWrite as pendingResult } from '@/lib/customerPortal/writeResponse'
+import { readCustomerWriteResponse, readMoveOutReceipt, pendingCustomerWrite as pendingResult, type MoveOutReceipt } from '@/lib/customerPortal/writeResponse'
 import { withAbort } from '@/lib/ops/httpSafety'
 import { moveOutDateBounds } from '@/lib/website/businessDate'
+import NotificationReadButton from './NotificationReadButton'
 
 type MoveOutSite = { reference: string; address: string | null; facilityId: string | null }
 
 type Props = {
   moveOutSites: readonly MoveOutSite[]
+  initialMoveOutReference?: string
   userId?: string
   site: {
     id: string
@@ -29,6 +31,11 @@ type ActionState = {
 const MOVE_OUT_TIMEOUT_MS = 20_000
 
 const idle: ActionState = { kind: 'idle', message: '' }
+
+const moveOutStatus = {
+  pending: 'Inväntar kvitto', submitted: 'Anmälan mottagen', rejected: 'Avvisad', review: 'Granskas av kundservice',
+}
+type MoveOutHistoryRow = { id: string; facilityReference: string; requestedDate: string; status: keyof typeof moveOutStatus; receipt: MoveOutReceipt | null }
 
 function operationId(prefix: string) {
   return `${prefix}:${crypto.randomUUID()}`
@@ -54,7 +61,11 @@ function Result({ state }: { state: ActionState }) {
   )
 }
 
-export default function CustomerPortalSelfService({ site, moveOutSites, latestUnreadNotificationId, userId }: Props) {
+export default function CustomerPortalSelfService({ site, moveOutSites, initialMoveOutReference, latestUnreadNotificationId, userId }: Props) {
+  return <CustomerPortalForms key={`${userId ?? 'session'}:${site?.id ?? 'unassigned'}:${initialMoveOutReference ?? ''}`} site={site} moveOutSites={moveOutSites} initialMoveOutReference={initialMoveOutReference} latestUnreadNotificationId={latestUnreadNotificationId} userId={userId} />
+}
+
+function CustomerPortalForms({ site, moveOutSites, initialMoveOutReference, latestUnreadNotificationId, userId }: Props) {
   const router = useRouter()
   const [readNotificationId, setReadNotificationId] = useState<string | null>(null)
   const intents = useRef(new Map<string, string>())
@@ -65,7 +76,7 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
     const key = `gridex:portal-intent:${userId ?? 'session'}:${prefix}:${hash}`
     let id = intents.current.get(key)
     if (!id && userId) { try { id = sessionStorage.getItem(key) ?? undefined } catch {} }
-    if (!id) id = operationId(prefix)
+    if (!id) id = operationId(prefix === 'move-out' ? 'move-out-v2' : prefix)
     intents.current.set(key, id)
     if (userId) { try { sessionStorage.setItem(key, id) } catch {} }
     signal?.throwIfAborted()
@@ -85,17 +96,34 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
   const [syncState, setSyncState] = useState<ActionState>(idle)
   const [facilityState, setFacilityState] = useState<ActionState>(idle)
   const [moveState, setMoveState] = useState<ActionState>(idle)
-  const [notificationState, setNotificationState] = useState<ActionState>(idle)
   const [facilityId, setFacilityId] = useState(site?.facilityId ?? '')
   const [meteringPointId, setMeteringPointId] = useState(site?.meteringPointId ?? '')
   const [moveOutDate, setMoveOutDate] = useState('')
-  const [moveOutSiteReference, setMoveOutSiteReference] = useState('')
-  const moveOutSite = moveOutSites.length === 1
+  const [moveOutSiteReference, setMoveOutSiteReference] = useState(initialMoveOutReference ?? '')
+  const [lastMoveIntent, setLastMoveIntent] = useState<{ facility: string; date: string } | null>(null)
+  const [moveHistory, setMoveHistory] = useState<MoveOutHistoryRow[] | null>(null)
+  const [historyState, setHistoryState] = useState<ActionState>(idle)
+  const needsSiteSelection = moveOutSites.length > 1 || Boolean(initialMoveOutReference && moveOutSites[0]?.reference !== initialMoveOutReference)
+  const moveOutSite = !needsSiteSelection && moveOutSites.length === 1
     ? moveOutSites[0]
     : moveOutSites.find(candidate => candidate.reference === moveOutSiteReference)
-  const moveOutFacilityReference = moveOutSite?.reference ?? (moveOutSites.length === 0 ? facilityId.trim() : '')
+  const moveOutFacilityReference = moveOutSite?.reference ?? ''
 
   const moveOutDates = moveOutDateBounds()
+  const retryingMove = lastMoveIntent?.facility === moveOutFacilityReference && lastMoveIntent?.date === moveOutDate
+
+  async function loadMoveHistory() {
+    setHistoryState({ kind: 'working', message: '' })
+    try {
+      const response = await fetch('/api/web/customer/move-out', { credentials: 'same-origin', cache: 'no-store' })
+      const payload = await response.json()
+      if (!response.ok || !Array.isArray(payload?.data)) throw new Error('Flyttanmälningarna kunde inte hämtas just nu.')
+      setMoveHistory(payload.data)
+      setHistoryState(idle)
+    } catch {
+      setHistoryState({ kind: 'error', message: 'Flyttanmälningarna kunde inte hämtas just nu.' })
+    }
+  }
 
   async function syncPortal() {
     setSyncState({ kind: 'working', message: '' })
@@ -147,10 +175,11 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
       return
     }
     const { min, max } = moveOutDateBounds()
-    if (!moveOutDate || moveOutDate < min || moveOutDate > max) {
+    if (!moveOutDate || (moveOutDate < min && !retryingMove) || moveOutDate > max) {
       setMoveState({ kind: 'error', message: 'Välj ett utflyttningsdatum från idag och högst 730 dagar framåt.' })
       return
     }
+    setLastMoveIntent({ facility: moveOutFacilityReference, date: moveOutDate })
     const signal = AbortSignal.timeout(MOVE_OUT_TIMEOUT_MS)
     setMoveState({ kind: 'working', message: '' })
     try {
@@ -167,6 +196,7 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
         return
       }
       if ('releaseIntent' in result) result.releaseIntent()
+      setLastMoveIntent(null)
       setMoveState({
         kind: 'success',
         message: `Flyttanmälan är skickad. Kvitto ${receipt.completion_reference} för anläggning ${receipt.facility_reference}. Utflyttningsdatum ${receipt.requested_move_out_date}.`,
@@ -177,24 +207,6 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
         kind: 'pending',
         message: 'Vi kunde inte bekräfta om flyttanmälan togs emot. Försök igen med samma uppgifter.',
       } : { kind: 'error', message: error instanceof Error ? error.message : 'Flyttanmälan kunde inte skickas.' })
-    }
-  }
-
-  async function markLatestRead() {
-    if (!latestUnreadNotificationId) return
-    setNotificationState({ kind: 'working', message: '' })
-    try {
-      const result = await submitIntent('/api/web/customer/notifications/read', 'notification-read', {
-        notification_ids: [latestUnreadNotificationId],
-      })
-      const pending = pendingResult(result)
-      if (!pending) setReadNotificationId(latestUnreadNotificationId)
-      setNotificationState({
-        kind: pending ? 'pending' : 'success',
-        message: pending ? 'Meddelandet markeras som läst.' : 'Meddelandet är markerat som läst.',
-      })
-    } catch (error) {
-      setNotificationState({ kind: 'error', message: error instanceof Error ? error.message : 'Meddelandet kunde inte uppdateras.' })
     }
   }
 
@@ -231,13 +243,13 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
           <Result state={facilityState} />
         </form>
 
-        <form onSubmit={submitMoveOut} className="rounded-2xl border border-white/10 bg-black/30 p-5">
+        <form id="flyttanmalan" onSubmit={submitMoveOut} className="rounded-2xl border border-white/10 bg-black/30 p-5">
           <h3 className="font-medium">Flyttanmälan</h3>
           <p className="mt-1 text-xs text-white/50">Ange datumet då du lämnar anläggningen.</p>
-          {moveOutSites.length > 1 && (
+          {needsSiteSelection && moveOutSites.length > 0 && (
             <label className="mt-4 block text-xs text-white/60">
               Anläggning
-              <select required value={moveOutSite?.reference ?? ''} disabled={moveState.kind === 'working'}
+              <select aria-label="Anläggning" required value={moveOutSite?.reference ?? ''} disabled={moveState.kind === 'working'}
                 onChange={(event) => { setMoveOutSiteReference(event.target.value); setMoveState(idle) }}
                 className="mt-2 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-sm text-white">
                 <option value="">Välj anläggning</option>
@@ -257,8 +269,9 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
             <input
               type="date"
               required
-              min={moveOutDates.min}
+              min={retryingMove ? undefined : moveOutDates.min}
               max={moveOutDates.max}
+              disabled={moveState.kind === 'working'}
               value={moveOutDate}
               onChange={(event) => setMoveOutDate(event.target.value)}
               className="mt-2 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-sm text-white"
@@ -267,18 +280,29 @@ export default function CustomerPortalSelfService({ site, moveOutSites, latestUn
           <button type="submit" disabled={moveState.kind === 'working' || !moveOutFacilityReference} className="mt-4 rounded-full bg-white px-4 py-2 text-sm font-medium text-black disabled:opacity-50">
             {moveState.kind === 'working' ? 'Skickar…' : 'Skicka flyttanmälan'}
           </button>
-          {moveOutSites.length === 0 && !moveOutFacilityReference ? <p className="mt-3 text-xs text-amber-200">Ange anläggnings-ID först.</p> : null}
+          {moveOutSites.length === 0 && <p className="mt-3 text-xs text-amber-200">En ny flyttanmälan kräver en verifierad anläggning.</p>}
           <Result state={moveState} />
+          <button type="button" onClick={loadMoveHistory} disabled={historyState.kind === 'working'} className="mt-4 block text-sm text-cyan-200 underline disabled:opacity-50">
+            {historyState.kind === 'working' ? 'Hämtar flyttanmälningar…' : moveHistory ? 'Uppdatera tidigare flyttanmälningar' : 'Visa tidigare flyttanmälningar'}
+          </button>
+          <Result state={historyState} />
+          {moveHistory && (moveHistory.length ? <ul className="mt-3 space-y-2 text-sm text-white/80">
+            {moveHistory.map(row => <li key={row.id} className="rounded-xl border border-white/10 p-3">
+              <p>{moveOutStatus[row.status]} · {row.facilityReference}</p>
+              <p>Önskat utflyttningsdatum {row.requestedDate}</p>
+              {row.receipt && <p>Kvitto {row.receipt.completion_reference}</p>}
+            </li>)}
+          </ul> : <p className="mt-3 text-sm text-white/60">Inga sparade flyttanmälningar visas ännu.</p>)}
         </form>
       </div>
 
       {latestUnreadNotificationId && latestUnreadNotificationId !== readNotificationId ? (
         <div className="mt-5 flex flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-4">
           <span className="text-sm text-white/70">Senaste meddelandet är oläst.</span>
-          <button type="button" onClick={markLatestRead} disabled={notificationState.kind === 'working'} className="rounded-full border border-white/15 px-3 py-1.5 text-xs disabled:opacity-50">
-            {notificationState.kind === 'working' ? 'Uppdaterar…' : 'Markera som läst'}
-          </button>
-          <Result state={notificationState} />
+          <NotificationReadButton key={latestUnreadNotificationId} reference={latestUnreadNotificationId} userId={userId} onRead={() => {
+            setReadNotificationId(latestUnreadNotificationId)
+            router.refresh()
+          }} />
         </div>
       ) : null}
     </section>

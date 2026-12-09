@@ -3,6 +3,10 @@ import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
 
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === 'next/navigation' && context.parentURL?.endsWith('/useDocumentSectionPage.ts')) {
+    const source = 'export const useRouter=()=>({refresh(){}}); export const useSearchParams=()=>null;'
+    return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
+  }
   if (specifier === '@/lib/customerPortal/service') {
     const source = `
       export class CustomerPortalAccessError extends Error {

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { processPortalWriteOutbox } from '../lib/customerPortal/outbox.ts'
+import { PGlite } from '@electric-sql/pglite'
+import { processPortalWriteOutbox, replayPortalWriteOutbox } from '../lib/customerPortal/outbox.ts'
 import { OpsError } from '../lib/ops/errors.ts'
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://synthetic-outbox.example.invalid'
@@ -105,6 +106,7 @@ for (const placement of ['root', 'nested']) {
     assert.equal(f.row.last_http_status, 429)
     assert.equal(f.row.last_error_code, 'rate_limited')
     assert.equal(f.row.next_attempt_at, new Date(now + 7200 * 1000).toISOString())
+    assert.equal(f.row.provider_retry_not_before, f.row.next_attempt_at)
   })
 }
 
@@ -153,6 +155,46 @@ test('a finite but unschedulable server wait never causes an earlier automatic r
   await processPortalWriteOutbox(1)
   assert.equal(f.row.status, 'dead_letter')
   assert.equal(f.row.next_attempt_at, '9999-12-31T00:00:00.000Z')
+})
+
+test('manual replay locks the viewed row, honors a provider wait and commits its audit entry with the transition', async t => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  const id = '11111111-1111-4111-8111-111111111111'
+  const actor = '22222222-2222-4222-8222-222222222222'
+  await db.exec(`create schema auth; create table auth.users(id uuid primary key); create role anon; create role authenticated; create role service_role;
+    create table customer_portal_write_outbox(id uuid primary key, status text not null, updated_at timestamptz not null,
+      attempt_count integer not null, next_attempt_at timestamptz not null, last_http_status integer, last_error_code text,
+      last_error_message text, dead_letter_at timestamptz, completed_at timestamptz)`)
+  await db.exec(readFileSync(new URL('../supabase/migrations/20261209215000_web_portal_outbox_admin_replay.sql', import.meta.url), 'utf8'))
+  globalThis.__auditOutbox = { client: { async rpc(name, params) {
+    assert.equal(name, 'gridex_requeue_portal_write_v1')
+    try {
+      const result = await db.query('select gridex_requeue_portal_write_v1($1,$2,$3,$4) as outcome',
+        [params.p_outbox_id, params.p_expected_updated_at, params.p_actor_id, params.p_reason])
+      return { data: result.rows[0].outcome, error: null }
+    } catch (error) { return { data: null, error } }
+  } } }
+  await db.query('insert into auth.users values($1)', [actor])
+  await db.query(`insert into customer_portal_write_outbox(id,status,updated_at,attempt_count,next_attempt_at,last_http_status,provider_retry_not_before)
+    values($1,'dead_letter',now(),10,'9999-12-31T00:00:00.000Z',429,now()+interval '2 hours')`, [id])
+  const row = async () => (await db.query('select status, attempt_count, updated_at::text as version from customer_portal_write_outbox where id=$1', [id])).rows[0]
+  const replay = (version, reason) => replayPortalWriteOutbox(id, version, actor, reason)
+  const held = await row()
+  await assert.rejects(replay(held.version), error => error.code === 'outbox_retry_not_due')
+  await assert.rejects(replay('2000-01-01Z'), error => error.code === 'outbox_row_changed')
+  await assert.rejects(db.query('update customer_portal_write_outbox set next_attempt_at=now() where id=$1', [id]), { code: '23514' })
+  assert.deepEqual(await row(), held)
+  await db.query(`update customer_portal_write_outbox set provider_retry_not_before=now()-interval '1 minute' where id=$1`, [id])
+  await db.exec(`alter table customer_portal_outbox_admin_decisions add constraint synthetic_audit_failure check (reason <> 'Reject audit')`)
+  await assert.rejects(replay(held.version, 'Reject audit'), /synthetic_audit_failure/)
+  assert.equal((await row()).status, 'dead_letter', 'failed audit rolls the retry back')
+  await replay(held.version, 'Kontrollerat leverantörens väntetid.')
+  assert.equal((await row()).status, 'pending')
+  assert.equal((await row()).attempt_count, 0)
+  await assert.rejects(replay(held.version), error => error.code === 'outbox_retry_in_progress')
+  const audits=(await db.query('select actor_id,reason,previous_status,previous_attempt_count from customer_portal_outbox_admin_decisions')).rows
+  assert.deepEqual(audits, [{ actor_id: actor, reason: 'Kontrollerat leverantörens väntetid.', previous_status: 'dead_letter', previous_attempt_count: 10 }])
 })
 
 test('the two-minute cron starts short retries on the next eligible tick without shortening OPS waits', async t => {

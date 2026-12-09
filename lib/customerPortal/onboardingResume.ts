@@ -8,6 +8,7 @@ type PortalOnboardingJobCandidate = {
   status: 'pending' | 'processing' | 'completed' | 'retryable_failure' | 'manual_review'
   email: string
   auth_user_id: string | null
+  invitation_auth_user_id?: string | null
   payload: PortalOnboardingInput
   attempt_count: number
   last_error: string | null
@@ -32,18 +33,19 @@ function normalizeEmail(value: string): string {
 }
 
 export function portalOnboardingCandidateHasStableIdentity(
-  job: Pick<PortalOnboardingJobCandidate, 'auth_user_id' | 'payload'>,
+  job: Pick<PortalOnboardingJobCandidate, 'auth_user_id' | 'invitation_auth_user_id' | 'payload'>,
   profile: ExistingProfile | null,
   userId: string,
 ): boolean {
   if (profile && (profile.user_id !== userId || stablePortalCustomerIdentityConflicts(profile, job.payload.application))) return false
-  if (job.auth_user_id === userId) return true
-  if (job.auth_user_id && job.auth_user_id !== userId) return false
+  const boundUserId = job.auth_user_id ?? job.invitation_auth_user_id
+  if (boundUserId) return boundUserId === userId
   return Boolean(profile && stablePortalCustomerIdentityMatches(profile, job.payload.application))
 }
 
 async function markBlocked(job: PortalOnboardingJobCandidate): Promise<void> {
   // An email-only login must not consume the explicit signed-result claim.
+  if (job.invitation_auth_user_id) return
   if (!job.auth_user_id && job.last_error === 'existing_auth_user_requires_login') return
   const { error } = await supabaseService
     .from('portal_onboarding_jobs')
@@ -56,6 +58,7 @@ async function markBlocked(job: PortalOnboardingJobCandidate): Promise<void> {
     .eq('id', job.id)
     .eq('status', job.status)
     .eq('attempt_count', job.attempt_count)
+    .is('invitation_auth_user_id', null)
 
   if (error) throw new Error('Could not quarantine onboarding job ' + job.id + ': ' + error.message)
 }
@@ -78,7 +81,7 @@ export async function resumePortalOnboardingForConfirmedUserSafely(input: {
   const email = normalizeEmail(input.email)
   const { data: jobsData, error: jobsError } = await supabaseService
     .from('portal_onboarding_jobs')
-    .select('id,status,email,auth_user_id,payload,attempt_count,last_error')
+    .select('id,status,email,auth_user_id,invitation_auth_user_id,payload,attempt_count,last_error')
     .eq('email', email)
     .in('status', ['pending', 'retryable_failure', 'manual_review'])
     .limit(11)

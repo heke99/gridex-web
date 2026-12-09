@@ -22,6 +22,8 @@ try {
   const cancelledHandoff = new Promise(resolve => { releaseCancelledHandoff = resolve })
   const handoffs = []
   let requested
+  let combinedHandoff = false
+  const combinedAttempts = []
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
     if (url.hostname !== '127.0.0.1') return route.abort()
@@ -32,6 +34,12 @@ try {
     }}})
     if (url.pathname === '/api/checkout/quote') {
       requested = route.request().postDataJSON(); receivedQuote(); await quoteRelease
+      if (combinedHandoff) {
+        combinedAttempts.push(requested.quote_attempt_id)
+        assert.equal(requested.checkout_consumption_profile.annual_kwh, 1200)
+        assert.equal(requested.resume_checkout_attempt, combinedAttempts.length === 1 ? undefined : true)
+        if (combinedAttempts.length === 1) return route.abort('failed')
+      }
       return route.fulfill({json:{data:{
         contract:{name:'Syntetiskt avtal',slug:'offer_audit',offer_reference:'offer_audit',contractType:'fixed'},
         resolution_id:'resolution_audit',valid_until:'2099-01-01T00:00:00Z',customer_type:'private',
@@ -42,13 +50,13 @@ try {
         energy_direction:'consumption',production_pricing:null,price_option_reference:'option_audit',
         invoice_delivery_method:'e_invoice',site_count:1,selected_component_references:[],
         pricing_token:'synthetic-signed-pricing', start_date:'2026-10-06',requested_start_mode:'earliest_possible',is_binding:true,
-      }}})
+      }, ...(combinedHandoff ? { checkout_token: 'a'.repeat(43) } : {}) } })
     }
     if (url.pathname === '/api/checkout/context') {
       handoffs.push(route.request().postDataJSON())
       if (handoffs.length === 1) {
         await heldHandoff
-        return route.fulfill({ status: 503, json: { error: 'Synthetic outage' } })
+        return route.fulfill({ status: 503, json: { error: 'Synthetic timeout', code: 'checkout_handoff_timeout' } })
       }
       if (handoffs.length === 3) await cancelledHandoff
       return route.fulfill({ json: { checkout_token: 'synthetic-checkout' } })
@@ -88,6 +96,7 @@ try {
   releaseHandoff()
   const retry = page.getByRole('button', { name: 'Försök skapa teckningslänken igen' })
   await retry.waitFor()
+  await page.getByText('Priset är beräknat. Teckningslänken kunde inte bekräftas i tid.').waitFor()
   assert.equal(JSON.parse(await page.getByTestId('audit-result').textContent()).totalMonthlyCostInclVatSek, 186.25)
   assert.equal(await page.getByRole('link', { name: 'Teckna elavtal' }).count(), 0)
   await retry.click()
@@ -106,9 +115,19 @@ try {
   releaseCancelledHandoff()
   assert.equal(await page.getByRole('link', { name: 'Teckna elavtal' }).count(), 0)
   assert.equal(await page.getByTestId('audit-result').textContent(), 'null')
+  combinedHandoff = true
+  const lostQuote = page.waitForEvent('requestfailed', { predicate: request => new URL(request.url()).pathname === '/api/checkout/quote' })
+  await page.getByRole('button', { name: 'Hämta pris', exact: true }).click()
+  await lostQuote
+  await page.getByRole('button', { name: 'Hämta pris', exact: true }).click()
+  await signup.waitFor()
+  assert.equal(await signup.getAttribute('href'), `/teckna-avtal?checkout=${'a'.repeat(43)}`)
+  assert.deepEqual(combinedAttempts, [combinedAttempts[0], combinedAttempts[0]])
+  assert.equal(handoffs.length, 3)
   assert.deepEqual(errors, [])
   console.log('PASSED GW42: checkout works without browser session storage')
   console.log('PASSED GW95: replaced quote and checkout requests are aborted')
   console.log('PASSED GW94: quote remains visible while checkout is pending or failed, and retry reuses the signed submission')
   console.log('PASSED F26: an old quote response cannot restore pricing after its address changes')
+  console.log('PASSED PER-03: signed quote and signup link share one response and a lost response retains the original attempt')
 } finally { await browser.close() }

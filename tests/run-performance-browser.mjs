@@ -23,10 +23,14 @@ const run = args => new Promise((resolve, reject) => {
 })
 try {
   await mkdir(join(isolated, 'app'), { recursive: true })
+  await mkdir(join(isolated, 'lib/ops'), { recursive: true })
+  await mkdir(join(isolated, 'lib/supabase'), { recursive: true })
   await symlink(join(root, 'node_modules'), join(isolated, 'node_modules'), 'dir')
-  await cp(join(root, 'lib/supabase/server.ts'), join(isolated, 'server.ts'))
+  await cp(join(root, 'lib/supabase/server.ts'), join(isolated, 'lib/supabase/server.ts'))
+  await cp(join(root, 'lib/ops/httpSafety.ts'), join(isolated, 'lib/ops/httpSafety.ts'))
   await cp(join(root, 'components/navigation/IntentLink.tsx'), join(isolated, 'IntentLink.tsx'))
   await writeFile(join(isolated, 'package.json'), JSON.stringify({ name: 'gridex-offline-performance-fixture', private: true }))
+  await writeFile(join(isolated, 'tsconfig.json'), JSON.stringify({ compilerOptions: { paths: { '@/*': ['./*'] } } }))
   // Bind the mock counter to the client, retaining the real production helper.
   await writeFile(join(isolated, 'auth-adapter.js'), `
     export function createServerClient(_url,_key,options) {
@@ -40,7 +44,7 @@ try {
   await writeFile(join(isolated, 'next.config.ts'), `import path from 'node:path'; export default {experimental:{cpus:2},webpack(config){config.resolve.alias['@supabase/ssr']=path.resolve(process.cwd(),'auth-adapter.js');return config}}`)
   await writeFile(join(isolated, 'app/layout.tsx'), `export default function Layout({children}:{children:React.ReactNode}){return <html lang="sv"><body>{children}</body></html>}`)
   await writeFile(join(isolated, 'app/page.tsx'), `
-    import {createSupabaseServerClient,getVerifiedServerUser} from '../server';
+    import {createSupabaseServerClient,getVerifiedServerUser} from '@/lib/supabase/server';
     import Menu from '../Menu';
     export const dynamic='force-dynamic';
     export default async function Page(){

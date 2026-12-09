@@ -1,5 +1,6 @@
 import type { OpsPublicContract } from '@/lib/ops/client'
 import type { WebsitePricingPreview } from '@/lib/website/publicApi'
+import { isWebsitePriceOptionTerms } from '@/lib/website/priceOptionTerms'
 
 export type SnapshotValidationResult = {
   ok: boolean
@@ -205,6 +206,15 @@ export function validatePricingPreviewSnapshot(params: {
   ])
   if (!snapshotPriceOptionReference || snapshotPriceOptionReference !== livePreview.price_option_reference) {
     reasons.push('prisalternativ i pricing_preview_snapshot matchar inte den signerade offerten')
+  }
+
+  const lockedTerms = livePreview.price_option_terms
+  const submittedTerms = snapshot.price_option_terms
+  if (lockedTerms && (!isWebsitePriceOptionTerms(submittedTerms) ||
+    submittedTerms.binding_months !== lockedTerms.binding_months ||
+    submittedTerms.auto_renew_enabled !== lockedTerms.auto_renew_enabled ||
+    submittedTerms.renewal_term_months !== lockedTerms.renewal_term_months)) {
+    reasons.push('villkoren för prisalternativet matchar inte den signerade offerten')
   }
 
   const snapshotAreaPriceReference = firstNullableStringField(snapshot, [

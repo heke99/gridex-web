@@ -431,8 +431,13 @@ assertIncludes(
 );
 assertIncludes(
   "app/api/web/customer/profile-update/route.ts",
+  "submitCustomerProfileChange",
+  "web must use the shared profile update flow",
+);
+assertIncludes(
+  "lib/customerPortal/profileChange.ts",
   "submitOpsCustomerProfileUpdate",
-  "web must expose the documented profile-update route",
+  "the shared profile update flow must use the documented OPS route",
 );
 assertIncludes(
   "app/api/web/customer/move-out/route.ts",

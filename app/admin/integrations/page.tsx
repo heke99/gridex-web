@@ -5,6 +5,7 @@ import { checkOpsIntegrationReadiness } from '@/lib/ops/readiness'
 import { checkOpsCustomerPortalReadiness } from '@/lib/ops/portalReadiness'
 import { fetchOpsPublicContractDiagnostics } from '@/lib/ops/client'
 import { getGridexConfigurationStatus } from '@/lib/ops/config'
+import { supabaseService } from '@/lib/supabase/service'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,9 +28,10 @@ type PortalOutboxRow = {
   attempt_count: number
   max_attempts: number
   last_error_code: string | null
-  last_error_message: string | null
   next_attempt_at: string | null
+  provider_retry_not_before: string | null
   created_at: string
+  updated_at: string
 }
 
 type CisAction = {
@@ -57,7 +59,9 @@ export default async function AdminIntegrationsPage() {
     anyOf: ['integrations.read', 'cis.sync.write', 'admin.access'],
   })
 
-  const [jobsRes, cisRes, outboxRes, opsReadiness, portalReadiness, publicContractDiagnostics] = await Promise.all([
+  const queueCheckedAt = new Date().toISOString()
+  const [jobsRes, cisRes, outboxRes, jobFailures, cisFailures, outboxFailures,
+    outboxOpen, oldestRunnable, opsReadiness, portalReadiness, publicContractDiagnostics] = await Promise.all([
     ctx.supabase
       .from('integration_sync_jobs')
       .select('id,provider_key,entity_type,entity_id,direction,status,last_error,created_at')
@@ -70,12 +74,19 @@ export default async function AdminIntegrationsPage() {
       .order('created_at', { ascending: false })
       .limit(20)
       .returns<CisAction[]>(),
-    ctx.supabase
+    supabaseService
       .from('customer_portal_write_outbox')
-      .select('id,operation_type,status,attempt_count,max_attempts,last_error_code,last_error_message,next_attempt_at,created_at')
+      .select('id,operation_type,status,attempt_count,max_attempts,last_error_code,next_attempt_at,provider_retry_not_before,created_at,updated_at')
       .order('created_at', { ascending: false })
       .limit(30)
       .returns<PortalOutboxRow[]>(),
+    ctx.supabase.from('integration_sync_jobs').select('id', { head: true, count: 'exact' }).in('status', ['failed', 'dead_letter']),
+    ctx.supabase.from('cis_sync_actions').select('id', { head: true, count: 'exact' }).in('status', ['failed', 'dead_letter']),
+    supabaseService.from('customer_portal_write_outbox').select('id', { head: true, count: 'exact' }).in('status', ['failed', 'dead_letter']),
+    supabaseService.from('customer_portal_write_outbox').select('id', { head: true, count: 'exact' }).in('status', ['pending', 'processing', 'failed']),
+    supabaseService.from('customer_portal_write_outbox').select('next_attempt_at')
+      .in('status', ['pending', 'failed']).lte('next_attempt_at', queueCheckedAt).order('next_attempt_at').limit(1)
+      .maybeSingle<{ next_attempt_at: string }>(),
     checkOpsIntegrationReadiness(),
     checkOpsCustomerPortalReadiness(),
     fetchOpsPublicContractDiagnostics()
@@ -89,6 +100,11 @@ export default async function AdminIntegrationsPage() {
   const jobs = jobsRes.data ?? []
   const cisActions = cisRes.data ?? []
   const portalOutbox = outboxRes.data ?? []
+  const failureCounts = [jobFailures, cisFailures, outboxFailures].map(result => result.error ? null : result.count)
+  const failures = failureCounts.every(count => count !== null) ? failureCounts.reduce((sum, count) => (sum ?? 0) + (count ?? 0), 0) : 'Otillgängligt'
+  const canReplay = ctx.isAdmin || ctx.permissions.includes('integrations.write')
+  const deployment = process.env.VERCEL_ENV === 'production' ? 'Produktion' : process.env.VERCEL_ENV === 'preview' ? 'Förhandsvisning' :
+    process.env.NODE_ENV === 'development' ? 'Lokal utveckling' : 'Miljö ej angiven'
 
   return (
     <div className="space-y-8">
@@ -101,18 +117,14 @@ export default async function AdminIntegrationsPage() {
       </div>
 
       <section className="grid gap-4 md:grid-cols-3">
-        <Kpi label="Sync-jobb" value={jobs.length} />
+        <Kpi label="Sync-jobb i listan" value={jobsRes.error ? 'Otillgängligt' : jobs.length} />
         <Kpi
-          label="CIS-actions"
-          value={cisActions.length}
+          label="CIS-actions i listan"
+          value={cisRes.error ? 'Otillgängligt' : cisActions.length}
         />
         <Kpi
           label="Fel/dead-letter"
-          value={
-            jobs.filter((job) => ['failed', 'dead_letter'].includes(job.status)).length +
-            cisActions.filter((action) => ['failed', 'dead_letter'].includes(action.status)).length +
-            portalOutbox.filter((item) => ['failed', 'dead_letter'].includes(item.status)).length
-          }
+          value={failures ?? 'Otillgängligt'}
         />
       </section>
 
@@ -308,7 +320,12 @@ export default async function AdminIntegrationsPage() {
       <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
         <div>
           <h2 className="text-lg font-semibold">Kundportalens skrivkö</h2>
-          <p className="mt-1 text-sm text-white/60">Tillfälliga fel försöks om automatiskt. Permanenta fel och dead-letter kan köas om efter att grundfelet är rättat.</p>
+          <p className="mt-1 text-sm text-white/60">{deployment} · {formatDate(queueCheckedAt)}</p>
+        </div>
+        <div className="mt-4 grid gap-4 md:grid-cols-3">
+          <Kpi label="Pågående och väntande" value={outboxOpen.error ? 'Otillgängligt' : outboxOpen.count ?? 'Otillgängligt'} />
+          <Kpi label="Fel och spärrade" value={outboxFailures.error ? 'Otillgängligt' : outboxFailures.count ?? 'Otillgängligt'} />
+          <Kpi label="Äldsta körbara sedan" value={oldestRunnable.error ? 'Otillgängligt' : oldestRunnable.data ? formatDate(oldestRunnable.data.next_attempt_at) : 'Ingen körbar post'} />
         </div>
         <div className="mt-4 space-y-3">
           {portalOutbox.map((item) => (
@@ -318,15 +335,22 @@ export default async function AdminIntegrationsPage() {
                 <div className="mt-1 text-xs text-white/50">
                   {formatDate(item.created_at)} • {item.status} • försök {item.attempt_count}/{item.max_attempts}
                 </div>
-                {item.last_error_message || item.last_error_code ? (
-                  <div className="mt-2 text-xs text-rose-200">{item.last_error_code ? `${item.last_error_code}: ` : ''}{item.last_error_message}</div>
+                {item.last_error_code ? (
+                  <div className="mt-2 text-xs text-rose-200">{item.last_error_code}</div>
                 ) : null}
+                {item.status === 'failed' && item.next_attempt_at && <div className="mt-1 text-xs text-white/50">Nästa försök {formatDate(item.next_attempt_at)}</div>}
+                {item.provider_retry_not_before && Date.parse(item.provider_retry_not_before) > Date.parse(queueCheckedAt) && (
+                  <div className="mt-1 text-xs text-amber-100">{item.provider_retry_not_before.startsWith('9999')
+                    ? 'OPS har angett en väntetid som behöver granskas.'
+                    : `OPS väntetid gäller till ${formatDate(item.provider_retry_not_before)}`}</div>
+                )}
               </div>
-              {['failed', 'dead_letter'].includes(item.status) ? <PortalOutboxReplayButton outboxId={item.id} /> : null}
+              {canReplay && ['failed', 'dead_letter'].includes(item.status) &&
+                <PortalOutboxReplayButton key={`${item.id}-${item.updated_at}-${item.attempt_count}`} outboxId={item.id} updatedAt={item.updated_at} />}
             </div>
           ))}
           {portalOutbox.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-5 text-sm text-white/55">Inga köade kundportalåtgärder.</div>
+            <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-5 text-sm text-white/55">{outboxRes.error ? 'Skrivkön kunde inte läsas just nu.' : 'Inga köade kundportalåtgärder.'}</div>
           ) : null}
         </div>
       </section>
@@ -353,9 +377,9 @@ export default async function AdminIntegrationsPage() {
                   <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-white/70">
                     {action.status}
                   </span>
-                  <CisActionButton actionId={action.id} operation="retry" label="Retry" />
-                  <CisActionButton actionId={action.id} operation="resend_signature" label="Skicka signering igen" />
-                  <CisActionButton actionId={action.id} operation="cancel" label="Avbryt" />
+                  {['failed', 'dead_letter'].includes(action.status) && <CisActionButton actionId={action.id} operation="retry" label="Köa om" />}
+                  {action.signup_order_id && <CisActionButton actionId={action.id} operation="resend_signature" label="Köa nytt signeringsmejl" />}
+                  {['queued', 'failed', 'dead_letter'].includes(action.status) && <CisActionButton actionId={action.id} operation="cancel" label="Avbryt" />}
                 </div>
               </div>
             </div>
@@ -390,7 +414,7 @@ export default async function AdminIntegrationsPage() {
   )
 }
 
-function Kpi({ label, value }: { label: string; value: number }) {
+function Kpi({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="rounded-3xl border border-white/10 bg-black/30 p-5">
       <div className="text-xs uppercase tracking-[0.18em] text-white/45">

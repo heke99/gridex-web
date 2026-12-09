@@ -31,6 +31,7 @@ const preview: WebsitePricingPreview = {
   resolution_id: 'resolution_synthetic', start_date: '2026-11-01', requested_start_mode: 'earliest_possible',
   customer_type: 'private', pricePerKwhOre: 100, totalMonthlyCostSek: 147.6, valid_until: '2026-11-01T00:00:00Z',
   price_option_reference: quote.price_option_reference, area_price_reference: null,
+  price_option_terms: { binding_months: 0, auto_renew_enabled: false, renewal_term_months: null },
   invoice_delivery_method: quote.invoice_delivery_method, selected_component_references: [], site_count: 1,
   settlement: { model: 'market_monthly', customer_accepts: 'pricing_model', energy_price_locked_at_signup: false,
     uses_actual_metered_consumption: true, market_data_role: 'indicative_preview_only', settlement_resolution: 'month' },

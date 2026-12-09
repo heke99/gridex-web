@@ -1,7 +1,9 @@
-type Input = { title?: string; message: string };
+import { isSupportCategory, type SupportCategory } from '@/packages/mobile-foundation/src/supportCategories';
+
+type Input = { title?: string; message: string; category?: SupportCategory; invoiceReference?: string };
 type Dependencies = { enabled: () => boolean; authenticate: (token: string) => Promise<string | null>; submit: (subject: string, token: string, input: Input, key: string) => Promise<unknown> };
 const headers = { 'Cache-Control': 'private, no-store' };
-const reply = (status: number, error: string) => Response.json({ error }, { status, headers });
+const reply = (status: number, error: string, code?: string) => Response.json({ error, ...(code ? { code } : {}) }, { status, headers });
 export function supportWriteHandler(deps: Dependencies, create = false) {
   return async (request: Request) => {
     if (!deps.enabled()) return reply(404, 'Mobilanslutningen är inte aktiverad.');
@@ -23,16 +25,27 @@ export function supportWriteHandler(deps: Dependencies, create = false) {
       let input: Input;
       try {
         const value = JSON.parse(raw);
-        if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(k => !(create ? ['title','message'] : ['message']).includes(k))
+        if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(k => !(create ? ['title','message','category','invoiceReference'] : ['message']).includes(k))
           || typeof value.message !== 'string' || !value.message.trim() || value.message.length > 8000
-          || (create && (typeof value.title !== 'string' || !value.title.trim() || value.title.length > 180))) return reply(400, 'Kontrollera rubrik och meddelande.');
-        input = create ? { title: value.title, message: value.message } : { message: value.message };
+          || (create && (typeof value.title !== 'string' || !value.title.trim() || value.title.length > 180))
+          || (value.category !== undefined && !isSupportCategory(value.category))
+          || (value.invoiceReference !== undefined && (value.message.length > 7700 || value.category !== 'invoice' || typeof value.invoiceReference !== 'string' || !/^[A-Za-z0-9_-]{1,240}$/.test(value.invoiceReference)))) {
+          return reply(400, 'Kontrollera rubrik, kategori och meddelande.', 'support_validation_error');
+        }
+        input = create ? { title: value.title, message: value.message,
+          ...(value.category !== undefined ? { category: value.category } : {}),
+          ...(value.invoiceReference !== undefined ? { invoiceReference: value.invoiceReference } : {}),
+        } : { message: value.message };
       } catch { return reply(400, 'Ogiltig JSON.'); }
       const data = await deps.submit(subject, token, input, key);
       return Response.json({ data }, { status: 201, headers });
     } catch (error) {
       const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 503;
-      return reply([403,404,409,429].includes(status) ? status : 503, 'Begäran kunde inte slutföras. Försök igen med samma innehåll innan du ändrar det.');
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      if (status === 400 || status === 422) return reply(status, 'Kontrollera rubrik, kategori och meddelande.', 'support_validation_error');
+      if (status === 404 || status === 403) return reply(status, 'Ärendet eller fakturan kunde inte hittas.', 'support_target_unavailable');
+      if (status === 409 && code === 'support_case_closed') return reply(409, 'Ärendet är avslutat. Skapa ett nytt ärende om du behöver hjälp.', 'support_case_closed');
+      return reply([409,429].includes(status) ? status : 503, 'Begäran kunde inte slutföras. Försök igen med samma innehåll innan du ändrar det.', 'support_outcome_unconfirmed');
     }
   };
 }

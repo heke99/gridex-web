@@ -1,5 +1,6 @@
 import type { OpsPublicContract } from '@/lib/ops/client'
 import { stockholmValidityStatus } from '@/lib/website/businessDate'
+import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from '@/lib/website/priceOptionTerms'
 import {
   isFixedContractType,
   sanitizePricingComponentsBeforeAreaResolution,
@@ -355,14 +356,15 @@ function addNoticePeriodRow(
 
 function addAutomaticRenewalRow(
   rows: PublicContractDisplayRow[],
-  contract: OpsPublicContract,
+  autoRenew: boolean | null,
 ): void {
-  if (contract.automatic_renewal !== true) return
+  if (autoRenew === null) return
+  const label = autoRenew ? 'Ja' : 'Nej'
   rows.push({
     key: 'automatic_renewal',
     label: 'Automatisk förlängning',
-    value: 'Ja',
-    formatted: 'Ja',
+    value: label,
+    formatted: label,
   })
 }
 
@@ -397,6 +399,7 @@ export function applyPublicContractValidity(
 
 export function buildPublicContractPresentation(contract: OpsPublicContract): PublicContractDisplay {
   const rows: PublicContractDisplayRow[] = []
+  const terms = websiteCatalogPriceTerms(contract)
   const typeLabel = publicContractTypeLabel(contract.type)
   const blockedReasons: string[] = []
 
@@ -496,19 +499,15 @@ export function buildPublicContractPresentation(contract: OpsPublicContract): Pu
   addProductionPricingRows(rows, contract)
 
   if (usesPublishedComponents) {
-    addNumberRow(rows, 'binding_period_months', 'Bindningstid', contract.binding_period_months, 'months')
     addNoticePeriodRow(rows, contract)
   } else if (contract.energy_direction === 'production') {
-    addNumberRow(rows, 'binding_period_months', 'Bindningstid', contract.binding_period_months, 'months')
     addNoticePeriodRow(rows, contract)
   } else if (contract.type === 'monthly_fixed' || contract.type === 'fixed_monthly' || contract.monthly_fixed_price_sek != null) {
     addNumberRow(rows, 'monthly_fixed_price_sek', 'Fast månadspris', contract.monthly_fixed_price_sek, 'sek_month')
-    addNumberRow(rows, 'binding_period_months', 'Bindningstid', contract.binding_period_months, 'months')
     addNumberRow(rows, 'invoice_fee_sek', 'Fakturaavgift', publiclyVisibleInvoiceFee(), 'sek_invoice')
     addNoticePeriodRow(rows, contract)
   } else if (contract.type === 'fixed') {
     addNumberRow(rows, 'elcert_ore_per_kwh', 'Elcertifikat', contract.elcert_ore_per_kwh, 'ore_kwh')
-    addNumberRow(rows, 'binding_period_months', 'Bindningstid', contract.binding_period_months, 'months')
     addNumberRow(rows, 'monthly_fee_sek', 'Månadsavgift', contract.monthly_fee_sek, 'sek_month')
     addNumberRow(rows, 'invoice_fee_sek', 'Fakturaavgift', publiclyVisibleInvoiceFee(), 'sek_invoice')
     addNoticePeriodRow(rows, contract)
@@ -544,7 +543,9 @@ export function buildPublicContractPresentation(contract: OpsPublicContract): Pu
     addNoticePeriodRow(rows, contract)
   }
 
-  addAutomaticRenewalRow(rows, contract)
+  addNumberRow(rows, 'binding_period_months', 'Bindningstid', terms.bindingMonths, 'months')
+  addAutomaticRenewalRow(rows, terms.autoRenew)
+  if (terms.varyByOption) addTextRow(rows, 'price_option_terms_notice', 'Bindning och förlängning', 'Visas för ditt prisalternativ')
 
   if (!usesPublishedComponents && Object.keys(contract.pricing_visibility ?? {}).length > 0) {
     const aliases: Record<string, string[]> = {
@@ -598,6 +599,7 @@ export function buildPublicContractPresentation(contract: OpsPublicContract): Pu
   }
 
   const onlineBlockedReasons = [...blockedReasons]
+  if (terms.allBlocked) onlineBlockedReasons.push(PRICE_OPTION_TERMS_UNAVAILABLE)
   if (legalRequirements.length === 0) {
     onlineBlockedReasons.push('kunddokument saknas för digital teckning')
   }
@@ -634,10 +636,10 @@ export function buildPublicContractPresentation(contract: OpsPublicContract): Pu
     legal_versions: legalVersions,
     valid_from: contract.valid_from ?? null,
     valid_to: contract.valid_to ?? null,
-    binding_period_months: contract.binding_period_months ?? null,
+    binding_period_months: terms.bindingMonths,
     notice_period_months: contract.notice_period_months ?? null,
     notice_period_days: contract.notice_period_days ?? null,
-    automatic_renewal: contract.automatic_renewal ?? null,
+    automatic_renewal: terms.autoRenew,
   }
 
   return {

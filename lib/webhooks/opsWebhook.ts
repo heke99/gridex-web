@@ -198,7 +198,7 @@ export function parseOpsWebhookEnvelope(payload: unknown): OpsWebhookEvent | nul
       (eventType.startsWith('invoice.') ? 'invoice' : eventType.startsWith('supply.') ? 'supply' : null),
     related_entity_id:
       text(root.entity_id) ?? text(data.entity_id) ?? text(entity.id) ?? text(aggregate.reference) ??
-      text(data.invoice_id) ?? text(data.invoice_number) ??
+      text(data.invoice_reference) ?? text(data.invoice_id) ?? text(data.invoice_number) ??
       text(data.contract_id) ?? text(data.application_id) ?? text(data.facility_id),
     metadata: object(root.metadata ?? data.metadata ?? data),
     raw: root,
@@ -283,7 +283,6 @@ export function customerNotificationForEvent(event: OpsWebhookEvent) {
         body: 'Dina anläggningsuppgifter är verifierade.',
         link_href: '/mina-sidor',
       }
-    case 'invoice.created':
     case 'invoice.sent':
       return {
         category: 'invoice',

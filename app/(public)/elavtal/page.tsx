@@ -8,6 +8,7 @@ import {
   isOpsError,
 } from "@/lib/ops/client";
 import { loadWebsitePublicContractFeed, logWebsitePublicContractFeedError, type WebsitePublicContractCard } from "@/lib/website/publicContractFeed";
+import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
 import { customerTypeLabel } from "@/lib/website/customerType";
 import { faqByIds } from "@/lib/content/faq";
 
@@ -316,8 +317,8 @@ async function ContractCatalogue() {
 
         {stale && !blockedFeed && (
           <div className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-6 text-amber-100">
-            <p className="font-semibold">Vi kan inte bekräfta aktuella elavtal just nu.</p>
-            {cards.length > 0 && <p className="mt-2 text-sm">Här visas senast bekräftade uppgifter. Webbteckning från katalogen är pausad.</p>}
+            <p className="font-semibold">{CUSTOMER_CATALOG_PAUSED_NOTICE}</p>
+            {cards.length > 0 && <p className="mt-2 text-sm">Här visas senast bekräftade uppgifter.</p>}
           </div>
         )}
 

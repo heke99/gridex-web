@@ -1,9 +1,17 @@
 import { getGridexApiBaseUrl } from '@/lib/ops/config'
 import { customerListPage } from '@/lib/customerPortal/invoicePagination'
-import { invoiceDetail, invoiceDocument } from '@/lib/mobile/customerDetails'
+import { configuredDocumentOrigins, documentAllowsLookup, invoiceDetail, invoiceDocument } from '@/lib/mobile/customerDetails'
+import { loadCustomerDocumentLink } from '@/lib/mobile/customerDocumentLookup'
+import { customerAppLinkPath } from '@/packages/mobile-foundation/src/customerAppLink'
+import { normalizeCustomerNotification } from './notificationData'
+import { CustomerMessageError, customerNotificationPage, isLocalCustomerMessage, readLocalCustomerMessage } from './customerMessages'
 import { portalCustomerReferences } from './identityReferences'
+import { supplierSwitchStatusLabel } from './statusHelper'
+import { customerContractProjection, customerContractProjections } from './contractProjection'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { createSupabaseServerClient, getVerifiedServerUser } from '@/lib/supabase/server'
+import { isAuthServiceUnavailable } from '@/lib/supabase/authAvailability'
+import { OpsError } from '@/lib/ops/errors'
 import {
   fetchOpsCustomerPortalBundle,
   fetchOpsCustomerResource,
@@ -57,8 +65,12 @@ export class CustomerPortalAccessError extends Error {
 async function getUserOrThrow(supabase: SupabaseClient) {
   const {
     data: { user },
+    error,
   } = await getVerifiedServerUser(supabase)
 
+  if (isAuthServiceUnavailable(error)) {
+    throw new OpsError('Inloggningen kan inte verifieras just nu. Försök igen om en stund.', 503, { code: 'auth_unavailable' })
+  }
   if (!user) {
     throw new CustomerPortalAccessError()
   }
@@ -82,15 +94,6 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
-}
-
-function safeDocumentUrl(value: unknown): string | null {
-  const text = asText(value)
-  if (!text) return null
-  try {
-    const url = new URL(text)
-    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null
-  } catch { return null }
 }
 
 function authMetadata(user?: User | null): Record<string, unknown> {
@@ -268,23 +271,25 @@ function mapOpsProfile(
   }
 }
 
-function mapOpsContract(row: Record<string, unknown>): CustomerPortalContract {
+function mapOpsContract(row: Record<string, unknown>, projection: ReturnType<typeof customerContractProjection>): CustomerPortalContract {
   const id = requiredCanonicalReference(row, 'contract_reference', 'PORTAL_CONTRACT_REFERENCE_MISSING')
   return {
     id,
     contract_reference: id,
+    facility_reference: projection.facilityReference,
+    lifecycle: projection.lifecycle,
     agreement_id: null,
     contract_slug: pick(row, ['offer_reference']),
     contract_name: pick(row, ['contract_name']),
     contract_number: pick(row, ['contract_number']),
-    status: pick(row, ['status']) ?? 'unknown',
+    status: projection.status ?? 'unknown',
     customer_status_label: null,
     signed_at: pickDate(row, ['signed_at']),
-    starts_at: pickDate(row, ['start_date']),
-    ends_at: pickDate(row, ['end_date']),
-    requested_start_date: pickDate(row, ['requested_start_date']),
-    confirmed_start_date: pickDate(row, ['confirmed_start_date']),
-    actual_start_date: pickDate(row, ['actual_start_date']),
+    starts_at: projection.startDate,
+    ends_at: projection.endDate,
+    requested_start_date: projection.requestedStartDate,
+    confirmed_start_date: projection.confirmedStartDate,
+    actual_start_date: projection.actualStartDate,
     billing_provider_key: null,
     contract_provider_key: null,
     contract_external_ref: pick(row, ['contract_number']),
@@ -292,21 +297,7 @@ function mapOpsContract(row: Record<string, unknown>): CustomerPortalContract {
     price_plan_id: null,
     price_plan_version_id: null,
     contract_price_snapshot_id: null,
-    pricing_snapshot: {
-      energy_direction: pick(row, ['energy_direction']),
-      contract_type: pick(row, ['contract_type']),
-      price_area: pick(row, ['price_area']),
-      monthly_fee_sek: asNumber(row.monthly_fee_sek),
-      invoice_fee_sek: asNumber(row.invoice_fee_sek),
-      fixed_price_ore_per_kwh: asNumber(row.fixed_price_ore_per_kwh),
-      markup_ore_per_kwh: asNumber(row.markup_ore_per_kwh),
-      variable_fee_ore_per_kwh: asNumber(row.variable_fee_ore_per_kwh),
-      binding_months: asNumber(row.binding_months),
-      notice_months: asNumber(row.notice_months),
-      auto_renew_enabled: typeof row.auto_renew_enabled === 'boolean' ? row.auto_renew_enabled : null,
-      withdrawal_deadline_at: pickDate(row, ['withdrawal_deadline_at']),
-      signature_snapshot_sha256: pick(row, ['signature_snapshot_sha256']),
-    },
+    pricing_snapshot: projection.pricing,
     metadata: {},
     created_at: pickDate(row, ['created_at']),
   }
@@ -341,7 +332,7 @@ function mapOpsInvoice(row: Record<string, unknown>): CustomerInvoice {
     invoice_number: pick(row, ['invoice_number']),
     provider_key: null,
     external_invoice_ref: null,
-    currency_code: pick(row, ['currency']) ?? 'SEK',
+    currency_code: pick(row, ['currency']),
     invoice_period_start: pickDate(row, ['period_start']),
     invoice_period_end: pickDate(row, ['period_end']),
     issued_at: pickDate(row, ['issued_at']),
@@ -372,6 +363,8 @@ function mapOpsEvent(row: Record<string, unknown>): CustomerPortalEvent {
 
 function mapOpsDocument(row: Record<string, unknown>): CustomerDocument {
   const id = requiredCanonicalReference(row, 'document_reference', 'PORTAL_DOCUMENT_REFERENCE_MISSING')
+  const version = pick(row, ['version'])
+  const documentQuery = version ? `?${new URLSearchParams({ version })}` : ''
   return {
     id,
     document_reference: id,
@@ -381,8 +374,9 @@ function mapOpsDocument(row: Record<string, unknown>): CustomerDocument {
     status: pick(row, ['status']),
     created_at: pickDate(row, ['created_at']),
     file_url: null,
-    download_url: safeDocumentUrl(row.secure_url),
-    version: pick(row, ['version']),
+    download_url: documentAllowsLookup(row, configuredDocumentOrigins())
+      ? `/api/web/customer/documents/${encodeURIComponent(id)}/open${documentQuery}` : null,
+    version,
   }
 }
 
@@ -486,14 +480,17 @@ function mapDataQuality(row: Record<string, unknown> | null): CustomerDataQualit
 
 function mapOpsSwitchStatus(row: Record<string, unknown> | null): CustomerSwitchStatus | null {
   if (!row) return null
-  const rawMissing = row.missing_fields ?? row.missingFields
-  const missing = Array.isArray(rawMissing) ? rawMissing.map(String) : []
+  const status = pick(row, ['status', 'switch_status'])?.toLowerCase()
+  if (!status || status === 'not_created') return null
+  const hasSwitchReference = Boolean(pick(row, ['switch_reference']))
+  if (!hasSwitchReference && !supplierSwitchStatusLabel(status)) return null
   return {
-    status: pick(row, ['status', 'switch_status']),
+    status,
     next_step: pick(row, ['next_step', 'nextStep']),
     requested_start_date: pickDate(row, ['requested_start_date', 'requestedStartDate']),
     confirmed_start_date: pickDate(row, ['confirmed_start_date', 'confirmedStartDate']),
-    missing_fields: missing,
+    actual_start_date: pickDate(row, ['actual_start_date', 'actualStartDate']),
+    missing_fields: stringArray(row.missing_fields ?? row.missingFields),
     grid_owner_name: pick(row, ['grid_owner_name', 'gridOwnerName']),
     facility_id: pick(row, ['facility_id', 'facilityId']),
     metering_point_id: pick(row, ['metering_point_id', 'meteringPointId']),
@@ -518,44 +515,26 @@ function mapOpsMeteringValue(row: Record<string, unknown>): CustomerMeteringValu
 
 function mapOpsNotification(row: Record<string, unknown>): CustomerNotification {
   const id = requiredCanonicalReference(row, 'notification_reference', 'PORTAL_NOTIFICATION_REFERENCE_MISSING')
+  const notification = normalizeCustomerNotification(row)
   return {
     id,
     notification_reference: id,
     category: pick(row, ['category']) ?? 'portal',
-    title: pick(row, ['title']) ?? 'Meddelande från Gridex',
-    body: pick(row, ['body']) ?? '',
-    is_read: Boolean(row.is_read),
-    read_at: null,
-    created_at: pickDate(row, ['created_at']) ?? new Date().toISOString(),
-    related_entity_type: null,
-    related_entity_id: null,
-    link_href: null,
+    title: notification.title,
+    body: notification.message ?? '',
+    is_read: notification.status === 'read',
+    read_status: notification.status,
+    read_at: notification.readAt,
+    created_at: notification.createdAt,
+    related_entity_type: notification.entityType,
+    related_entity_id: notification.entityId,
+    link_href: notification.target ? customerAppLinkPath(notification.target) : null,
     priority: null,
   }
 }
 
-function deriveSwitchStatus(
-  contracts: CustomerPortalContract[],
-  sites: CustomerSite[]
-): CustomerSwitchStatus | null {
-  const contract = contracts[0]
-  const site = sites[0]
-  if (!contract && !site) return null
-
-  return {
-    status: contract?.status ?? site?.verification_status ?? site?.resolution_status ?? null,
-    next_step: null,
-    requested_start_date: contract?.requested_start_date ?? null,
-    confirmed_start_date: contract?.confirmed_start_date ?? null,
-    missing_fields: [],
-    grid_owner_name: site?.grid_owner_name ?? null,
-    facility_id: site?.facility_id ?? null,
-    metering_point_id: site?.metering_point_id ?? null,
-  }
-}
-
-export async function getPortalSession() {
-  const supabase = await createSupabaseServerClient()
+export async function getPortalSession(signal?: AbortSignal) {
+  const supabase = signal ? await createSupabaseServerClient(signal) : await createSupabaseServerClient()
   const user = await getUserOrThrow(supabase)
 
   return { supabase, user }
@@ -566,23 +545,27 @@ export async function getCustomerProfile(
   userId: string,
   user?: User | null
 ): Promise<CustomerProfile | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('customer_profiles')
     .select('*')
     .eq('user_id', userId)
     .maybeSingle<CustomerProfile>()
 
+  if (error) throw new OpsError('Kundprofilen kan inte hämtas just nu.', 503, { code: 'customer_profile_unavailable' })
+
   if (data) {
     return mergeProfileWithAuth(data, user)
   }
 
-  const { data: fallback } = await supabase
+  const { data: fallback, error: fallbackError } = await supabase
     .from('contract_agreements')
     .select('user_id,email,first_name,last_name,phone')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle<CustomerProfileFallbackRow>()
+
+  if (fallbackError) throw new OpsError('Kundprofilen kan inte hämtas just nu.', 503, { code: 'customer_profile_unavailable' })
 
   if (!fallback) {
     return user ? profileFromAuth(user) : null
@@ -727,9 +710,10 @@ function normalizeCanonicalCustomerResource(
     notifications: 'notifications',
   }
   const rows = canonicalResourceRows(value, keyByResource[resource])
-  const mapped = rows.map((row) => {
+  const projections = resource === 'contracts' ? customerContractProjections(rows) : []
+  const mapped = rows.map((row, index) => {
     switch (resource) {
-      case 'contracts': return mapOpsContract(row)
+      case 'contracts': return mapOpsContract(row, projections[index])
       case 'sites': return mapOpsSite(row)
       case 'invoices': return mapOpsInvoice(row)
       case 'documents': return mapOpsDocument(row)
@@ -743,22 +727,25 @@ function normalizeCanonicalCustomerResource(
   return input.detail ? (mapped[0] ?? null) : mapped
 }
 
-function invoiceDocumentOrigins(): string[] {
-  return (process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS ?? '').split(',').map(origin => origin.trim()).filter(Boolean)
-}
-
-async function fetchPortalInvoicePayload(reference: string) {
+async function fetchPortalInvoicePayload(reference: string, documentReference?: string) {
   const { supabase, user } = await getPortalSession()
   const identity = await getOpsPortalIdentityForUser(supabase, user)
-  return fetchOpsCustomerResource(identity, 'invoices', reference)
+  const query = documentReference ? new URLSearchParams({ document_reference: documentReference }) : undefined
+  return fetchOpsCustomerResource(identity, 'invoices', reference, query)
 }
 
 export async function getPortalInvoiceDetail(reference: string) {
-  return invoiceDetail(await fetchPortalInvoicePayload(reference), reference, invoiceDocumentOrigins())
+  return invoiceDetail(await fetchPortalInvoicePayload(reference), reference, configuredDocumentOrigins())
 }
 
 export async function openPortalInvoiceDocument(reference: string, documentReference: string) {
-  return invoiceDocument(await fetchPortalInvoicePayload(reference), reference, documentReference, invoiceDocumentOrigins())
+  return invoiceDocument(await fetchPortalInvoicePayload(reference, documentReference), reference, documentReference, configuredDocumentOrigins())
+}
+
+export async function openPortalDocument(reference: string, version?: string, signal?: AbortSignal, contractReference?: string) {
+  const { supabase, user } = await getPortalSession(signal)
+  const identity = await getOpsPortalIdentityForUser(supabase, user)
+  return loadCustomerDocumentLink(identity, reference, configuredDocumentOrigins(), version, signal, contractReference)
 }
 
 export async function getEditableCustomerProfile(session: Awaited<ReturnType<typeof getPortalSession>>) {
@@ -778,6 +765,7 @@ export async function getCanonicalCustomerResource(
   resource: OpsCustomerReadResource,
   opaqueId?: string | null,
   listQuery?: string | URLSearchParams | null,
+  session?: Awaited<ReturnType<typeof getPortalSession>>,
 ): Promise<{
   data: unknown
   page?: ReturnType<typeof customerListPage>
@@ -787,7 +775,7 @@ export async function getCanonicalCustomerResource(
 }> {
   if (resource === 'invoices' && opaqueId) {
     const payload = await fetchPortalInvoicePayload(opaqueId)
-    const detail = invoiceDetail(payload, opaqueId, invoiceDocumentOrigins())
+    const detail = invoiceDetail(payload, opaqueId, configuredDocumentOrigins())
     return {
       data: { ...mapOpsInvoice(asRecord(asRecord(unwrapOpsData(payload)).invoice)), lines: detail.lines, documents: detail.documents },
       authoritative: true,
@@ -795,10 +783,12 @@ export async function getCanonicalCustomerResource(
       data_freshness: 'live',
     }
   }
-  const { supabase, user } = await getPortalSession()
+  const { supabase, user } = session ?? await getPortalSession()
   const profile = await getCustomerProfile(supabase, user.id, user)
   const identity = portalIdentityFromProfile(user, profile)
-  const payload = await fetchOpsCustomerResource(identity, resource, opaqueId, listQuery)
+  const payload = resource === 'notifications' && !opaqueId && !(listQuery instanceof URLSearchParams)
+    ? await customerNotificationPage(user.id, listQuery, cursor => fetchOpsCustomerResource(identity, resource, undefined, cursor))
+    : await fetchOpsCustomerResource(identity, resource, opaqueId, listQuery)
   const canonicalData = normalizeCanonicalCustomerResource(resource, unwrapOpsData(payload), {
     localProfile: profile,
     user,
@@ -806,8 +796,9 @@ export async function getCanonicalCustomerResource(
   })
   return {
     data: canonicalData,
-    ...((resource === 'invoices' || resource === 'metering-values' || resource === 'documents') ? {
-      page: customerListPage(payload, listQuery instanceof URLSearchParams ? listQuery.get('cursor') : listQuery),
+    ...((resource === 'invoices' || resource === 'metering-values' || resource === 'documents' || resource === 'notifications') ? {
+      page: customerListPage(payload, listQuery instanceof URLSearchParams ? listQuery.get('cursor') : listQuery,
+        resource === 'notifications' ? 'notifications' : undefined),
     } : {}),
     authoritative: true,
     read_only: false,
@@ -815,39 +806,56 @@ export async function getCanonicalCustomerResource(
   }
 }
 
-async function getApprovalDocuments(identity: OpsPortalIdentity, query: URLSearchParams) {
-  const first = await fetchOpsCustomerResource(identity, 'documents', null, query)
-  const documents = canonicalResourceRows(unwrapOpsData(first), 'documents')
-  // The previous bundle could return up to 100 documents from each of two sources.
-  const { nextCursor } = customerListPage(first)
-  if (nextCursor) {
-    const continuation = new URLSearchParams(query)
-    continuation.set('cursor', nextCursor)
-    const second = await fetchOpsCustomerResource(identity, 'documents', null, continuation)
-    documents.push(...canonicalResourceRows(unwrapOpsData(second), 'documents'))
-  }
-  return documents.map(mapOpsDocument)
+async function getCustomerDocumentHistory(identity: OpsPortalIdentity, query: URLSearchParams) {
+  const signal = AbortSignal.timeout(8_000)
+  const documents = new Map<string, CustomerDocument>()
+  const seen = new Set<string>()
+  let cursor: string | null = null
+  do {
+    try {
+      const continuation = new URLSearchParams(query)
+      if (cursor) continuation.set('cursor', cursor)
+      signal.throwIfAborted()
+      const payload = await fetchOpsCustomerResource(identity, 'documents', null, continuation, signal)
+      signal.throwIfAborted()
+      for (const row of canonicalResourceRows(unwrapOpsData(payload), 'documents')) {
+        const document = mapOpsDocument(row)
+        documents.set(JSON.stringify([document.document_reference, document.version]), document)
+      }
+      const page = customerListPage(payload, cursor, 'documents')
+      cursor = page.nextCursor
+      if (cursor && (seen.has(cursor) || seen.size >= 9)) break
+      if (cursor) seen.add(cursor)
+    } catch {
+      return { documents: [...documents.values()], documentListIncomplete: true }
+    }
+  } while (cursor)
+  return { documents: [...documents.values()], documentListIncomplete: Boolean(cursor) }
 }
 
 export async function getCustomerPortalApprovals() {
   const { supabase, user } = await getPortalSession()
   const identity = await getOpsPortalIdentityForUser(supabase, user)
-  const query = new URLSearchParams({ limit: '100' })
-  const [acceptances, powersOfAttorney, documents] = await Promise.all([
-    fetchOpsCustomerResource(identity, 'legal-acceptances', null, query),
-    fetchOpsCustomerResource(identity, 'powers-of-attorney', null, query),
-    getApprovalDocuments(identity, query),
+  const query = new URLSearchParams()
+  const [acceptances, powersOfAttorney, documentList] = await Promise.allSettled([
+    fetchOpsCustomerResource(identity, 'legal-acceptances', null, query).then(payload =>
+      canonicalResourceRows(unwrapOpsData(payload), 'legal_acceptances').map(mapOpsLegalAcceptance)),
+    fetchOpsCustomerResource(identity, 'powers-of-attorney', null, query).then(payload =>
+      canonicalResourceRows(unwrapOpsData(payload), 'powers_of_attorney').map(mapOpsPowerOfAttorney)),
+    getCustomerDocumentHistory(identity, query),
   ])
 
   return {
-    legalAcceptances: canonicalResourceRows(unwrapOpsData(acceptances), 'legal_acceptances').map(mapOpsLegalAcceptance),
-    powersOfAttorney: canonicalResourceRows(unwrapOpsData(powersOfAttorney), 'powers_of_attorney').map(mapOpsPowerOfAttorney),
-    documents,
+    legalAcceptances: acceptances.status === 'fulfilled' ? acceptances.value : [],
+    legalAcceptancesUnavailable: acceptances.status === 'rejected',
+    powersOfAttorney: powersOfAttorney.status === 'fulfilled' ? powersOfAttorney.value : [],
+    powersOfAttorneyUnavailable: powersOfAttorney.status === 'rejected',
+    ...(documentList.status === 'fulfilled' ? documentList.value : { documents: [], documentListIncomplete: true }),
   }
 }
 
 export async function getCustomerPortalOverview(
-  view?: 'contracts',
+  view?: 'contracts' | 'summary',
   session?: Awaited<ReturnType<typeof getPortalSession>>,
 ): Promise<CustomerPortalOverview> {
   const { supabase, user } = session ?? await getPortalSession()
@@ -857,11 +865,11 @@ export async function getCustomerPortalOverview(
   const [support, bundle] = await Promise.all([
     // The verified identity is already resolved. Reusing it removes a second
     // profile query from the support branch without caching customer data.
-    view === 'contracts' ? { tickets: [], error: null } : listOpsCustomerSupportCases(identity, { limit: 50 }).then(
+    view ? { tickets: [], error: null } : listOpsCustomerSupportCases(identity, { limit: 50 }).then(
       (result) => ({ tickets: result.data, error: null }),
       () => ({ tickets: [] as CustomerSupportTicket[], error: 'Supportärenden kan inte hämtas just nu.' }),
     ),
-    fetchOpsCustomerPortalBundle(identity, view),
+    fetchOpsCustomerPortalBundle(identity, view === 'contracts' ? view : undefined),
   ])
 
   if (!bundle.profile) {
@@ -869,7 +877,8 @@ export async function getCustomerPortalOverview(
   }
 
   const profile = mapOpsProfile(bundle.profile, localProfile, user.id, user.email ?? null)
-  const contracts = bundle.contracts.map(mapOpsContract)
+  const projections = customerContractProjections(bundle.contracts)
+  const contracts = bundle.contracts.map((row, index) => mapOpsContract(row, projections[index]))
   const sites = bundle.sites.map(mapOpsSite)
   const invoices = bundle.invoices.map(mapOpsInvoice)
   const documents = bundle.documents.map(mapOpsDocument)
@@ -877,20 +886,7 @@ export async function getCustomerPortalOverview(
   const powersOfAttorney = bundle.powersOfAttorney.map(mapOpsPowerOfAttorney)
   const customerStatus = mapCustomerStatus(bundle.customerStatus)
   const dataQuality = mapDataQuality(bundle.dataQuality)
-  const switchStatus =
-    mapOpsSwitchStatus(bundle.switchStatus) ??
-    (customerStatus
-      ? {
-          status: customerStatus.code,
-          next_step: customerStatus.message,
-          requested_start_date: contracts[0]?.requested_start_date ?? null,
-          confirmed_start_date: contracts[0]?.confirmed_start_date ?? null,
-          missing_fields: dataQuality?.issues ?? [],
-          grid_owner_name: sites[0]?.grid_owner_name ?? null,
-          facility_id: sites[0]?.facility_id ?? null,
-          metering_point_id: sites[0]?.metering_point_id ?? null,
-        }
-      : deriveSwitchStatus(contracts, sites))
+  const switchStatus = mapOpsSwitchStatus(bundle.switchStatus)
 
   return {
     verifiedCustomerAccess: Boolean(pick(bundle.profile, ['customer_number', 'external_customer_id', 'externalCustomerId'])),
@@ -904,7 +900,7 @@ export async function getCustomerPortalOverview(
     customerStatus,
     dataQuality,
     switchStatus,
-    meteringValues: bundle.meteringValues.map(mapOpsMeteringValue),
+    meteringValues: view ? [] : bundle.meteringValues.map(mapOpsMeteringValue),
     events: bundle.events.map(mapOpsEvent),
     tickets: support.tickets,
     supportError: support.error,
@@ -919,22 +915,51 @@ export async function getCustomerPortalOverview(
   }
 }
 
+export async function getVerifiedContractContext(reference: string, session: Awaited<ReturnType<typeof getPortalSession>>) {
+  if (!/^[A-Za-z0-9_-]{1,240}$/.test(reference)) return null
+  const overview = await getCustomerPortalOverview('contracts', session)
+  if (!overview.verifiedCustomerAccess || !overview.opsAvailable || overview.unavailableSections?.includes('contracts')) return null
+  const matches = overview.contracts.filter(contract => contract.contract_reference === reference)
+  if (matches.length !== 1) return null
+  const contract = matches[0]
+  const sites = contract.facility_reference && !overview.unavailableSections?.includes('sites')
+    ? overview.sites.filter(site => site.site_reference === contract.facility_reference) : []
+  return { contract, site: sites.length === 1 ? sites[0] : null }
+}
+
+export async function getContractDocumentHistory(reference: string) {
+  const session = await getPortalSession()
+  const context = await getVerifiedContractContext(reference, session)
+  if (!context) return null
+  const identity = await getOpsPortalIdentityForUser(session.supabase, session.user)
+  const result = await getCustomerDocumentHistory(identity, new URLSearchParams())
+  return {
+    ...context,
+    ...result,
+    documents: result.documents.filter(document => document.contract_reference === reference),
+  }
+}
+
 export async function markCustomerNotificationsRead(input: {
   notificationIds: string[]
   operationId?: string | null
-}, session?: { supabase: SupabaseClient; user: User }): Promise<{ ok: true; opsSynced: true; localSynced: boolean; queued: false }> {
+}, session?: { supabase: SupabaseClient; user: User }): Promise<{ ok: true; opsSynced: boolean; localSynced: boolean; queued: false; receipt: { readAt: string; notificationIds: string[] } }> {
   const { supabase, user } = session ?? await getPortalSession()
-  const profile = await getCustomerProfile(supabase, user.id, user)
-  const identity = portalIdentityFromProfile(user, profile)
   const ids = [...new Set(input.notificationIds.map((id) => id.trim()).filter(Boolean))]
   if (ids.length === 0) throw new Error('Minst en notis måste anges.')
   const operationId = input.operationId?.trim()
   if (!operationId) throw new Error('client_operation_id krävs för skrivoperationer.')
-  await markOpsCustomerNotificationsRead(identity, {
+  if (ids.some(isLocalCustomerMessage)) {
+    if (ids.length !== 1) throw new CustomerMessageError('Markera ett meddelande i taget.', 400, 'invalid_notification_batch')
+    const readAt = await readLocalCustomerMessage(user.id, ids[0])
+    return { ok: true, opsSynced: false, localSynced: true, queued: false, receipt: { readAt, notificationIds: ids } }
+  }
+  const profile = await getCustomerProfile(supabase, user.id, user)
+  const identity = portalIdentityFromProfile(user, profile)
+  const { readAt } = await markOpsCustomerNotificationsRead(identity, {
     notificationIds: ids,
     operationId,
   })
 
-  // The portal reads OPS notifications. Webhook projections use distinct local UUIDs.
-  return { ok: true, opsSynced: true, localSynced: false, queued: false }
+  return { ok: true, opsSynced: true, localSynced: false, queued: false, receipt: { readAt, notificationIds: ids } }
 }

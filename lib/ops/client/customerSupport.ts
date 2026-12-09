@@ -27,6 +27,10 @@ const CASES_PATH = '/api/v1/customer/support/cases'
 const PUBLIC_REFERENCE = /^[a-z][a-z0-9_]{1,31}_[A-Za-z0-9_-]{20,64}$/
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:+~-]{8,200}$/
 
+export function validSupportReference(reference: unknown): reference is string {
+  return typeof reference === 'string' && PUBLIC_REFERENCE.test(reference)
+}
+
 export type OpsCustomerSupportAttachment = components['schemas']['CustomerSupportAttachment']
 type AttachmentListResponse = paths['/api/v1/customer/support/cases/{reference}/attachments']['get']['responses']['200']['content']['application/json']
 type AttachmentResponse = paths['/api/v1/customer/support/cases/{reference}/attachments']['post']['responses']['201']['content']['application/json']
@@ -36,12 +40,13 @@ async function readSupportCasePage<T extends { data: unknown[] }>(
   reference: string,
   section: 'messages' | 'attachments',
   cursor?: string,
+  signal?: AbortSignal,
 ): Promise<T & { nextCursor?: string }> {
   if (cursor !== undefined && (!cursor.trim() || cursor.length > 2048)) {
     throw supportInputError('invalid_customer_support_query', 'cursor')
   }
   const suffix = cursor ? `?${new URLSearchParams({ cursor })}` : ''
-  const response = await opsCustomerFetchResponse(`${casePath(reference)}/${section}${suffix}`, identity)
+  const response = await opsCustomerFetchResponse(`${casePath(reference)}/${section}${suffix}`, identity, signal ? { signal } : undefined)
   return supportContinuation(response.payload as T, response.headers, cursor)
 }
 
@@ -53,8 +58,8 @@ function supportContinuation<T extends object>(payload: T, headers: Headers, cur
   return nextCursor === null ? payload : { ...payload, nextCursor }
 }
 
-export async function listOpsCustomerSupportAttachments(identity: OpsPortalIdentity, reference: string, cursor?: string) {
-  return readSupportCasePage<AttachmentListResponse>(identity, reference, 'attachments', cursor)
+export async function listOpsCustomerSupportAttachments(identity: OpsPortalIdentity, reference: string, cursor?: string, signal?: AbortSignal) {
+  return readSupportCasePage<AttachmentListResponse>(identity, reference, 'attachments', cursor, signal)
 }
 
 export async function uploadOpsCustomerSupportAttachment(identity: OpsPortalIdentity, reference: string,
@@ -69,10 +74,11 @@ export async function uploadOpsCustomerSupportAttachment(identity: OpsPortalIden
     { method: 'POST', headers, body: Buffer.from(bytes) }, 'upload') as AttachmentResponse
 }
 
-export async function downloadOpsCustomerSupportAttachment(identity: OpsPortalIdentity, reference: string, attachmentReference: string) {
+export async function downloadOpsCustomerSupportAttachment(identity: OpsPortalIdentity, reference: string, attachmentReference: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   if (!PUBLIC_REFERENCE.test(attachmentReference)) throw supportInputError('invalid_customer_support_reference', 'attachment_reference')
   return await opsCustomerFetch(`${casePath(reference)}/attachments/${encodeURIComponent(attachmentReference)}`, identity,
-    undefined, 'download') as { bytes: Uint8Array; mimeType: string }
+    signal ? { signal } : undefined, 'download') as { bytes: Uint8Array; mimeType: string }
 }
 
 function supportInputError(code: string, field: string): OpsError {
@@ -94,7 +100,7 @@ function requireClosedObject(value: unknown, allowed: readonly string[], code: s
 }
 
 function casePath(reference: string): string {
-  if (typeof reference !== 'string' || !PUBLIC_REFERENCE.test(reference)) {
+  if (!validSupportReference(reference)) {
     throw supportInputError('invalid_customer_support_reference', 'case_reference')
   }
   return `${CASES_PATH}/${encodeURIComponent(reference)}`
@@ -111,6 +117,7 @@ function writeHeaders(idempotencyKey: string): Headers {
 export async function listOpsCustomerSupportCases(
   identity: OpsPortalIdentity,
   query: OpsCustomerSupportCaseListQuery = {},
+  signal?: AbortSignal,
 ): Promise<OpsCustomerSupportCaseListResponse> {
   requireClosedObject(query, ['limit', 'cursor'], 'invalid_customer_support_query')
   const search = new URLSearchParams()
@@ -125,23 +132,29 @@ export async function listOpsCustomerSupportCases(
     search.set('cursor', query.cursor)
   }
   const suffix = search.size ? `?${search}` : ''
-  return await opsCustomerFetch(`${CASES_PATH}${suffix}`, identity) as OpsCustomerSupportCaseListResponse
+  return await opsCustomerFetch(`${CASES_PATH}${suffix}`, identity, signal ? { signal } : undefined) as OpsCustomerSupportCaseListResponse
 }
 
 export async function fetchOpsCustomerSupportCase(
   identity: OpsPortalIdentity,
   caseReference: string,
+  signal?: AbortSignal,
 ): Promise<OpsCustomerSupportCaseDetailResponse & { nextCursor?: string }> {
-  const response = await opsCustomerFetchResponse(casePath(caseReference), identity)
-  return supportContinuation(response.payload as OpsCustomerSupportCaseDetailResponse, response.headers)
+  const response = await opsCustomerFetchResponse(casePath(caseReference), identity, signal ? { signal } : undefined)
+  const payload = response.payload as OpsCustomerSupportCaseDetailResponse
+  if (payload?.data?.case_reference !== caseReference) {
+    throw new OpsError('Kundärendets referens kunde inte verifieras.', 502, { code: 'support_case_reference_mismatch' })
+  }
+  return supportContinuation(payload, response.headers)
 }
 
 export async function listOpsCustomerSupportMessages(
   identity: OpsPortalIdentity,
   caseReference: string,
   cursor?: string,
+  signal?: AbortSignal,
 ) {
-  return readSupportCasePage<OpsCustomerSupportMessageListResponse>(identity, caseReference, 'messages', cursor)
+  return readSupportCasePage<OpsCustomerSupportMessageListResponse>(identity, caseReference, 'messages', cursor, signal)
 }
 
 /** Reuse the same key for retries of the same submitted operation. */

@@ -23,6 +23,8 @@ export type CustomerProfile = {
 export type CustomerPortalContract = {
   id: string
   contract_reference: string
+  facility_reference?: string | null
+  lifecycle?: 'current' | 'upcoming' | 'ended' | 'unconfirmed'
   agreement_id: string | null
   contract_slug: string | null
   contract_name: string | null
@@ -70,7 +72,7 @@ export type CustomerInvoice = {
   invoice_number: string | null
   provider_key: string | null
   external_invoice_ref: string | null
-  currency_code: string
+  currency_code: string | null
   invoice_period_start: string | null
   invoice_period_end: string | null
   issued_at: string | null
@@ -121,8 +123,9 @@ export type CustomerNotification = {
   title: string
   body: string
   is_read: boolean
+  read_status?: 'read' | 'unread' | null
   read_at: string | null
-  created_at: string
+  created_at: string | null
   related_entity_type?: string | null
   related_entity_id?: string | null
   link_href?: string | null
@@ -180,10 +183,11 @@ export type CustomerDataQuality = {
 }
 
 export type CustomerSwitchStatus = {
-  status: string | null
+  status: string
   next_step: string | null
   requested_start_date: string | null
   confirmed_start_date: string | null
+  actual_start_date: string | null
   missing_fields: string[]
   grid_owner_name: string | null
   facility_id: string | null

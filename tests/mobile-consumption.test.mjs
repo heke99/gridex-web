@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {consumptionSelection,projectConsumption,createConsumptionHandler,DAILY_CONSUMPTION_MEDIA_TYPE} from '../packages/customer-backend/consumption.mjs';
+import {consumptionSelection,projectConsumption,createConsumptionHandler,DAILY_CONSUMPTION_MEDIA_TYPE,summarizeDailyConsumption} from '../packages/customer-backend/consumption.mjs';
 import {createCustomerBackend} from '../packages/customer-backend/handler.mjs';
 const time=day=>`2026-11-${String(day).padStart(2,'0')}T00:00:00.000Z`;
 const selection={facility:'facility_one',from:time(1),to:time(8)};
@@ -74,7 +74,23 @@ test('daily response preserves Stockholm DST days, delivery rights and partial c
   assert.deepEqual(JSON.parse(compactText).data.consumption, {
    facility, from, to, totalKwh: intervals.totalKwh, complete: false,
    days: [{ date, kwh: hours - 2, intervals: hours - 2 }],
+   coverage: [{ date, state: 'partial', expectedMs: (hours - 1) * 3600000, observedMs: (hours - 2) * 3600000 }],
   });
   console.log(`${hours}h Stockholm day: ${Buffer.byteLength(legacyText)} → ${Buffer.byteLength(compactText)} bytes`);
  }
+});
+
+test('coverage separates an empty delivery day, days outside delivery and complete measured zero on a 25-hour date', () => {
+ const facility='owned-site';
+ const from='2026-10-23T22:00:00.000Z', to='2026-10-26T23:00:00.000Z';
+ const firstDelivery='2026-10-24T22:00:00.000Z', afterChange='2026-10-25T23:00:00.000Z';
+ const deliveryWindows=[{facility, from:firstDelivery, to}];
+ const projected=projectConsumption({deliveryWindows, complete:true, items:[{
+  facility, reference:'measured-zero', from:firstDelivery, to:afterChange, kwh:0,
+ }]},{facility,from,to});
+ const overview=summarizeDailyConsumption(projected,deliveryWindows);
+ assert.deepEqual(overview.days,[{date:'2026-10-25',kwh:0,intervals:1}]);
+ assert.deepEqual(overview.coverage.map(row=>[row.date,row.state,row.expectedMs / 3600000]), [
+  ['2026-10-24','outside_delivery',0],['2026-10-25','full',25],['2026-10-26','missing',24],
+ ]);
 });

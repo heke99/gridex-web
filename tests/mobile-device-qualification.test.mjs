@@ -7,6 +7,22 @@ import {execFileSync,spawnSync,fork} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 const cryptoScript=new URL('../scripts/mobile-integration/device-fixture.mjs',import.meta.url).pathname;
+test('iOS terminal evidence binds both source revisions and the applicable API contracts',async()=>{
+ const {assertIosTerminal}=await import('../scripts/mobile-integration/ios-terminal.mjs');
+ const directory=mkdtempSync(join(tmpdir(),'gridex-ios-terminal-'));
+ const script=new URL('../scripts/mobile-integration/ios-terminal.mjs',import.meta.url).pathname;
+ const env={...process.env,QUALIFICATION_WEB_COMMIT:'a'.repeat(40),GRIDEX_OPS_COMMIT:'b'.repeat(40),IOS_RESULT:'success',CLEANUP_RESULT:'0'};
+ try{
+  for(const kind of ['customer','consumption']){
+   const proof=join(directory,kind+'.json');
+   execFileSync(process.execPath,[script,'record',kind,proof],{env});
+   const receipt=JSON.parse(readFileSync(proof,'utf8'));
+   assertIosTerminal(receipt,kind,env);
+   for(const patch of [{webCommit:'c'.repeat(40)},{opsCommit:'c'.repeat(40)},{contractVersion:'old'},{status:'failure'},
+     ...(kind==='consumption'?[{cleanupVerified:false},{consumptionVersion:'old'}]:[])])assert.throws(()=>assertIosTerminal({...receipt,...patch},kind,env));
+  }
+ }finally{rmSync(directory,{recursive:true,force:true});}
+});
 test('document control restores the original URL when the gateway predates the tunnel environment',async()=>{
  const directory=mkdtempSync(join(tmpdir(),'gridex-document-control-'));mkdirSync(join(directory,'mobile-fixtures'));
  const reference='document_'+'d'.repeat(32),title='SYNTHETIC_B_DOCUMENT',company='SYNTHETIC_COMPANY';
@@ -70,6 +86,8 @@ test('sibling-job identities are source-bound and authenticated-encrypted; privi
   assert.ok(!text.includes('SYNTHETIC_TEST_ONLY'));assert.ok(!text.includes('PRIVILEGED_SERVICE_CREDENTIAL'));
   run('decrypt',sealed,join(dir,'device.env'));
   const result=readFileSync(join(dir,'device.env'),'utf8');assert.ok(result.includes('SYNTHETIC_TEST_ONLY'));assert.ok(!result.includes('PRIVILEGED_SERVICE_CREDENTIAL'));assert.ok(!result.includes('internal-company'));
+  const changedOps=spawnSync(process.execPath,[cryptoScript,'decrypt',sealed,join(dir,'foreign.env')],{env:{...env,GRIDEX_OPS_COMMIT:'other-ops'},stdio:'ignore'});
+  assert.notEqual(changedOps.status,0);assert.equal(existsSync(join(dir,'foreign.env')),false);
   const data=JSON.parse(text);data.ciphertext=Buffer.from('tampered').toString('base64');writeFileSync(sealed,JSON.stringify(data));
   const bad=spawnSync(process.execPath,[cryptoScript,'decrypt',sealed,join(dir,'bad.env')],{env,stdio:'ignore'});assert.notEqual(bad.status,0);assert.equal(existsSync(join(dir,'bad.env')),false);
  }finally{rmSync(dir,{recursive:true,force:true});}

@@ -130,12 +130,6 @@ export function estimateAnnualConsumptionKwh(input: WebsiteConsumptionEstimateIn
 
   for (const extra of new Set(input.extras ?? [])) estimate += EXTRA_KWH[extra]
 
-  // Solar production affects purchased grid electricity rather than the home's gross use.
-  // Keep the estimate conservative and never reduce it by more than 3,500 kWh/year.
-  if ((input.extras ?? []).includes('solar_panels')) {
-    estimate -= Math.min(3_500, estimate * 0.18)
-  }
-
   return Math.max(500, Math.round(estimate / 100) * 100)
 }
 

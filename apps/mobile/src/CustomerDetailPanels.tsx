@@ -2,8 +2,8 @@ import { formatCustomerDate } from '../../../packages/mobile-foundation/src/cust
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { MobileTheme } from '../../../packages/mobile-foundation/src/brand';
-import type { InvoiceDetail, SupportDetail } from '../../../packages/mobile-foundation/src/customerDetails';
-const amount = (value: number | null, currency: string | null) => value === null ? 'Uppgift saknas' : `${value.toLocaleString('sv-SE', { maximumFractionDigits: 2 })} ${currency ?? '(valuta saknas)'}`;
+import { customerInvoiceStatusLabel, type InvoiceDetail, type SupportDetail } from '../../../packages/mobile-foundation/src/customerDetails';
+const amount = (value: number | null, currency: string | null, maximumFractionDigits = 2) => value === null ? 'Uppgift saknas' : `${value.toLocaleString('sv-SE', { maximumFractionDigits })} ${currency ?? '(valuta saknas)'}`;
 
 export function InvoicePanel({ invoice, theme: t, busy, openDocument, back }: { invoice: InvoiceDetail; theme: MobileTheme; busy: boolean; openDocument: (reference: string) => void; back: () => void }) {
   const text = { color: t.text }; const muted = { color: t.muted };
@@ -12,17 +12,19 @@ export function InvoicePanel({ invoice, theme: t, busy, openDocument, back }: { 
     <Pressable accessibilityRole="button" disabled={busy} onPress={back} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: t.accent }}>← Alla fakturor</Text></Pressable>
     <Text accessibilityRole="header" style={[text, { fontSize: 22 }]}>Faktura {invoice.number ?? invoice.reference}</Text>
     <Text style={text}>Totalt inklusive moms: {amount(invoice.amount, invoice.currency)}</Text>
-    <Text style={muted}>Status: {invoice.status ?? 'Uppgift saknas'}</Text>
-    <Text style={muted}>Förfallodag: {invoice.dueDate ?? 'Uppgift saknas'}</Text>
+    {invoice.amountExVat != null && <Text style={muted}>Totalt exklusive moms: {amount(invoice.amountExVat, invoice.currency)}</Text>}
+    {invoice.vatAmount != null && <Text style={muted}>Moms: {amount(invoice.vatAmount, invoice.currency)}</Text>}
+    <Text style={muted}>Status: {customerInvoiceStatusLabel(invoice.status)}</Text>
+    <Text style={muted}>Förfallodag: {formatCustomerDate(invoice.dueDate)}</Text>
     {paidDate !== '—' ? <Text style={muted}>Betalningsdatum: {paidDate}</Text> : null}
-    <Text style={muted}>Fakturadatum: {invoice.issuedAt ?? 'Uppgift saknas'}</Text>
-    <Text style={muted}>Period: {invoice.periodStart ?? '—'} – {invoice.periodEnd ?? '—'}</Text>
+    <Text style={muted}>Fakturadatum: {formatCustomerDate(invoice.issuedAt)}</Text>
+    <Text style={muted}>Period: {formatCustomerDate(invoice.periodStart)} – {formatCustomerDate(invoice.periodEnd)}</Text>
     <Text accessibilityRole="header" style={[text, { fontSize: 18 }]}>Fakturarader</Text>
     {invoice.lines.length === 0 && <Text style={muted}>Inga fakturarader finns att visa.</Text>}
     {invoice.lines.map(line => <View key={line.reference} style={{ gap: 5, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.muted }}>
       <Text style={[text, { fontWeight: '600' }]}>{line.description ?? 'Fakturarad'}</Text>
       <Text style={muted}>Antal: {line.quantity ?? 'Uppgift saknas'}</Text>
-      <Text style={muted}>À-pris: {amount(line.unitPrice, invoice.currency)}</Text>
+      <Text style={muted}>À-pris: {amount(line.unitPrice, invoice.currency, 6)}</Text>
       <Text style={muted}>Exklusive moms: {amount(line.amountExVat, invoice.currency)}</Text>
       <Text style={muted}>Moms: {amount(line.vatAmount, invoice.currency)}</Text>
       <Text style={text}>Inklusive moms: {amount(line.amountIncVat, invoice.currency)}</Text>

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
+import { isAuthServiceUnavailable } from '@/lib/supabase/authAvailability'
 
 const PRODUCTION_HOST = 'gridex.se'
 const WWW_HOST = 'www.gridex.se'
@@ -36,8 +37,17 @@ function withPreviewNoindex(req: NextRequest, res: NextResponse) {
 function buildLoginRedirect(req: NextRequest): NextResponse {
   const loginUrl = req.nextUrl.clone()
   loginUrl.pathname = '/login'
+  loginUrl.search = ''
   loginUrl.searchParams.set('next', req.nextUrl.pathname + req.nextUrl.search)
   return withPreviewNoindex(req, NextResponse.redirect(loginUrl))
+}
+
+function authUnavailableResponse(req: NextRequest): NextResponse {
+  const page = '<!doctype html><html lang="sv"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gridex · Inloggningen kan inte verifieras</title><main><h1>Inloggningen kan inte verifieras just nu</h1><p>Försök igen om en stund.</p><a href="">Försök igen</a></main></html>'
+  return withPreviewNoindex(req, new NextResponse(req.method === 'HEAD' ? null : page, {
+    status: 503,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' },
+  }))
 }
 
 export async function proxy(req: NextRequest) {
@@ -69,7 +79,8 @@ export async function proxy(req: NextRequest) {
     },
   })
 
-  const { data } = await supabase.auth.getUser()
+  const { data, error } = await supabase.auth.getUser()
+  if (isAuthServiceUnavailable(error)) return authUnavailableResponse(req)
   const user = data.user
 
   // Dashboard kräver bara session.

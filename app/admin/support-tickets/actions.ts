@@ -3,11 +3,6 @@
 import { revalidatePath } from 'next/cache'
 import { createSupabaseServerActionClient } from '@/lib/supabase/server'
 
-type TicketLookupRow = {
-  id: string
-  status: string
-}
-
 const ALLOWED_STATUSES = new Set([
   'open',
   'waiting_on_internal',
@@ -115,60 +110,18 @@ export async function updateSupportTicketStatusAction(formData: FormData) {
   revalidatePath('/admin/support-tickets')
 }
 
-export async function replyToSupportTicketAction(formData: FormData) {
-  const { supabase, user } = await assertSupportManagePermission()
+export async function saveLocalSupportNote(formData: FormData): Promise<'saved' | 'invalid' | 'conflict' | 'missing' | 'unavailable'> {
+  const { supabase } = await assertSupportManagePermission()
+  const ticketId = pick(formData, 'ticket_id'), operation = pick(formData, 'operation'), body = pick(formData, 'body')
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+  if (!uuid.test(ticketId) || !uuid.test(operation) || !body || body.length > 4000) return 'invalid'
 
-  const ticketId = pick(formData, 'ticket_id')
-  const body = pick(formData, 'body')
-
-  if (!ticketId || !body) {
-    throw new Error('Missing ticket_id or body')
-  }
-
-  const { data: ticket, error: ticketError } = await supabase
-    .from('customer_support_tickets')
-    .select('id,status')
-    .eq('id', ticketId)
-    .maybeSingle<TicketLookupRow>()
-
-  if (ticketError) {
-    throw new Error(ticketError.message)
-  }
-
-  if (!ticket) {
-    throw new Error('Ticket not found')
-  }
-
-  const { error: messageError } = await supabase
-    .from('customer_support_messages')
-    .insert({
-      ticket_id: ticketId,
-      sender_user_id: user.id,
-      sender_type: 'agent',
-      body,
-    })
-
-  if (messageError) {
-    throw new Error(messageError.message)
-  }
-
-  const nextStatus =
-    ticket.status === 'resolved' || ticket.status === 'closed'
-      ? 'resolved'
-      : 'waiting_on_customer'
-
-  const { error: updateError } = await supabase
-    .from('customer_support_tickets')
-    .update({
-      assigned_user_id: user.id,
-      status: nextStatus,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', ticketId)
-
-  if (updateError) {
-    throw new Error(updateError.message)
-  }
-
+  const { data, error } = await supabase.rpc('gridex_save_local_support_note', {
+    p_ticket: ticketId, p_operation: operation, p_body: body,
+  })
+  if (error) return error.code === '23505' ? 'conflict' : 'unavailable'
+  if (data === null) return 'missing'
+  if (data !== operation) return 'unavailable'
   revalidatePath('/admin/support-tickets')
+  return 'saved'
 }

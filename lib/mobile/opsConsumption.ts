@@ -1,5 +1,8 @@
-import { MAX_CONSUMPTION_ITEMS, consumptionSelection, type ConsumptionSelection } from '@/packages/customer-backend/consumption.mjs';
-import type { OpsPortalIdentity } from '@/lib/ops/client/portal';
+import { MAX_CONSUMPTION_ITEMS, MAX_DAILY_CONSUMPTION_ITEMS, consumptionSelection, createConsumptionHandler, type ConsumptionAuthentication, type ConsumptionSelection } from '@/packages/customer-backend/consumption.mjs';
+import { opsCustomerFetch, type OpsPortalIdentity } from '@/lib/ops/client';
+import { isOpsError, OpsError, opsRetryAfterHeaders } from '@/lib/ops/errors';
+import { stockholmCalendarDate, stockholmDayBounds } from '@/lib/website/businessDate';
+import { portalBindingProblem } from '@/lib/customerPortal/identityReferences';
 
 type Row = Record<string, unknown>;
 export type ScopedRead = (path: string, identity: OpsPortalIdentity, signal: AbortSignal) => Promise<unknown>;
@@ -20,19 +23,46 @@ function nextPage(value: unknown): string | null {
   if (typeof p.has_more !== 'boolean' || (p.next_cursor !== null && (typeof p.next_cursor !== 'string' || !p.next_cursor || p.next_cursor.length>2048)) || p.has_more && !p.next_cursor || !p.has_more && p.next_cursor!==null) throw new Error('Unverified OPS pagination');
   return p.has_more ? p.next_cursor as string : null;
 }
+function snapshotRevision(payload: Row): string | null {
+  const revision = record(payload.meta).snapshot_revision;
+  return typeof revision === 'string' && /^[\x21-\x7e]{1,240}$/.test(revision) ? revision : null;
+}
+function inconsistentSnapshot(): never {
+  throw new OpsError('Förbrukningens underlag kunde inte läsas som en sammanhängande revision.', 503, {
+    code: 'consumption_snapshot_unverified', retryable: true,
+  });
+}
 type Instant = ReturnType<typeof instant>;
 type Window = { point: string; from: Instant; to: Instant };
+type Reading = {reference: string; facility: string; from: string; to: string; kwh: number; series: string};
+type Segment = { from: number; to: number };
+const dayMs = 86_400_000;
 const openWindowEnd = instant('9999-12-31T00:00:00.000Z');
+
+function consumptionSegments(start: number, end: number, enabled: boolean): Segment[] {
+  if (!enabled || end - start <= 8 * dayMs) return [{ from: start, to: end }];
+  const segments: Segment[] = [];
+  for (let from = start; from < end;) {
+    const firstDay = stockholmCalendarDate(new Date(from));
+    const nextWeek = new Date(Date.parse(firstDay) + 7 * dayMs).toISOString().slice(0, 10);
+    const to = Math.min(end, stockholmDayBounds(nextWeek).start);
+    segments.push({ from, to });
+    from = to;
+  }
+  return segments;
+}
+
 /** Independent customer-consumption-v1 supplement; never inferred from the legacy DTO.
  * Legacy/missing/incomplete proof must stop BEFORE metering reads. No DB access. */
-export async function loadOpsConsumption(identity: OpsPortalIdentity, request: ConsumptionSelection, read: ScopedRead, requestSignal?: AbortSignal) {
+export async function loadOpsConsumption(identity: OpsPortalIdentity, request: ConsumptionSelection, read: ScopedRead, requestSignal?: AbortSignal, { daily = false } = {}) {
   const selection = consumptionSelection(request);
   const start = Date.parse(selection.from), end = Date.parse(selection.to);
   if (!identity || typeof identity.userId!=='string' || !identity.userId) throw new Error('Verified binding required');
   const binding = Object.freeze({userId:identity.userId,customerNumber:identity.customerNumber,externalCustomerId:identity.externalCustomerId});
   const deadline = Date.now() + 15_000;
   const timeout = AbortSignal.timeout(15_000);
-  const signal = requestSignal ? AbortSignal.any([requestSignal, timeout]) : timeout;
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, timeout, ...(requestSignal ? [requestSignal] : [])]);
   const fetchPage = async (resource: 'sites' | 'metering-values', query: URLSearchParams) => {
     signal.throwIfAborted();
     if (Date.now() >= deadline) throw new Error('Consumption deadline exceeded');
@@ -43,6 +73,8 @@ export async function loadOpsConsumption(identity: OpsPortalIdentity, request: C
     return record(value);
   };
   let selected: Row | null = null; let windows: Window[] = [];
+  let deliveryRevision: string | null = null;
+  let supportsTimeSegments = false;
   const points = new Map<string,string>(); const facilities = new Set<string>(); const siteCursors = new Set<string>();
   let cursor: string | null = null;
   for (let index=0;index<10;index++) {
@@ -56,7 +88,11 @@ export async function loadOpsConsumption(identity: OpsPortalIdentity, request: C
     for(const value of data.metering_points){const point=record(value);if(!ref(point.metering_point_reference)||!ref(point.facility_reference)||!pageFacilities.has(point.facility_reference)||points.has(point.metering_point_reference))throw new Error('Ambiguous meter scope');points.set(point.metering_point_reference,point.facility_reference);}
     for(const value of access.windows){const w=record(value);if(!ref(w.facility_reference)||!pageFacilities.has(w.facility_reference)||!ref(w.metering_point_reference)||points.get(w.metering_point_reference)!==w.facility_reference)throw new Error('Foreign delivery window');const from=instant(w.from),to=w.to===null?openWindowEnd:instant(w.to);if(from.timestamp>=to.timestamp)throw new Error('Invalid delivery range');if(w.facility_reference===selection.facility)windows.push({point:w.metering_point_reference,from,to});}
     cursor=nextPage(record(payload.page).sites);
-    if(selected)break;
+    if(selected){
+      deliveryRevision = snapshotRevision(payload);
+      supportsTimeSegments = Boolean(deliveryRevision && record(payload.meta).metering_range_basis === 'period_start');
+      break;
+    }
     if(!cursor)break;
     if(siteCursors.has(cursor)||index===9)throw new Error('Incomplete facility scan');siteCursors.add(cursor);
   }
@@ -65,25 +101,90 @@ export async function loadOpsConsumption(identity: OpsPortalIdentity, request: C
   windows=windows.filter(w=>points.get(w.point)===selection.facility);
   const providerWindows=windows.map(w=>({facility:selection.facility,series:w.point,from:w.from.iso,to:w.to.iso}));
   if(!windows.some(w=>w.from.timestamp<end&&w.to.timestamp>start))return {deliveryWindows:providerWindows,items:[],complete:true};
-  const items: Array<{reference:string;facility:string;from:string;to:string;kwh:number;series:string}> = [];
-  const seen=new Set<string>(); const cursors=new Set<string>(); cursor=null;let complete=false;
+  const segments = consumptionSegments(start, end, daily && supportsTimeSegments);
+  const segmented = segments.length > 1;
+  const seen = new Set<string>();
   const pageSize = 100;
-  const duration = end - start;
-  // Two quarter-hour meters produce up to 192 rows per day.
-  const pageBudget = duration > 20 * 86400000 ? MAX_CONSUMPTION_ITEMS / pageSize : 40;
-  for(let index=0;index<pageBudget;index++){
-    const query=new URLSearchParams({limit:String(pageSize),from:selection.from,to:selection.to,facility_id:selected.facility_id as string});if(cursor)query.set('cursor',cursor);
-    const payload=await fetchPage('metering-values',query);
-    if(!Array.isArray(payload.data)||payload.data.length>pageSize)throw new Error('Invalid metering page');
-    for(const value of payload.data){const row=record(value);if(!ref(row.metering_value_reference)||seen.has(row.metering_value_reference)||!ref(row.metering_point_reference)||points.get(row.metering_point_reference)!==selection.facility)throw new Error('Foreign or duplicate metering row');seen.add(row.metering_value_reference);
-      if(!['current','replaced','superseded','void'].includes(String(row.revision_status)))throw new Error('Revision authority unavailable');
-      if(row.revision_status!=='current')continue;
-      if(row.direction!=='consumption'||row.unit!=='kWh'||row.status!=='stored'||typeof row.quantity_kwh!=='number'||!Number.isFinite(row.quantity_kwh)||row.quantity_kwh<0)throw new Error('Unsupported metering quantity');
-      const from=instant(row.period_start),to=instant(row.period_end);if(from.timestamp>=to.timestamp)throw new Error('Invalid metering range');
-      if(!windows.some(w=>w.point===row.metering_point_reference&&from.timestamp>=w.from.timestamp&&to.timestamp<=w.to.timestamp))continue;
-      items.push({reference:row.metering_value_reference,facility:selection.facility,series:row.metering_point_reference,from:from.iso,to:to.iso,kwh:row.quantity_kwh});
+  // A daily response emits summaries. Raw callers keep the established row cap.
+  const itemBudget = daily ? MAX_DAILY_CONSUMPTION_ITEMS : MAX_CONSUMPTION_ITEMS;
+  const pageBudget = segmented ? Math.floor(itemBudget / (pageSize * segments.length)) : end - start > 20 * dayMs ? itemBudget / pageSize : 40;
+  const facilityId = selected.facility_id as string;
+
+  async function readSegment(segment: Segment) {
+    const items: Reading[] = [];
+    const from = new Date(segment.from).toISOString(), to = new Date(segment.to).toISOString();
+    const cursors = new Set<string>();
+    let cursor: string | null = null;
+    // A segment starting in a delivery gap can be skipped only if it has no permitted starts.
+    if (!windows.some(window => window.from.timestamp < segment.to && window.to.timestamp > segment.from)) {
+      return { items, from, to, complete: true };
     }
-    cursor=nextPage(payload.page);if(!cursor){complete=true;break;}if(cursors.has(cursor))throw new Error('Meter cursor loop');cursors.add(cursor);
+    for (let index = 0; index < pageBudget; index++) {
+      const query = new URLSearchParams({ limit: String(pageSize), from, to, facility_id: facilityId });
+      if (cursor) query.set('cursor', cursor);
+      const payload = await fetchPage('metering-values', query);
+      const next = nextPage(payload.page);
+      const revision = snapshotRevision(payload);
+      if ((segmented || cursor || next) && (!deliveryRevision || revision !== deliveryRevision)) inconsistentSnapshot();
+      if (deliveryRevision && revision && revision !== deliveryRevision) inconsistentSnapshot();
+      if (!Array.isArray(payload.data) || payload.data.length > pageSize) throw new Error('Invalid metering page');
+      for (const value of payload.data) {
+        const row = record(value);
+        if (!ref(row.metering_value_reference) || seen.has(row.metering_value_reference) || !ref(row.metering_point_reference) || points.get(row.metering_point_reference) !== selection.facility) throw new Error('Foreign or duplicate metering row');
+        seen.add(row.metering_value_reference);
+        if (!['current', 'replaced', 'superseded', 'void'].includes(String(row.revision_status))) throw new Error('Revision authority unavailable');
+        if (row.revision_status !== 'current') continue;
+        if (row.direction !== 'consumption' || row.unit !== 'kWh' || row.status !== 'stored' || typeof row.quantity_kwh !== 'number' || !Number.isFinite(row.quantity_kwh) || row.quantity_kwh < 0) throw new Error('Unsupported metering quantity');
+        const intervalFrom = instant(row.period_start), intervalTo = instant(row.period_end);
+        if (intervalFrom.timestamp >= intervalTo.timestamp) throw new Error('Invalid metering range');
+        if (segmented && (intervalFrom.timestamp < segment.from || intervalFrom.timestamp >= segment.to)) inconsistentSnapshot();
+        if (!windows.some(w => w.point === row.metering_point_reference && intervalFrom.timestamp >= w.from.timestamp && intervalTo.timestamp <= w.to.timestamp)) continue;
+        items.push({ reference: row.metering_value_reference, facility: selection.facility, series: row.metering_point_reference, from: intervalFrom.iso, to: intervalTo.iso, kwh: row.quantity_kwh });
+      }
+      if (!next) return { items, from, to, complete: true };
+      if (cursors.has(next)) throw new Error('Meter cursor loop');
+      cursors.add(next);
+      cursor = next;
+    }
+    return { items, from, to, complete: false };
   }
-  return { deliveryWindows: providerWindows, items, complete };
+
+  const results: Awaited<ReturnType<typeof readSegment>>[] = [];
+  try {
+    for (let offset = 0; offset < segments.length; offset += 2) {
+      results.push(...await Promise.all(segments.slice(offset, offset + 2).map(readSegment)));
+    }
+  } catch (error) {
+    stop.abort();
+    throw error;
+  }
+  return { deliveryWindows: providerWindows, items: results.flatMap(segment => segment.items),
+    complete: results.every(segment => segment.complete),
+    ...(segmented ? { segments: results.map(({ from, to, complete }) => ({ from, to, complete })) } : {}) };
+}
+
+export function createOpsConsumptionHandler(authentication: ConsumptionAuthentication & { enabled?: () => boolean }) {
+  return createConsumptionHandler({
+    ...authentication,
+    load: (binding, selection, requestSignal, options) => loadOpsConsumption(binding as OpsPortalIdentity, selection,
+      (path, identity, signal) => opsCustomerFetch(path, identity, { signal }), requestSignal, options),
+    mapFailure: error => {
+      if (isOpsError(error)) {
+        const binding = portalBindingProblem(error.code);
+        if (binding) return { status: 409, ...binding };
+        if (error.code === 'consumption_snapshot_unverified') return { status: 503, code: error.code,
+          message: 'Kundsystemet kunde inte bekräfta samma mätunderlag för hela läsningen. Försök igen.' };
+        if (error.status === 429) return { status: 429, code: 'consumption_rate_limited',
+          message: 'Kundsystemet begränsar antalet förfrågningar.', headers: opsRetryAfterHeaders(error) };
+        if (error.status === 403) return { status: 503, code: 'consumption_access_unverified',
+          message: 'Åtkomsten till anläggningen kunde inte bekräftas.' };
+        if (error.status >= 500) return { status: 503, code: 'consumption_temporarily_unavailable',
+          message: 'Kundsystemet är tillfälligt otillgängligt.', headers: opsRetryAfterHeaders(error) };
+      }
+      if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) return {
+        status: 503, code: 'consumption_temporarily_unavailable', message: 'Kundsystemet svarade inte i tid.',
+      };
+      return null;
+    },
+  });
 }

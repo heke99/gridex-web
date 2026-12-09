@@ -17,6 +17,7 @@ import {
   validateWebsitePricingQuote,
   type WebsitePricingQuote,
 } from '@/lib/website/pricingQuote'
+import { verifiedPriceOptionTerms } from '@/lib/website/priceOptionTerms'
 import { markWebsitePricingSnapshotValidated } from '@/lib/website/pricingSnapshotStore'
 
 export type CanonicalQuoteValidationInput = {
@@ -195,6 +196,14 @@ export async function validateCanonicalWebsiteQuote(
   if (!local.ok) return { ok: false, reason: local.reason }
 
   const displayedQuote = local.quote
+  // Newly issued quotes carry the verified terms of their own publication.
+  // Legacy quotes lack that evidence and cannot proceed through a known conflict.
+  if (!displayedQuote.price_option_terms) {
+    const option = input.contract.price_options?.find(item => item.price_option_reference === displayedQuote.price_option_reference)
+    if (option && !verifiedPriceOptionTerms(input.contract, option)) {
+      return { ok: false, reason: 'price_option_terms_unverified' }
+    }
+  }
   if (displayedQuote.resolution_id !== tokenArea.payload.resolution_id) {
     return { ok: false, reason: 'quote_resolution_mismatch' }
   }

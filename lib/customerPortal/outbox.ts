@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { syncFacilityData } from '@/lib/customerPortal/writeValidation'
+import { moveOutProviderOutcome, type MoveOutReceipt } from '@/lib/customerPortal/writeResponse'
+import { portalCustomerReferences } from '@/lib/customerPortal/identityReferences'
+import { OpsError } from '@/lib/ops/errors'
 import {
   isOpsError,
   markOpsCustomerNotificationsRead,
@@ -16,6 +19,7 @@ export type PortalOutboxOperation =
   | 'customer_event'
   | 'notification_read'
   | 'profile_update'
+  | 'profile_projection'
   | 'customer_sync'
   | 'customer_portal_sync'
   | 'move_out'
@@ -102,8 +106,8 @@ export async function enqueuePortalWrite(input: {
   idempotencyKey: string
   identity: OpsPortalIdentity
   payload: Record<string, unknown>
-}): Promise<void> {
-  const supabase = serviceClient()
+  notBefore?: string
+}, supabase: SupabaseClient = serviceClient()): Promise<void> {
   const row = {
     user_id: input.userId,
     operation_type: input.operationType,
@@ -112,7 +116,7 @@ export async function enqueuePortalWrite(input: {
     payload: input.payload,
     payload_hash: operationHash({ identity: input.identity, payload: input.payload }),
     status: 'pending',
-    next_attempt_at: new Date().toISOString(),
+    next_attempt_at: input.notBefore ?? new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }
   const { error } = await supabase.from('customer_portal_write_outbox').insert(row)
@@ -134,7 +138,7 @@ export async function enqueuePortalWrite(input: {
   if (!sameOperation) throw new PortalOutboxConflictError()
 }
 
-async function dispatch(row: OutboxRow, supabase: ReturnType<typeof serviceClient>): Promise<string | void> {
+async function dispatch(row: OutboxRow, supabase: ReturnType<typeof serviceClient>): Promise<string | MoveOutReceipt | void> {
   if (row.operation_type === 'privacy_request') {
     const { dispatchPrivacyRequest } = await import('./privacyDispatch')
     return dispatchPrivacyRequest(row, supabase)
@@ -173,8 +177,17 @@ async function dispatch(row: OutboxRow, supabase: ReturnType<typeof serviceClien
     return
   }
 
+  if (row.operation_type === 'profile_projection') {
+    if (row.identity.userId !== row.user_id) throw new OpsError('Kundkopplingen för profilsynk är ogiltig.', 409, {
+      code: 'profile_projection_identity_conflict', retryable: false,
+    })
+    const { repairCustomerProfileProjection } = await import('./profileProjection')
+    await repairCustomerProfileProjection({ identity: row.identity, fields: row.payload.fields })
+    return
+  }
+
   if (row.operation_type === 'customer_sync' || row.operation_type === 'facility_data_update') {
-    await submitOpsCustomerSync({
+    const result = await submitOpsCustomerSync({
       identity: row.identity,
       idempotencyKey: operationId,
       powerOfAttorney: recordPayload(row.payload.power_of_attorney),
@@ -184,6 +197,9 @@ async function dispatch(row: OutboxRow, supabase: ReturnType<typeof serviceClien
       profile: recordPayload(row.payload.profile),
       metadata: recordPayload(row.payload.metadata) ?? { source: 'gridex_web_customer_sync_outbox' },
     })
+    if (row.payload._consent_receipt_version === 1 && (!result.ok || result.status !== 'accepted')) {
+      throw new OpsError('Fullmaktens kvitto inväntar bekräftelse.', 503, { code: 'consent_receipt_pending' })
+    }
     return
   }
 
@@ -202,13 +218,33 @@ async function dispatch(row: OutboxRow, supabase: ReturnType<typeof serviceClien
   if (row.operation_type === 'move_out') {
     const moveOut = recordPayload(row.payload.move_out)
     if (!moveOut) throw new Error('Queued move-out has no valid payload.')
-    await submitOpsCustomerMoveOut({
+    if (row.identity.userId !== row.user_id) throw new OpsError('Kundkopplingen för flyttanmälan är ogiltig.', 409, {
+      code: 'move_out_identity_conflict', retryable: false,
+    })
+    if (operationId.startsWith('move-out-v2:') && (row.identity.customerNumber || row.identity.externalCustomerId)) {
+      const { data, error } = await supabase.from('customer_profiles')
+        .select('customer_number,external_customer_id,contract_customer_ref').eq('user_id', row.user_id).maybeSingle()
+      if (error) throw new Error('Kundkopplingen för flyttanmälan kunde inte läsas.')
+      const current = portalCustomerReferences(data)
+      if ((row.identity.customerNumber && current.customerNumber !== row.identity.customerNumber) ||
+        (row.identity.externalCustomerId && current.externalCustomerId !== row.identity.externalCustomerId)) {
+        throw new OpsError('Kundkopplingen för flyttanmälan har ändrats.', 409, { code: 'move_out_identity_conflict', retryable: false })
+      }
+    }
+    const result = await submitOpsCustomerMoveOut({
       identity: row.identity,
       idempotencyKey: operationId,
       moveOut,
       metadata: recordPayload(row.payload.metadata) ?? { source: 'gridex_web_move_out_outbox' },
     })
-    return
+    const outcome = moveOutProviderOutcome(result, moveOut)
+    if (outcome.status === 'rejected') throw new OpsError('Flyttanmälan avvisades.', 422, {
+      code: 'move_out_rejected', retryable: false,
+    })
+    if (outcome.status === 'unknown') {
+      throw new OpsError('Flyttanmälans kvitto kunde inte bekräftas.', 503, { code: 'move_out_receipt_unconfirmed' })
+    }
+    return outcome.receipt
   }
 
   const ids = Array.isArray(row.payload.notification_ids)
@@ -274,7 +310,11 @@ export async function processPortalWriteOutbox(limit = 50) {
       .or(eligible)
       .select('id')
       .maybeSingle()
-    if (claimed.error) throw new Error(claimed.error.message)
+    if (claimed.error) {
+      console.error('[customer portal outbox] reservation failed', { code: claimed.error.code })
+      failed += 1
+      continue
+    }
     if (!claimed.data) continue
     if (exhausted) {
       failed += 1
@@ -291,6 +331,7 @@ export async function processPortalWriteOutbox(limit = 50) {
     try {
       const receipt = await dispatch({ ...row, attempt_count: attempt }, supabase)
       if (row.operation_type === 'privacy_request') {
+        if (typeof receipt !== 'string') throw new Error('Privacy request receipt is missing.')
         const { data: completedReceipt, error: receiptError } = await supabase.rpc('gridex_complete_privacy_request_v1', {
           p_outbox_id: row.id, p_attempt: attempt, p_locked_at: now, p_case_reference: receipt,
         })
@@ -304,6 +345,7 @@ export async function processPortalWriteOutbox(limit = 50) {
             updated_at: new Date().toISOString(),
             last_error_code: null,
             last_error_message: null,
+            ...(row.operation_type === 'move_out' && receipt && typeof receipt === 'object' ? { move_out_receipt: receipt } : {}),
           })
           .eq('id', row.id)
           .eq('status', 'processing')
@@ -318,12 +360,14 @@ export async function processPortalWriteOutbox(limit = 50) {
     } catch (dispatchError) {
       const errorCode = outboxErrorCode(dispatchError)
       const permanent = isOpsError(dispatchError) && !dispatchError.retryable
-      const nextAttemptAt = Math.ceil(Date.now() + Math.max(
-        backoffMinutes(attempt) * 60_000, opsRetryAfterMilliseconds(dispatchError),
-      ))
+      const failureTime = Date.now()
+      const providerWait = opsRetryAfterMilliseconds(dispatchError)
+      const providerHold = Math.ceil(failureTime + providerWait)
+      const maxQueueDate = '9999-12-31T00:00:00.000Z'
+      const nextAttemptAt = Math.max(failureTime + backoffMinutes(attempt) * 60_000, providerHold)
       // A server hold that cannot be represented in the durable schedule must
       // require manual review, never an earlier retry or an invalid SQL date.
-      const unschedulable = !Number.isSafeInteger(nextAttemptAt) || nextAttemptAt > Date.parse('9999-12-31T00:00:00.000Z')
+      const unschedulable = !Number.isSafeInteger(nextAttemptAt) || nextAttemptAt > Date.parse(maxQueueDate)
       const deadLetter = permanent || attempt >= maxAttempts || unschedulable
       const failedAt = new Date().toISOString()
       const { data: failedRow, error: failureStateError } = await supabase
@@ -331,8 +375,9 @@ export async function processPortalWriteOutbox(limit = 50) {
         .update({
           status: deadLetter ? 'dead_letter' : 'failed',
           next_attempt_at: deadLetter
-            ? new Date('9999-12-31T00:00:00.000Z').toISOString()
+            ? maxQueueDate
             : new Date(nextAttemptAt).toISOString(),
+          provider_retry_not_before: providerWait > 0 ? unschedulable ? maxQueueDate : new Date(providerHold).toISOString() : null,
           dead_letter_at: deadLetter ? failedAt : null,
           updated_at: failedAt,
           last_http_status: isOpsError(dispatchError) ? dispatchError.status : null,
@@ -355,27 +400,23 @@ export async function processPortalWriteOutbox(limit = 50) {
   return { processed: (data ?? []).length, completed, failed }
 }
 
-export async function replayPortalWriteOutbox(id: string): Promise<void> {
-  const normalized = id.trim()
-  if (!/^[0-9a-f-]{36}$/i.test(normalized)) throw new Error('Invalid outbox ID.')
-  const now = new Date().toISOString()
-  const { data, error } = await serviceClient()
-    .from('customer_portal_write_outbox')
-    .update({
-      status: 'pending',
-      attempt_count: 0,
-      next_attempt_at: now,
-      dead_letter_at: null,
-      completed_at: null,
-      last_error_code: null,
-      last_error_message: null,
-      last_http_status: null,
-      updated_at: now,
-    })
-    .eq('id', normalized)
-    .in('status', ['failed', 'dead_letter'])
-    .select('id')
-    .maybeSingle<{ id: string }>()
+export async function replayPortalWriteOutbox(id: string, expectedUpdatedAt: string | undefined, actorId: string, reason?: string): Promise<void> {
+  const { data, error } = await serviceClient().rpc('gridex_requeue_portal_write_v1', {
+    p_outbox_id: id,
+    p_expected_updated_at: expectedUpdatedAt ?? null,
+    p_actor_id: actorId,
+    p_reason: reason?.trim() || 'Operatören begärde ett nytt försök i kundportalkön.',
+  })
   if (error) throw new Error(error.message)
-  if (!data?.id) throw new Error('Outbox operation is not replayable.')
+  if (data === 'queued') return
+  const messages = new Map([
+    ['outbox_not_found', 'Köposten hittades inte.'],
+    ['outbox_retry_in_progress', 'Åtgärden ligger redan i kön eller behandlas.'],
+    ['outbox_row_changed', 'Köposten har ändrats. Kontrollera aktuell status.'],
+    ['outbox_retry_not_due', 'Åtgärden väntar på nästa tillåtna försök.'],
+    ['outbox_retry_requires_review', 'Kontrollera utfallet hos kundsystemet innan åtgärden går vidare.'],
+  ])
+  const message = typeof data === 'string' ? messages.get(data) : undefined
+  if (message) throw new OpsError(message, data === 'outbox_not_found' ? 404 : 409, { code: data })
+  throw new Error('Omförsöket kunde inte bekräftas.')
 }

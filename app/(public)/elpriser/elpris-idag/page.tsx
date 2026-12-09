@@ -61,30 +61,53 @@ function MarketPriceCard({ area, period, selected, children }: {
   )
 }
 
-async function PreviousMonthPrices({ areas, averages }: {
-  areas: readonly PriceArea[]
-  averages: Promise<Awaited<ReturnType<typeof getGenericMonthlyMarketInformation>>[]>
+async function PreviousMonthPrice({ area, selected, period }: {
+  area: PriceArea
+  selected: boolean
+  period: { year: number; month: number }
 }) {
-  const previousMonthAverages = await averages
+  const average = await getGenericMonthlyMarketInformation({ ...period, priceArea: area }).catch(() => null)
   return (
-    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-      {areas.map((area, index) => {
-        const average = previousMonthAverages[index]
-        return (
-          <MarketPriceCard key={area} area={area} period="manadspris" selected={areas.length === 1}>
-            <div className="text-sm text-gray-400">{area}</div>
-            <div className="mt-2 text-3xl font-bold">{formatOre(average?.avgSpotOre)}</div>
-            <div className="mt-3 text-xs text-gray-500">
-              {average?.samples ? `${average.samples} datapunkter i snittet` : 'Pris kunde inte hämtas'}
-            </div>
-            {areas.length === 1 && average && (
-              <p className="mt-2 text-xs text-gray-400">{average.periodStart}–{average.periodEnd}</p>
-            )}
-          </MarketPriceCard>
-        )
-      })}
-    </div>
+    <MarketPriceCard area={area} period="manadspris" selected={selected}>
+      <div className="text-sm text-gray-400">{area}</div>
+      <div className="mt-2 text-3xl font-bold">{formatOre(average?.avgSpotOre)}</div>
+      <div className="mt-3 text-xs text-gray-500">
+        {average?.samples ? `${average.samples} datapunkter i snittet` : 'Pris kunde inte hämtas'}
+      </div>
+      {average && <p className="mt-2 text-xs text-gray-400">{average.periodStart}–{average.periodEnd}</p>}
+    </MarketPriceCard>
   )
+}
+
+async function CurrentMarketPrice({ area, selected }: { area: PriceArea; selected: boolean }) {
+  const summary = await getGenericCurrentMarketInformation({ area }).catch(() => null)
+  const current = summary?.current
+  const min = summary?.stats.minSekPerKwh
+  const max = summary?.stats.maxSekPerKwh
+  return (
+    <MarketPriceCard area={area} period="dagens-pris" selected={selected}>
+      <div className="text-sm text-gray-400">{area}</div>
+      <div className="mt-2 text-3xl font-bold">{formatOre(current ? current.sekPerKwh * 100 : null)}</div>
+      {current && (
+        <p className="mt-2 text-xs text-gray-400">
+          {marketTime.format(new Date(current.timeStart))}–{marketTime.format(new Date(current.timeEnd))} svensk tid
+        </p>
+      )}
+      {!summary && <p className="mt-3 text-xs text-gray-400">Dagens pris kunde inte hämtas.</p>}
+      {summary?.stats.samples === 0 && <p className="mt-3 text-xs text-gray-400">Prisdata har inte publicerats för dagen.</p>}
+      {summary && summary.stats.samples > 0 && summary.stats.averageOrePerKwh === null && (
+        <p className="mt-3 text-xs text-gray-400">Prisdata täcker bara delar av dagen.</p>
+      )}
+      <div className="mt-3 text-xs text-gray-500">Dagens snitt {formatOre(summary?.stats.averageOrePerKwh)}</div>
+      <div className="mt-1 text-xs text-gray-500">
+        Lägst/högst {min != null && max != null ? `${formatOre(min * 100)} / ${formatOre(max * 100)}` : '—'}
+      </div>
+    </MarketPriceCard>
+  )
+}
+
+function PriceLoading({ area }: { area: PriceArea }) {
+  return <div className={priceCardClass} role="status">Hämtar pris för {area}…</div>
 }
 
 export default async function ElprisIdagPage({ searchParams }: {
@@ -95,14 +118,6 @@ export default async function ElprisIdagPage({ searchParams }: {
   const selectedArea = AREAS.find(area => area === requestedArea)
   const areas = selectedArea ? [selectedArea] : AREAS
   const period = prevYearMonth(new Date())
-
-  const previousMonthAverages = Promise.all(
-    areas.map(priceArea => getGenericMonthlyMarketInformation({ ...period, priceArea }).catch(() => null))
-  )
-  const summaries = await Promise.all(
-    areas.map(area => getGenericCurrentMarketInformation({ area }).catch(() => null))
-  )
-  const renderTime = new Date().getTime()
 
   const faqItems = [
     {
@@ -184,39 +199,11 @@ export default async function ElprisIdagPage({ searchParams }: {
         </p>
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {areas.map((area, index) => {
-            const summary = summaries[index]
-            const current = summary?.entries.find(entry =>
-              Date.parse(entry.timeStart) <= renderTime && renderTime < Date.parse(entry.timeEnd)
-            )
-            const min = summary?.stats.minSekPerKwh ?? null
-            const max = summary?.stats.maxSekPerKwh ?? null
-            return (
-              <MarketPriceCard key={area} area={area} period="dagens-pris" selected={areas.length === 1}>
-                <div className="text-sm text-gray-400">{area}</div>
-                <div className="mt-2 text-3xl font-bold">{formatOre(current ? current.sekPerKwh * 100 : null)}</div>
-                {current && (
-                  <p className="mt-2 text-xs text-gray-400">
-                    {marketTime.format(new Date(current.timeStart))}–{marketTime.format(new Date(current.timeEnd))} svensk tid
-                  </p>
-                )}
-                {!summary && <p className="mt-3 text-xs text-gray-400">Dagens pris kunde inte hämtas.</p>}
-                {summary?.stats.samples === 0 && <p className="mt-3 text-xs text-gray-400">Prisdata saknas för dagen.</p>}
-                {summary && summary.stats.samples > 0 && summary.stats.averageOrePerKwh === null && (
-                  <p className="mt-3 text-xs text-gray-400">Prisdata täcker bara delar av dagen.</p>
-                )}
-                <div className="mt-3 text-xs text-gray-500">
-                  Dagens snitt: {formatOre(summary ? summary.stats.averageOrePerKwh : null)}
-                </div>
-                <div className="mt-1 text-xs text-gray-500">
-                  Lägst/högst:{' '}
-                  {min !== null && max !== null
-                    ? `${formatOre(min * 100)} / ${formatOre(max * 100)}`
-                    : '—'}
-                </div>
-              </MarketPriceCard>
-            )
-          })}
+          {areas.map((area) => (
+            <Suspense key={area} fallback={<PriceLoading area={area} />}>
+              <CurrentMarketPrice area={area} selected={Boolean(selectedArea)} />
+            </Suspense>
+          ))}
         </div>
       </section>
 
@@ -233,9 +220,13 @@ export default async function ElprisIdagPage({ searchParams }: {
           </Link>
         </div>
 
-        <Suspense fallback={<p className="text-sm text-gray-400">Hämtar månadens spotpriser…</p>}>
-          <PreviousMonthPrices areas={areas} averages={previousMonthAverages} />
-        </Suspense>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {areas.map((area) => (
+            <Suspense key={area} fallback={<PriceLoading area={area} />}>
+              <PreviousMonthPrice area={area} selected={Boolean(selectedArea)} period={period} />
+            </Suspense>
+          ))}
+        </div>
       </section>
 
       <p className="text-sm text-gray-400">

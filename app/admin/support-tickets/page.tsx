@@ -1,10 +1,11 @@
 import Link from 'next/link'
+import { randomUUID } from 'node:crypto'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
 import {
   assignSupportTicketAction,
-  replyToSupportTicketAction,
   updateSupportTicketStatusAction,
 } from './actions'
+import LocalSupportNoteForm from './LocalSupportNoteForm'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,6 +24,7 @@ type AdminSupportTicket = {
   status: string
   description: string
   assigned_user_id: string | null
+  provider_case_ref: string | null
   created_at: string
   updated_at: string
   closed_at: string | null
@@ -32,6 +34,7 @@ type AdminSupportMessage = {
   id: string
   ticket_id: string
   sender_type: string
+  is_internal_note: boolean
   body: string
   created_at: string
 }
@@ -108,9 +111,10 @@ function getPriorityLabel(priority: string) {
   }
 }
 
-function getSenderLabel(senderType: string) {
+function getSenderLabel({ sender_type: senderType, is_internal_note: internal }: AdminSupportMessage) {
+  if (internal) return 'Intern anteckning'
   if (senderType === 'customer') return 'Kund'
-  if (senderType === 'agent') return 'Support'
+  if (senderType === 'agent') return 'Lokalt supportsvar'
   if (senderType === 'system') return 'System'
   if (senderType === 'integration') return 'Integration'
   return 'Meddelande'
@@ -142,7 +146,7 @@ export default async function AdminSupportTicketsPage({
   let query = supabase
     .from('customer_support_tickets')
     .select(
-      'id,user_id,subject,category,priority,status,description,assigned_user_id,created_at,updated_at,closed_at'
+      'id,user_id,subject,category,priority,status,description,assigned_user_id,provider_case_ref,created_at,updated_at,closed_at'
     )
     .order('updated_at', { ascending: false })
     .limit(30)
@@ -171,7 +175,7 @@ export default async function AdminSupportTicketsPage({
     topTickets.map(async (ticket) => {
       const { data: messages } = await supabase
         .from('customer_support_messages')
-        .select('id,ticket_id,sender_type,body,created_at')
+        .select('id,ticket_id,sender_type,body,created_at,is_internal_note')
         .eq('ticket_id', ticket.id)
         .order('created_at', { ascending: true })
         .returns<AdminSupportMessage[]>()
@@ -213,9 +217,8 @@ export default async function AdminSupportTicketsPage({
               Supportärenden
             </h1>
             <p className="mt-3 max-w-3xl text-sm text-white/60">
-              Hantera inkommande kundärenden, tilldelning, statusförändringar och
-              svar till kund. Ärenden kan komma från kundportalen eller det
-              publika kundserviceformuläret på hemsidan.
+              Hantera tilldelning, status och interna anteckningar för ärenden sparade i Gridex Web.
+              Kundsvar som ska visas i Mina sidor och appen hanteras i OPS-ärendet.
             </p>
           </div>
 
@@ -409,6 +412,7 @@ export default async function AdminSupportTicketsPage({
                     <div>Senast uppdaterat: {formatDate(ticket.updated_at)}</div>
                     <div>Avslutat: {formatDate(ticket.closed_at)}</div>
                     <div>Ansvarig: {ticket.assigned_user_id || 'Ingen'}</div>
+                    {ticket.provider_case_ref && <div className="break-all">OPS-ärende {ticket.provider_case_ref}</div>}
                   </div>
                 </div>
               </div>
@@ -421,7 +425,7 @@ export default async function AdminSupportTicketsPage({
                       className="rounded-2xl border border-white/10 bg-white/5 p-4"
                     >
                       <div className="text-xs text-white/45">
-                        {getSenderLabel(message.sender_type)} •{' '}
+                        {getSenderLabel(message)} •{' '}
                         {formatDate(message.created_at)}
                       </div>
                       <div className="mt-2 whitespace-pre-wrap text-sm text-white/85">
@@ -436,22 +440,7 @@ export default async function AdminSupportTicketsPage({
                 )}
               </div>
 
-              <form action={replyToSupportTicketAction} className="mt-5 space-y-3">
-                <input type="hidden" name="ticket_id" value={ticket.id} />
-                <div>
-                  <label className="mb-2 block text-xs text-white/60">
-                    Svara kunden
-                  </label>
-                  <textarea
-                    name="body"
-                    placeholder="Skriv ditt svar"
-                    className="min-h-[120px] w-full rounded-2xl border border-white/10 bg-black/40 px-3 py-3 text-sm"
-                  />
-                </div>
-                <button className="h-11 w-full rounded-xl bg-white px-4 text-sm font-semibold text-black transition hover:bg-white/90 sm:w-auto">
-                  Skicka svar
-                </button>
-              </form>
+              <LocalSupportNoteForm ticketId={ticket.id} initialOperation={randomUUID()} />
             </section>
           )
         })}

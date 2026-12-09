@@ -10,16 +10,19 @@ import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const nativeRequire = createRequire(import.meta.url)
+const defaultTerms = { binding_months: 0, auto_renew_enabled: false, renewal_term_months: null }
+const defaultOption = { price_option_reference: 'synthetic-default', customer_type: 'private', earliest_start_date: '2026-12-01', area_prices: [], ...defaultTerms }
 
 // Execute both actual HTTP handlers and their shared error module. OPS I/O,
 // signature verification and admission control are isolated synthetic boundaries;
 // no external network, account or business operation is reachable.
-function harness(route, { wait = 25, nested = false, localLimit = false, startWindow, observeAbort, knownOffer = true, catalogueEmpty = false, catalogueGate, observeQuote } = {}) {
+function harness(route, { wait = 25, nested = false, localLimit = false, startWindow, observeAbort, knownOffer = true, catalogueEmpty = false, catalogueGate, observeQuote, catalogueTag, quoteTag, catalogueRevision, quoteRevision, onPersist, handoff, contractTerms, priceOptions = [defaultOption], quotedOption = defaultOption.price_option_reference } = {}) {
   const modules = new Map(), counts = { snapshots: 0, quotes: 0 }
   const now = Date.now()
   let upstream
   const boundaries = {
-    '@/lib/observability/apiPerformance': { observeApiOperation: (_name, call) => call() },
+    '@/lib/observability/apiPerformance': { observeApiOperation: (_name, call) => call(), observeCheckoutStep: (_name, call) => call() },
+    '@/lib/website/checkoutContextStore': handoff ?? {},
     '@/lib/security/rateLimit': { clientIpFromHeaders: () => '192.0.2.1', checkRateLimit: async () => ({ allowed: !localLimit, resetAt: now + 60_000 }) },
     '@/lib/ops/client': {
       isOpsError: error => load('lib/ops/errors.ts').isOpsError(error),
@@ -31,9 +34,7 @@ function harness(route, { wait = 25, nested = false, localLimit = false, startWi
         if (catalogueGate) await catalogueGate
         if (catalogueEmpty) return { contracts: [] }
         if (!startWindow) throw upstream
-        return { contracts: [{ offer_reference: 'offer_synthetic', price_options: [
-          { price_option_reference: 'synthetic-default', customer_type: 'private', earliest_start_date: '2026-12-01', area_prices: [] },
-        ] }] }
+        return { etag: catalogueTag, publication_revision: catalogueRevision, contracts: [{ offer_reference: 'offer_synthetic', customer_types: ['private'], price_options: priceOptions, ...contractTerms }] }
       },
       fetchOpsWebsiteQuoteAutoSelect: async (input, signal) => {
         counts.quotes++
@@ -42,14 +43,17 @@ function harness(route, { wait = 25, nested = false, localLimit = false, startWi
         if (!startWindow) throw upstream
         assert.equal(input.start_date, '2026-11-30')
         return { start_date: startWindow, resolution_id: 'synthetic-resolution', contract: { offer_reference: 'offer_synthetic' }, priceArea: 'SE3',
-          price_option_reference: 'synthetic-default', area_price_reference: null, annual_consumption_kwh: 12000 }
+          public_contract_etag: quoteTag, publication_revision: quoteRevision,
+          price_option_reference: quotedOption, area_price_reference: null, annual_consumption_kwh: 12000,
+          estimated_monthly_kwh: 1000, invoice_delivery_method: 'e_invoice', site_count: 1, selected_component_references: [],
+          ops_quote_reference: 'synthetic-quote', issued_at: '2026-11-30T12:00:00Z' }
       },
     },
-    '@/lib/website/pricingQuote': { MAX_WEBSITE_PRICING_TOKEN_LENGTH: 24_000, websitePricingQuoteConfigured: () => true, verifyWebsitePricingQuote: () => ({ ok: true }), issueWebsitePricingQuote: ({ preview }) => ({ quote: preview, token: 'signed-test-quote' }), quoteToWebsitePricingPreview: quote => quote },
+    '@/lib/website/pricingQuote': { MAX_WEBSITE_PRICING_TOKEN_LENGTH: 24_000, websitePricingQuoteConfigured: () => true, verifyWebsitePricingQuote: () => ({ ok: true }), issueWebsitePricingQuote: ({ preview }) => ({ quote: preview, token: 'signed-test-quote' }), quoteToWebsitePricingPreview: (quote, pricing_token) => ({ ...quote, pricing_token }) },
     '@/lib/website/energyAreaToken': { verifyWebsiteEnergyAreaToken: () => ({ ok: true, payload: { quote_ready: true, price_area_code: 'SE3', resolution_id: 'synthetic-resolution' } }) },
     '@/lib/website/canonicalQuoteValidation': { validateCanonicalWebsiteQuote: () => { throw Error('Quote validation must not proceed after failed catalogue check') } },
     '@/lib/website/publicContractDisplay': { buildPublicContractDisplay: () => ({ onlineReady: true }) },
-    '@/lib/website/pricingSnapshotStore': { persistWebsitePricingSnapshot: async () => { assert.equal(observeAbort, undefined, 'aborted requests must bypass snapshot storage'); return 'test-snapshot' } },
+    '@/lib/website/pricingSnapshotStore': { persistWebsitePricingSnapshot: async ({ preview }) => { assert.equal(observeAbort, undefined, 'aborted requests must bypass snapshot storage'); onPersist?.(preview); return 'test-snapshot' } },
   }
   function load(relative) {
     const file = resolve(root, relative)
@@ -129,6 +133,45 @@ test('earliest mode verifies the public price window against the effective OPS d
   assert.equal((await rejected.json()).code, 'price_option_invalid')
 })
 
+test('only the selected option with confirmed terms can reach quote storage and signing', async () => {
+  const route = 'app/api/checkout/quote/route.ts'
+  const contractTerms = { binding_period_months: 12, automatic_renewal: true }
+  const fullTerm = { binding_months: 12, auto_renew_enabled: true, renewal_term_months: 12 }
+  const priceOptions = [
+    { ...defaultOption, latest_start_date: '2026-12-14' },
+    { ...defaultOption, ...fullTerm, price_option_reference: 'synthetic-renewal', earliest_start_date: '2026-12-15' },
+  ]
+  const conflict = await harness(route, { startWindow: '2026-12-14', contractTerms, priceOptions,
+    onPersist: () => assert.fail('A conflicting option must not be persisted') }).call()
+  assert.equal(conflict.status, 409)
+  assert.equal((await conflict.json()).code, 'price_option_terms_unverified')
+
+  let stored
+  const available = await harness(route, { startWindow: '2026-12-15', contractTerms, priceOptions,
+    quotedOption: 'synthetic-renewal', onPersist: preview => { stored = preview } }).call()
+  assert.equal(available.status, 200)
+  const payload = (await available.json()).data
+  assert.equal(payload.price_option_reference, 'synthetic-renewal')
+  assert.deepEqual(payload.price_option_terms, fullTerm)
+  assert.deepEqual(JSON.parse(JSON.stringify(stored.price_option_terms)), fullTerm)
+})
+
+test('a quote with a conflicting publication or validator requires recalculation before persistence', async () => {
+  const route = 'app/api/checkout/quote/route.ts'
+  for (const [quoteRevision, quoteTag] of [[81, '"rev82"'], [82, '"rev81"'], [82, 'rev82']]) {
+    const response = await harness(route, {
+      startWindow: '2026-12-14', catalogueRevision: 82, catalogueTag: 'W/"rev82"', quoteRevision, quoteTag,
+      onPersist: () => assert.fail('Conflicting evidence must not be persisted'),
+    }).call()
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).code, 'ops_quote_publication_changed')
+  }
+  const valid = await harness(route, {
+    startWindow: '2026-12-14', catalogueRevision: 82, catalogueTag: 'W/"rev82"', quoteRevision: 82, quoteTag: '"rev82"',
+  }).call()
+  assert.equal(valid.status, 200)
+})
+
 test('aborting a quote forwards cancellation to the catalogue and OPS quote before storage', async () => {
   const controller = new AbortController()
   const signals = []
@@ -195,4 +238,33 @@ test('quote issuance and validation reject overly long streets before reaching O
     assert.equal((await response.json()).error.field, 'address')
     assert.equal(fixture.counts.snapshots + fixture.counts.quotes, 0)
   }
+})
+
+test('checkout-enabled quote returns one link with the signed quote and recovers the same response without OPS', async () => {
+  let stored, writes = 0, lookups = 0
+  const quote = harness('app/api/checkout/quote/route.ts', {
+    startWindow: '2026-12-06',
+    handoff: {
+      readWebsiteCheckoutHandoff: async () => { lookups++; return stored ?? null },
+      prepareWebsiteCheckoutHandoff: async (intent, context, receipt) => {
+        assert.equal(intent.quoteAttemptId, '33333333-3333-4333-8333-333333333333')
+        assert.equal(context.quoteContext.consumption_profile.annual_kwh, 12000)
+        assert.equal(receipt.status, 'issued')
+        writes++
+        return stored = { token: 'a'.repeat(43), context }
+      },
+    },
+  })
+  const profile = { version: 1, source: 'customer_entered', annual_kwh: 12000, monthly_kwh: 1000 }
+  const first = await quote.call({ checkout_consumption_profile: profile })
+  assert.equal(first.status, 200)
+  assert.equal(first.headers.get('Cache-Control'), 'private, no-store')
+  const body = await first.json()
+  assert.equal(body.checkout_token, 'a'.repeat(43))
+  assert.equal(body.data.pricing_token, 'signed-test-quote')
+  assert.equal(lookups, 0)
+  assert.deepEqual(await (await quote.call({ checkout_consumption_profile: profile, resume_checkout_attempt: true })).json(), body)
+  assert.deepEqual(quote.counts, { snapshots: 1, quotes: 1 })
+  assert.equal(writes, 1)
+  assert.equal(lookups, 1)
 })

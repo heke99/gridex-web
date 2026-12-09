@@ -1096,10 +1096,8 @@ export function mapOpsWebsiteQuote(payload: unknown, input: OpsWebsiteQuoteInput
     totals.monthly_inc_vat ?? totals.monthly_cost_inc_vat ??
     row.total_monthly_cost_incl_vat_sek ?? row.monthly_cost_inc_vat,
   );
-  const yearly = normalizeNumber(
-    estimate.annual_inc_vat ?? estimate.yearly_inc_vat ?? estimate.yearly_cost ??
-    totals.yearly_inc_vat ?? totals.yearly_cost ?? row.total_yearly_cost_sek,
-  );
+  const yearlyWithVat = normalizeNumber(estimate.annual_inc_vat ?? estimate.yearly_inc_vat ?? totals.yearly_inc_vat);
+  const yearly = yearlyWithVat ?? normalizeNumber(estimate.yearly_cost ?? totals.yearly_cost ?? row.total_yearly_cost_sek);
   const validUntil = pickString(row, ['valid_until', 'validUntil', 'expires_at', 'expiresAt']);
   const resolutionId = pickString(quoteInput, ['resolution_id']);
   const startDate = pickString(quoteInput, ['start_date']);
@@ -1164,6 +1162,28 @@ export function mapOpsWebsiteQuote(payload: unknown, input: OpsWebsiteQuoteInput
       },
     })
   }
+  // Quotes may carry both legacy and canonical amounts. Check all supplied
+  // amounts with a known monthly VAT basis to one öre, including credits.
+  const amountsAgree = (expected: number, values: unknown[]) => values.every((value) => {
+    if (value == null) return true;
+    const amount = normalizeNumber(value);
+    return amount !== null && Math.abs(amount - expected) <= 0.010001;
+  });
+  const quoteLines = Array.isArray(row.lines) ? row.lines : [];
+  const lineAmountsAgree = quoteLines.every((value) => {
+    const line = recordValue(value);
+    if (!line) return false;
+    const net = normalizeNumber(line.amount_ex_vat);
+    const gross = normalizeNumber(line.amount_inc_vat);
+    return net === null || gross === null || amountsAgree(gross - net, [line.vat_amount]);
+  });
+  if (!amountsAgree(monthlyExVat, [estimate.monthly_ex_vat, estimate.monthly_cost_ex_vat, totals.monthly_ex_vat, totals.monthly_cost_ex_vat, row.total_monthly_cost_sek, row.monthly_cost_ex_vat]) ||
+    !amountsAgree(monthlyIncVat, [estimate.monthly_inc_vat, estimate.monthly_cost_inc_vat, totals.monthly_inc_vat, totals.monthly_cost_inc_vat, row.total_monthly_cost_incl_vat_sek, row.monthly_cost_inc_vat]) ||
+    !amountsAgree(monthlyIncVat - monthlyExVat, [estimate.monthly_vat, totals.monthly_vat]) || !lineAmountsAgree) {
+    throw new OpsError('Prisunderlaget innehåller totalsummor som inte stämmer överens.', 502, {
+      code: 'ops_quote_amounts_inconsistent', quote_reference: quoteReference, retryable: false,
+    });
+  }
   if (
     offerReference !== input.offer_reference ||
     resolutionId !== input.resolution_id ||
@@ -1226,6 +1246,7 @@ export function mapOpsWebsiteQuote(payload: unknown, input: OpsWebsiteQuoteInput
     totalMonthlyCostSek: monthlyExVat,
     totalMonthlyCostInclVatSek: monthlyIncVat,
     totalYearlyCostSek: yearly ?? undefined,
+    yearlyVatIncluded: yearlyWithVat === null ? undefined : true,
     specification: normalizeWebsitePricingSpecification(row),
     pricing_snapshot_reference: pickString(row, ['pricing_snapshot_reference', 'pricingSnapshotReference']) ?? quoteReference,
     ops_quote_reference: quoteReference,

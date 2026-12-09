@@ -50,11 +50,17 @@ try {
  const claims=JSON.parse(Buffer.from(p,'base64url'))
  assert.equal(claims.sub,uid);assert.equal(claims.exp-claims.iat,60);assert.notEqual(claims.jti,JSON.parse(Buffer.from(second.split('.')[1],'base64url')).jti)
  for(const k of ['GRIDEX_CUSTOMER_ASSERTION_PRIVATE_KEY','GRIDEX_CUSTOMER_ASSERTION_KEY_ID','GRIDEX_CUSTOMER_ASSERTION_ISSUER','GRIDEX_CUSTOMER_ASSERTION_AUDIENCE'])delete process.env[k]
+ let readReceipt={updated_count:1,notification_references:['notification_abcdefghijklmnopqrstuvwx'],read_at:'2026-10-06T12:00:00Z'}
  globalThis.fetch=async(_url,init)=>{
   const body=JSON.parse(init.body);assert.deepEqual(body,{notification_references:['notification_abcdefghijklmnopqrstuvwx']})
-  return new Response(JSON.stringify({data:{updated_count:1,notification_references:body.notification_references,read_at:'2026-10-06T12:00:00Z'},request_id:'offline',contract_schema_version:WIRE}),{headers:{'Content-Type':'application/json'}})
+  return new Response(JSON.stringify({data:readReceipt,request_id:'offline',contract_schema_version:WIRE}),{headers:{'Content-Type':'application/json'}})
  }
- await markOpsCustomerNotificationsRead({userId:uid,externalCustomerId:'customer_offline'}, {notificationIds:['notification_abcdefghijklmnopqrstuvwx'],operationId:'offline-operation'})
+ const confirmRead=()=>markOpsCustomerNotificationsRead({userId:uid,externalCustomerId:'customer_offline'}, {notificationIds:['notification_abcdefghijklmnopqrstuvwx'],operationId:'offline-operation'})
+ assert.deepEqual(await confirmRead(),{readAt:readReceipt.read_at})
+ readReceipt={...readReceipt,updated_count:0}
+ assert.deepEqual(await confirmRead(),{readAt:readReceipt.read_at})
+ readReceipt={...readReceipt,notification_references:[]}
+ await assert.rejects(confirmRead,/kunde inte bekräfta meddelandets lässtatus/)
  const startDates = { requested_start_date: '2026-12-05', confirmed_start_date: '2026-12-14', actual_start_date: null }
  let contractDates = startDates
  globalThis.fetch = async (_url, init) => {
@@ -250,16 +256,27 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
   return { ...snapshot, raw: snapshot }
  }
  let storageError = null
+ let storageWait = null
+ globalThis.__auditAfterStatus = []
  globalThis.__auditSubmissionDb = { rpc: async (name, args) => {
   assert.equal(name, 'gridex_sync_website_submission_status')
   saved.push(args)
+  if (storageWait) await storageWait
   return { data: storageError ? null : true, error: storageError }
  } }
  try {
   const receiptStatusUrl = new Request(`https://gridex.se/api/checkout/applications/APP-TEST?result_token=${encodeURIComponent(pendingToken)}`)
+  const release = Promise.withResolvers()
+  storageWait = release.promise
   const response = await readApplicationStatus(receiptStatusUrl, { params: Promise.resolve({ applicationId: 'APP-TEST' }) })
   assert.equal(response.status, 200)
   assert.deepEqual((await response.json()).data, compactStatus)
+  assert.equal(saved.length, 0)
+  assert.equal(globalThis.__auditAfterStatus.length, 1)
+  const projects = globalThis.__auditAfterStatus.shift()()
+  release.resolve()
+  await projects
+  storageWait = null
   assert.deepEqual(saved, [{
    p_application_number: 'APP-TEST',
    p_source_updated_at: compactStatus.updated_at,
@@ -277,6 +294,7 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
    sourceUpdatedAt = unavailableVersion
    const unversioned = await readApplicationStatus(receiptStatusUrl, { params: Promise.resolve({ applicationId: 'APP-TEST' }) })
    assert.equal(unversioned.status, 200)
+   await globalThis.__auditAfterStatus.shift()()
    assert.equal(saved.length, 1)
   }
   sourceUpdatedAt = '2026-10-06T20:00:00.123457+00:00'
@@ -288,6 +306,7 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
    const failedSync = await readApplicationStatus(receiptStatusUrl, { params: Promise.resolve({ applicationId: 'APP-TEST' }) })
    assert.equal(failedSync.status, 200)
    assert.equal((await failedSync.json()).data.updated_at, sourceUpdatedAt)
+   await globalThis.__auditAfterStatus.shift()()
    assert.equal(saved[1].p_source_updated_at, sourceUpdatedAt)
    assert.equal(auditErrors[0][0], 'website_application_status_audit_sync_failed')
    assert.match(auditErrors[0][1].message, /Simulated write failure/)
@@ -297,10 +316,79 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  } finally {
   delete globalThis.__auditApplicationStatus
   delete globalThis.__auditSubmissionDb
+  delete globalThis.__auditAfterStatus
  }
  await assert.rejects(()=>createWebsiteApplicationResult({...receiptInput,receivedAt:undefined}),/timestamp/)
  await assert.rejects(()=>createWebsiteApplicationResult({...receiptInput,receivedAt:'invalid'}),/timestamp/)
  delete process.env.WEBSITE_RESULT_TOKEN_SECRET
+ const signingVariables = ['GRIDEX_WEBSITE_STATE_SIGNING_SECRET', 'GRIDEX_WEBSITE_STATE_SIGNING_KID',
+  'GRIDEX_WEBSITE_STATE_SIGNING_PREVIOUS_SECRET', 'GRIDEX_WEBSITE_STATE_SIGNING_PREVIOUS_KID']
+ const signingEnvironment = Object.fromEntries(signingVariables.map(name => [name, process.env[name]]))
+ const beforeReceiptError = console.error
+ try {
+  const initialSecret = 'synthetic-checkout-receipt-key-first-0123456789'
+  process.env.GRIDEX_WEBSITE_STATE_SIGNING_SECRET = initialSecret
+  process.env.GRIDEX_WEBSITE_STATE_SIGNING_KID = 'first'
+  delete process.env.GRIDEX_WEBSITE_STATE_SIGNING_PREVIOUS_SECRET
+  delete process.env.GRIDEX_WEBSITE_STATE_SIGNING_PREVIOUS_KID
+  console.error = () => {}
+  const repair = []
+  let storageAvailable = false
+  let blockedWrite = true
+  globalThis.__auditResultDb = signal => ({ from: table => ({ async upsert(rows, options) {
+   assert.equal(table, 'website_application_results')
+   if (blockedWrite) {
+    blockedWrite = false
+    await new Promise((resolve, reject) => {
+     const timer = setTimeout(() => reject(new Error('Receipt storage was not cancelled')), 4_000)
+     signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+    })
+    assert.equal(signal.reason.name, 'TimeoutError')
+   }
+   if (!storageAvailable) return { error: { message: 'Synthetic storage outage' } }
+   repair.push({ rows, options })
+   return { error: null }
+  } }) })
+  const acceptedInput = { ...receiptInput, userId: uid, result: { ...receiptInput.result,
+   checkout: { ...checkout, outcome: 'agreement_signed', thank_you_ready: true, page_state: 'success',
+    application: { ...checkout.application, status: 'accepted' },
+    agreement: { ...checkout.agreement, status: 'signed', signed_at: now, signature_snapshot_sha256: 'a'.repeat(64) },
+   },
+   status: 'accepted', customerNumber: 'C-TEST', contractStatus: 'signed',
+   signedAt: now, signatureSnapshotSha256: 'a'.repeat(64), workflowState: 'canonical_data_committed',
+  } }
+  const offlineToken = await createWebsiteApplicationResult(acceptedInput)
+  assert.match(offlineToken, /^wr2\./)
+  assert.equal(await createWebsiteApplicationResult(acceptedInput), offlineToken)
+  assert.equal((await readWebsiteApplicationResultState(offlineToken)).result.customerNumber, 'C-TEST')
+  const offlinePage = renderToStaticMarkup(await SignupThanksPage({ searchParams: Promise.resolve({ result: offlineToken }) }))
+  assert.match(offlinePage, /data-gridex-contract-signed="true"/)
+  assert.match(offlinePage, /data-gridex-application-number="APP-TEST"/)
+  const parts = offlineToken.split('.')
+  parts[2] = (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1)
+  assert.equal((await readWebsiteApplicationResultState(parts.join('.'))).status, 'invalid')
+  assert.equal((await readWebsiteApplicationResultState(offlineToken.replace(/^wr2\./, 'wr1.'))).status, 'invalid')
+  process.env.GRIDEX_WEBSITE_STATE_SIGNING_SECRET = 'synthetic-checkout-receipt-key-next-9876543210'
+  process.env.GRIDEX_WEBSITE_STATE_SIGNING_KID = 'next'
+  process.env.GRIDEX_WEBSITE_STATE_SIGNING_PREVIOUS_SECRET = initialSecret
+  process.env.GRIDEX_WEBSITE_STATE_SIGNING_PREVIOUS_KID = 'first'
+  storageAvailable = true
+  const restoredReceipt = await readWebsiteApplicationResultState(offlineToken)
+  assert.equal(restoredReceipt.status, 'verified')
+  assert.equal(restoredReceipt.userId, uid)
+  assert.equal(restoredReceipt.submissionAttemptId, receiptInput.submissionAttemptId)
+  assert.equal(repair.length, 1)
+  assert.equal(repair[0].rows[0].public_result.status, 'accepted')
+  assert.equal(repair[0].options.ignoreDuplicates, true)
+  delete process.env.GRIDEX_WEBSITE_STATE_SIGNING_PREVIOUS_SECRET
+  assert.equal((await readWebsiteApplicationResultState(offlineToken)).status, 'invalid')
+ } finally {
+  console.error = beforeReceiptError
+  for (const [name, value] of Object.entries(signingEnvironment)) {
+   if (value === undefined) delete process.env[name]
+   else process.env[name] = value
+  }
+ }
  const legacyRow = {
   public_result: receiptInput.result,
   expires_at: pendingReceipt.expiresAt,
@@ -333,12 +421,12 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  const deceptivelyAccepted={...received,status:'accepted',customer_number:'C-TEST',contract_status:'signed',signed_at:'2026-10-06T10:00:00Z',signature_snapshot_sha256:'a'.repeat(64),workflow_state:'canonical_data_committed',communication:{source_of_truth:'communication_logs'}}
  assert.throws(()=>assertAcceptedApplication(deceptivelyAccepted),e=>e.code==='ops_checkout_not_ready')
  const user={id:uid,email:'customer@example.invalid',email_confirmed_at:'2026-10-06T10:00:00Z'}
- globalThis.__auditRegression={resource:null,db:{auth:{getUser:async()=>({data:{user}}),verifyOtp:async()=>({data:{},error:null})},from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:{user_id:uid,email:user.email,external_customer_id:'customer_offline'}})})}}
+ globalThis.__auditRegression={resource:null,db:{auth:{getUser:async()=>({data:{user}}),verifyOtp:async()=>({data:{user},error:null})},from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:{user_id:uid,email:user.email,external_customer_id:'customer_offline'}})})}}
  const service=await import('../lib/customerPortal/service.ts')
  globalThis.__auditRegression.resource={sites:[{facility_reference:'facility_abcdefghijklmnopqrstuvwx',address:{street:'Testgatan 1',postal_code:'11122',city:'Teststad'},status:'active'}]}
  assert.equal((await service.getCanonicalCustomerResource('sites')).data[0].address,'Testgatan 1')
- globalThis.__auditRegression.resource={documents:[{document_reference:'document_abcdefghijklmnopqrstuvwx',secure_url:'https://example.invalid/test.pdf',version:'v1'}]}
- assert.equal((await service.getCanonicalCustomerResource('documents')).data[0].download_url,'https://example.invalid/test.pdf')
+ globalThis.__auditRegression.resource={documents:[{document_reference:'document_abcdefghijklmnopqrstuvwx',status:'published',secure_url:'https://example.invalid/test.pdf',version:'v1'}]}
+ assert.equal((await service.getCanonicalCustomerResource('documents')).data[0].download_url,'/api/web/customer/documents/document_abcdefghijklmnopqrstuvwx/open?version=v1')
  globalThis.__auditRegression.resource={invoices:[{invoice_reference:'invoice_abcdefghijklmnopqrstuvwx',status:'draft'}]}
  assert.equal((await service.getCanonicalCustomerResource('invoices')).data[0].total_amount,null)
  globalThis.__auditRegression.resource={invoices:[{invoice_reference:'invoice_abcdefghijklmnopqrstuvwx',status:'paid',amount_inc_vat:0,vat_amount:0}]}
@@ -414,6 +502,8 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  const callback=await GET(new NextRequest('https://gridex.invalid/auth/confirm?token_hash=offline&type=email'))
  assert.equal(callback.status,307);assert.equal(new URL(callback.headers.get('location')).searchParams.get('portal_link'),'pending')
  const db = globalThis.__auditRegression.db
+ let extraAuthReads = 0
+ db.auth.getUser = async () => { extraAuthReads++; return { data: { user: null }, error: { status: 503 } } }
  const queued = { user_id: user.id, email: user.email, otp_type: 'email', status: 'pending', attempt_count: 0, max_attempts: 5 }
  let attempts = 0
  let persistedJob = null
@@ -445,8 +535,18 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  assert.equal(new URL(claimFailure.headers.get('location')).searchParams.get('portal_link'), 'pending')
  assert.equal(persistedJob.status, 'pending')
  const { processAuthProfileSyncJobs } = await import('../lib/customerPortal/authProfileSync.ts')
- assert.deepEqual(await processAuthProfileSyncJobs(), { processed: 1, completed: 1, failed: 0 })
+ persistedJob.next_attempt_at = new Date(Date.now() - 10_000).toISOString()
+ const { oldestRunnableAgeMs, ...profileJobs } = await processAuthProfileSyncJobs()
+ assert.deepEqual(profileJobs, { processed: 1, completed: 1, pending: 0, failed: 0 })
+ assert.ok(oldestRunnableAgeMs >= 10_000)
  assert.equal(persistedJob.status, 'completed')
+ assert.equal(extraAuthReads, 0)
+ db.auth.verifyOtp = async () => ({ data: { user: null, session: null }, error: null })
+ const unfinished = new URL((await GET(new NextRequest('https://gridex.invalid/auth/confirm?token_hash=offline&type=email_change'))).headers.get('location'))
+ assert.equal(unfinished.pathname, '/dashboard/profile')
+ assert.equal(unfinished.searchParams.get('status'), 'email-confirmation-pending')
+ assert.equal(unfinished.searchParams.get('portal_link'), 'pending')
+ assert.equal(extraAuthReads, 0)
  let recoverySession = null
  let recoveryReads = 0
  globalThis.__auditRegression.observeOnboardingResume = () => { recoveryReads++ }
@@ -502,22 +602,16 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  const { updateCustomerProfileAction } = await import('../app/dashboard/profile/actions.ts')
  const operations = []
  const baseline = { userId: 'synthetic-user', first_name: 'Tidigare', last_name: '', phone: '0700000000', language_code: 'sv' }
- let localError = null
+ let projectionPending = false
  let remoteError = null
  globalThis.__auditRegression = { db: {
   auth: { getUser: async () => ({ data: { user: { id: baseline.userId } } }) },
-  from: table => ({
-   update(patch) { operations.push({ table, patch }); return this },
-   eq(field, id) { assert.equal(field, 'user_id'); assert.equal(id, baseline.userId); return this },
-   select() { return this },
-   async maybeSingle() { return { data: localError ? null : { user_id: baseline.userId }, error: localError } },
-  }),
  } }
  globalThis.__profileUpdate = {
   async submit({ profile }) {
    if (remoteError) throw remoteError
    operations.push({ target: 'ops', profile })
-   return { ok: true, data: { profile_updated: true } }
+   return { result: { ok: true, data: { profile_updated: true } }, projectionPending }
   },
  }
  const form = new FormData()
@@ -529,7 +623,6 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  await run('profile-updated')
  assert.deepEqual(operations, [
   { target: 'ops', profile: { first_name: 'Ny' } },
-  { table: 'customer_profiles', patch: { first_name: 'Ny' } },
  ])
  operations.length = 0
  await run('profile-reload', { ...baseline, userId: 'other-account' })
@@ -542,7 +635,7 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  await run('profile-invalid-phone')
  assert.deepEqual(operations, [])
  remoteError = null
- localError = { code: 'synthetic_error' }
- await run('profile-local-sync-failed')
+ projectionPending = true
+ await run('profile-visibility-pending')
  console.log('Profile delta, field error and local synchronization checks passed')
 }

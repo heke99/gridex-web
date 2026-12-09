@@ -1,13 +1,15 @@
 import Link from 'next/link'
 import LogoutForm from '@/components/account/LogoutForm'
-import type { ReactNode } from 'react'
+import { Suspense, type ReactNode } from 'react'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getCustomerPortalOverview, getPortalSession } from '@/lib/customerPortal/service'
-import { statusLabel, nextStepDescription, powerOfAttorneyScopeLabel, powerOfAttorneyStatusLabel } from '@/lib/customerPortal/statusHelper'
+import { statusLabel, nextStepDescription, powerOfAttorneyScopeLabel, powerOfAttorneyStatusLabel, supplierSwitchStatusLabel } from '@/lib/customerPortal/statusHelper'
 import { readPortalQueueStatus } from '@/lib/customerPortal/queueStatus'
+import { isOpsError } from '@/lib/ops/errors'
 import { customerInvoiceStatusLabel, formatCustomerDate as formatDate } from '@/lib/customerPortal/display'
-import ContractPricing from '@/components/customer/ContractPricing'
+import { portalBindingProblem } from '@/lib/customerPortal/identityReferences'
+import ContractOverview from '@/components/customer/ContractOverview'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,64 +45,79 @@ function PortalLinkNotice({ message, action }: { message: string; action?: 'acti
   )
 }
 
+async function QueueNotice({ userId, fallback }: { userId: string; fallback?: ReactNode }) {
+  const statuses = await Promise.all([
+    readPortalQueueStatus('portal_onboarding_jobs', userId),
+    readPortalQueueStatus('auth_profile_sync_jobs', userId),
+  ])
+  if (statuses.includes('manual_review')) return <PortalLinkNotice action="support" message="Kopplingen till alla uppgifter på Mina sidor behöver granskas av kundservice. Du behöver inte teckna avtalet igen." />
+  if (statuses.includes('pending')) return <PortalLinkNotice message="Kopplingen till alla uppgifter på Mina sidor slutförs fortfarande. Du behöver inte teckna avtalet igen. Systemet försöker automatiskt igen." />
+  if (statuses.includes('unavailable')) return <PortalLinkNotice message="Kopplingens status kan inte visas just nu. Försök igen senare." />
+  return fallback ?? null
+}
+
 export default async function MinaSidorPage({ searchParams }: {
   searchParams?: Promise<{ portal_link?: string | string[] }>
 }) {
   const session = await getPortalSession().catch((error: unknown) => {
     if (error instanceof CustomerPortalAccessError) redirect(buildLoginRedirect())
+    if (isOpsError(error) && error.code === 'auth_unavailable') return null
     throw error
   })
+  if (!session) return (
+    <main className="mx-auto max-w-7xl px-4 py-10 text-white">
+      <h1 className="text-3xl font-bold">Mina sidor</h1>
+      <PortalLinkNotice message="Inloggningen kan inte verifieras just nu." />
+      <Link href="/mina-sidor" className="mt-3 inline-block underline">Försök igen</Link>
+    </main>
+  )
+
   const { user } = session
   const portalLink = (await searchParams)?.portal_link
-  const hasLinkResult = portalLink === 'invalid' || portalLink === 'review' ||
-    portalLink === 'pending' || portalLink === 'completed'
-
-  const [overview, onboardingStatus, profileSyncStatus] = await Promise.all([
-    getCustomerPortalOverview(undefined, session).catch((error: unknown) => {
-      if (!hasLinkResult) throw error
-      return null
-    }),
-    readPortalQueueStatus('portal_onboarding_jobs', user.id),
-    readPortalQueueStatus('auth_profile_sync_jobs', user.id),
-  ])
-  const queueStatuses = [onboardingStatus, profileSyncStatus]
-  const queueMessage = queueStatuses.includes('unavailable')
-    ? 'Kopplingens status kan inte visas just nu. Försök igen senare.'
-    : queueStatuses.includes('manual_review')
-      ? 'Kopplingen till alla uppgifter på Mina sidor behöver granskas av kundservice. Du behöver inte teckna avtalet igen.'
-      : queueStatuses.includes('pending')
-        ? 'Kopplingen till alla uppgifter på Mina sidor slutförs fortfarande. Du behöver inte teckna avtalet igen. Systemet försöker automatiskt igen.'
-        : null
+  const result = await getCustomerPortalOverview('summary', session).catch((error: unknown) => {
+    if (isOpsError(error) && portalBindingProblem(error.code)) return error
+    if (isOpsError(error) && error.status >= 500) return null
+    if (portalLink === 'invalid' || portalLink === 'review' || portalLink === 'pending' || portalLink === 'completed') return null
+    throw error
+  })
+  const binding = isOpsError(result) ? portalBindingProblem(result.code) : null
+  const overview = isOpsError(result) ? null : result
   const linkMessage = portalLink === 'invalid'
     ? 'Kopplingslänken kunde inte verifieras. Du kan koppla kontot med ditt kundnummer eller kontakta kundservice.'
     : portalLink === 'review'
       ? 'Kopplingsförsöket behöver granskas av kundservice.'
-      : queueMessage ?? (portalLink === 'pending'
+      : portalLink === 'pending'
         ? 'Kopplingen är ännu inte bekräftad. Kontrollera status igen om en stund.'
         : portalLink === 'completed'
           ? overview?.verifiedCustomerAccess
             ? 'Din kundåtkomst är verifierad. Du kan se dina uppgifter på Mina sidor.'
             : 'Kundåtkomsten kunde inte bekräftas just nu. Försök igen om en stund eller kontakta kundservice.'
-          : null)
-  const linkAction = portalLink === 'invalid' ? 'activate' : portalLink === 'review' ||
-    queueStatuses.includes('manual_review') || (portalLink === 'completed' && !overview?.verifiedCustomerAccess)
+          : null
+  const linkAction = portalLink === 'invalid' ? 'activate' : portalLink === 'review' || (portalLink === 'completed' && !overview?.verifiedCustomerAccess)
     ? 'support' : undefined
+  const linkNotice = linkMessage && <PortalLinkNotice message={linkMessage} action={linkAction} />
+  const notices = portalLink === 'invalid' || portalLink === 'review' ? linkNotice : (
+    <Suspense fallback={linkNotice}>
+      <QueueNotice userId={session.user.id} fallback={linkNotice} />
+    </Suspense>
+  )
 
   if (!overview) {
     return (
       <main className="mx-auto max-w-7xl px-4 py-10 text-white">
         <h1 className="text-3xl font-bold">Mina sidor</h1>
-        {linkMessage && <PortalLinkNotice message={linkMessage} action={linkAction} />}
-        <p className="mt-4">Kunduppgifterna kan inte hämtas just nu.</p>
-        <Link href="/mina-sidor" className="mt-2 inline-block underline">Försök igen</Link>
+        {notices}
+        <p role="status" className="mt-4">{binding?.message ?? 'Kunduppgifterna kan inte hämtas just nu.'}</p>
+        {binding ? <Link href="/kundservice" className="mt-2 inline-block underline">Kontakta kundservice</Link> :
+          <Link href="/mina-sidor" className="mt-2 inline-block underline">Försök igen</Link>}
       </main>
     )
   }
 
   const unavailable = overview.unavailableSections ?? []
   const profile = overview.profile
-  const latestContract = overview.contracts[0] ?? null
   const latestSite = overview.sites[0] ?? null
+  const switchStatus = overview.switchStatus
   const activePowerOfAttorney = overview.powersOfAttorney.find(
     (item) => item.status === 'active'
   ) ?? overview.powersOfAttorney[0] ?? null
@@ -157,7 +174,7 @@ export default async function MinaSidorPage({ searchParams }: {
 
         {overview.dataFreshnessMessage && <p role="status" className="mt-4 text-sm text-amber-100">{overview.dataFreshnessMessage}</p>}
 
-        {linkMessage && <PortalLinkNotice message={linkMessage} action={linkAction} />}
+        {notices}
 
         {overview.customerStatus ? (
           <div className={`mt-6 rounded-3xl border p-5 ${overview.customerStatus.can_start_switch === false ? 'border-amber-500/30 bg-amber-500/10 text-amber-50/90' : 'border-cyan-500/20 bg-cyan-500/10 text-cyan-50/90'}`}>
@@ -177,12 +194,12 @@ export default async function MinaSidorPage({ searchParams }: {
 
         <section className="mt-6 grid gap-4 md:grid-cols-4">
           <InfoCard label="Kundnummer" value={profile?.customer_number || profile?.contract_customer_ref || 'Kommer senare'} />
-          <InfoCard label="Avtalsstatus" value={statusLabel(latestContract?.status)} />
+          <InfoCard label="Avtal" value={unavailable.includes('contracts') ? 'Kan inte visas just nu' : String(overview.contracts.length)} />
           <InfoCard label="Anläggning" value={statusLabel(latestSite?.verification_status || latestSite?.resolution_status)} />
           <InfoCard label="Fullmakt" value={unavailable.includes('powers_of_attorney') ? 'Kan inte visas just nu' : activePowerOfAttorney ? powerOfAttorneyStatusLabel(activePowerOfAttorney.status) : 'Saknas eller kontrolleras'} />
         </section>
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
+        <div className={`mt-6 grid gap-6${switchStatus ? ' lg:grid-cols-[1.1fr_0.9fr]' : ''}`}>
           <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
             <h2 className="text-xl font-semibold">Mina uppgifter</h2>
             <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -196,20 +213,23 @@ export default async function MinaSidorPage({ searchParams }: {
             </div>
           </section>
 
-          <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
+          {switchStatus && <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
             <h2 className="text-xl font-semibold">Status för mitt byte</h2>
             <div className="mt-4 space-y-3 text-sm text-gray-300">
-              <p>Status: <span className="text-white">{statusLabel(overview.switchStatus?.status || latestContract?.status)}</span></p>
-              <p>Nästa steg: <span className="text-white">{overview.switchStatus?.next_step ? nextStepDescription(overview.switchStatus.next_step) : 'Vi uppdaterar när nästa steg är klart.'}</span></p>
-              <p>Önskat startdatum: <span className="text-white">{formatDate(overview.switchStatus?.requested_start_date || latestContract?.requested_start_date)}</span></p>
-              <p>Bekräftat startdatum: <span className="text-white">{formatDate(overview.switchStatus?.confirmed_start_date || latestContract?.confirmed_start_date)}</span></p>
+              <p>Status: <span className="text-white">{supplierSwitchStatusLabel(switchStatus.status) ?? 'Status uppdateras'}</span></p>
+              {switchStatus.next_step && <p>Nästa steg: <span className="text-white">{nextStepDescription(switchStatus.next_step)}</span></p>}
+              <p>Anläggnings-ID: <span className="text-white">{switchStatus.facility_id ?? 'Okänt'}</span></p>
+              {switchStatus.metering_point_id && <p>Mätpunkts-ID: <span className="text-white">{switchStatus.metering_point_id}</span></p>}
+              <p>Önskat startdatum: <span className="text-white">{formatDate(switchStatus.requested_start_date)}</span></p>
+              <p>Bekräftat startdatum: <span className="text-white">{formatDate(switchStatus.confirmed_start_date)}</span></p>
+              {switchStatus.actual_start_date && <p>Faktiskt startdatum: <span className="text-white">{formatDate(switchStatus.actual_start_date)}</span></p>}
             </div>
-            {overview.switchStatus?.missing_fields?.length ? (
+            {switchStatus.missing_fields.length ? (
               <div className="mt-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-50/90">
                 Vi kontrollerar några uppgifter innan nästa steg kan slutföras.
               </div>
             ) : null}
-          </section>
+          </section>}
         </div>
 
         <section className="mt-6 rounded-3xl border border-white/10 bg-white/5 p-6">
@@ -222,23 +242,7 @@ export default async function MinaSidorPage({ searchParams }: {
               Visa alla avtal och priser
             </Link>
           </div>
-          {latestContract ? (
-            <div>
-              <div className="mt-5 grid gap-3 md:grid-cols-4">
-                <InfoCard label="Avtal" value={latestContract.contract_name || latestContract.contract_slug || 'Elavtal'} />
-                <InfoCard label="Avtalsnummer" value={latestContract.contract_number || latestContract.contract_external_ref || '—'} />
-                {latestContract.requested_start_date ? <InfoCard label="Önskat startdatum" value={formatDate(latestContract.requested_start_date)} /> : null}
-                {latestContract.confirmed_start_date ? <InfoCard label="Bekräftat startdatum" value={formatDate(latestContract.confirmed_start_date)} /> : null}
-                {latestContract.actual_start_date ? <InfoCard label="Faktiskt startdatum" value={formatDate(latestContract.actual_start_date)} /> : null}
-                {!latestContract.requested_start_date && !latestContract.confirmed_start_date && !latestContract.actual_start_date
-                  ? <InfoCard label="Startdatum" value={formatDate(latestContract.starts_at)} /> : null}
-                <InfoCard label="Status" value={statusLabel(latestContract.status)} />
-              </div>
-              <ContractPricing contract={latestContract} />
-            </div>
-          ) : (
-            <EmptyText>Inget elavtal visas ännu. <Link href="/teckna-avtal" className="text-cyan-300 underline">Teckna ett elavtal</Link> eller <Link href="/aktivera-kundkonto" className="text-cyan-300 underline">koppla ett befintligt kundkonto</Link>.</EmptyText>
-          )}
+          <ContractOverview overview={overview} />
         </section>
 
         <section className="mt-6 rounded-3xl border border-white/10 bg-white/5 p-6">
@@ -304,6 +308,7 @@ export default async function MinaSidorPage({ searchParams }: {
                   title={invoice.invoice_number || invoice.external_invoice_ref || 'Faktura'}
                   meta={`Förfallodatum ${formatDate(invoice.due_at)}`}
                   badge={customerInvoiceStatusLabel(invoice.status)}
+                  href={`/dashboard/invoices/${encodeURIComponent(invoice.invoice_reference)}`}
                 />
               ))}
               {unavailable.includes('invoices') ? <EmptyText>Fakturor kunde inte hämtas just nu.</EmptyText> : overview.invoices.length === 0 ? <EmptyText>Inga fakturor visas ännu.</EmptyText> : null}
@@ -371,11 +376,11 @@ function InfoCard({ label, value }: { label: string; value: string }) {
   )
 }
 
-function ListRow({ title, meta, badge }: { title: string; meta: string; badge: string }) {
+function ListRow({ title, meta, badge, href }: { title: string; meta: string; badge: string; href?: string }) {
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-black/30 p-4 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <div className="text-sm font-medium text-white">{title}</div>
+        {href ? <Link href={href} className="text-sm font-medium text-cyan-300 underline">{title}</Link> : <div className="text-sm font-medium text-white">{title}</div>}
         <div className="mt-1 text-xs text-white/50">{meta}</div>
       </div>
       <span className="w-fit rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] text-white/70">

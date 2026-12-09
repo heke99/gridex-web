@@ -5,7 +5,7 @@ const origin = process.env.GRIDEX_AUDIT_ORIGIN ?? 'http://127.0.0.1:3211'
 const browser=await chromium.launch({headless:true})
 try {
  const page=await browser.newPage()
- const moves=[], support=[]
+ const moves=[], support=[], notificationReads=[]
  let syncCalls=0
  const documentCalls=[], archiveCalls=[]
  const attachmentCalls = new Map()
@@ -14,7 +14,12 @@ try {
   if(url.hostname==='audit.invalid'&&url.pathname==='/auth/v1/recover')return route.fulfill({status:429,json:{code:'over_email_send_rate_limit',msg:'Email rate limit exceeded for this user'}})
   if(url.hostname!=='127.0.0.1')return route.abort()
   if(url.pathname==='/api/web/customer-portal/sync'){syncCalls++;return syncCalls===1?route.fulfill({contentType:'text/html',body:'<html>Unexpected proxy response</html>'}):route.fulfill({json:{data:{ok:false,status:'pending_review',synced:{access_granted:false}},queued:false}})}
-  if(url.pathname==='/api/web/customer/notifications/read')return route.fulfill({json:{ok:true,queued:false,opsSynced:true,localSynced:true}})
+  if(url.pathname==='/api/web/customer/notifications/read'){
+   const intent=route.request().postDataJSON()
+   notificationReads.push(intent.client_operation_id)
+   const notificationIds=notificationReads.length===1?['different-reference']:intent.notification_ids
+   return route.fulfill({json:{ok:true,queued:false,opsSynced:true,localSynced:false,receipt:{notificationIds,readAt:'2026-12-08T10:00:00Z'}}})
+  }
   if(url.pathname==='/api/support/public'){support.push(route.request().postDataJSON());return support.length===1?route.fulfill({status:503,json:{error:'Syntetiskt osäkert svar'}}):route.fulfill({json:{ok:true,ticketId:'synthetic-ticket',confirmation_status:'queued'}})}
   if(url.pathname==='/api/web/customer/move-out'){
    moves.push(route.request().postDataJSON())
@@ -32,6 +37,7 @@ try {
   }
   if (url.pathname === '/api/web/customer/powers-of-attorney/evidence') {
    archiveCalls.push(url.searchParams.get('cursor'))
+   if (archiveCalls.length === 1) return route.fulfill({ json: { data: [] } })
    return route.fulfill({json:{data:[{power_of_attorney_reference:'poa-two',verification_reference:'arkiv-sida-två',archive_status:'missing'}],
     page:{has_more:false,next_cursor:null}}})
   }
@@ -56,12 +62,14 @@ try {
  await page.getByRole('button',{name:'Uppdatera Mina sidor',exact:true}).click()
  await page.getByText('Kopplingen inväntar behandling. Tillgången till Mina sidor är ännu inte bekräftad.',{exact:true}).waitFor()
  console.log('PASSED F37: pending review is shown as pending')
- await page.locator('input[type=date]').fill('2026-12-06')
+ const moveDate = await page.locator('input[type=date]').getAttribute('min')
+ assert.match(moveDate, /^\d{4}-\d{2}-\d{2}$/)
+ await page.locator('input[type=date]').fill(moveDate)
  await page.getByRole('button',{name:'Skicka flyttanmälan',exact:true}).click()
  await page.getByText('Syntetiskt osäkert svar efter mottagen operation',{exact:true}).waitFor()
  await page.reload({waitUntil:'networkidle'})
  await page.waitForFunction(()=>document.documentElement.dataset.auditReady==='true')
- await page.locator('input[type=date]').fill('2026-12-06')
+ await page.locator('input[type=date]').fill(moveDate)
  await page.getByRole('button',{name:'Skicka flyttanmälan',exact:true}).click()
  await page.getByText(/Flyttanmälan är skickad.*synthetic-move-receipt/).waitFor()
  assert.equal(moves.length,2);assert.equal(moves[0].client_operation_id,moves[1].client_operation_id)
@@ -72,7 +80,11 @@ try {
  await page.getByText('För många försök. Vänta en stund innan du begär en ny återställningslänk.',{exact:true}).waitFor()
  console.log('PASSED F41/W01: recovery rate limits with user wording display a wait instruction')
  await page.getByRole('button',{name:'Markera som läst',exact:true}).click()
+ await page.getByText('Lässtatusen kunde inte bekräftas. Försök igen.',{exact:true}).waitFor()
+ await page.getByText('Senaste meddelandet är oläst.',{exact:true}).waitFor()
+ await page.getByRole('button',{name:'Markera som läst',exact:true}).click()
  await page.getByText('Senaste meddelandet är oläst.',{exact:true}).waitFor({state:'hidden'})
+ assert.equal(notificationReads.length,2);assert.equal(notificationReads[0],notificationReads[1]);
  console.log('PASSED W06: confirmed notification read removes unread label')
  for(let attempt=0;attempt<2;attempt++){
   await page.locator('#name').fill('Testkund')
@@ -87,13 +99,25 @@ try {
  assert.equal(support.length,2);assert.equal(support[0].client_operation_id,support[1].client_operation_id)
  console.log('PASSED W02/W03: support limits and durable retry identity in browser')
  await page.getByRole('link', { name: 'Visa fler fullmakter' }).click()
+ await page.getByText('Nästa sida kunde inte hämtas. Försök igen.').waitFor()
+ await page.getByText('Verifikationsnummer: arkiv-sida-ett').waitFor()
+ assert.equal(new URL(page.url()).searchParams.has('poa_cursor'), false)
+ await page.getByRole('link', { name: 'Visa fler fullmakter' }).click()
  await page.getByText('Verifikationsnummer: arkiv-sida-två').waitFor()
  assert.deepEqual(documentCalls, [])
+ const nextDocument = new URL(await page.getByRole('link', { name: 'Visa fler dokument' }).getAttribute('href'), origin)
+ assert.equal(nextDocument.searchParams.get('poa_cursor'), 'archive-next')
  await page.getByRole('link', { name: 'Visa fler dokument' }).click()
  await page.getByText('Ordinarie dokument sida två').waitFor()
  assert.equal(await page.getByText('Verifikationsnummer: arkiv-sida-två').count(),1)
+ assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { poa_cursor: 'archive-next', document_cursor: 'documents-next' })
+ await page.goBack()
+ await page.getByText('Ordinarie dokument sida ett').waitFor()
+ await page.getByText('Verifikationsnummer: arkiv-sida-två').waitFor()
+ await page.goForward()
+ await page.getByText('Ordinarie dokument sida två').waitFor()
  assert.deepEqual(documentCalls,['documents-next'])
- assert.deepEqual(archiveCalls,['archive-next'])
+ assert.deepEqual(archiveCalls,['archive-next','archive-next'])
  console.log('PASSED GW25: ordinary documents and power-of-attorney archives paginate independently')
  for (const kind of ['customer-attachment', 'staff-attachment']) {
   const form = page.getByTestId(kind)

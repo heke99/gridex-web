@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto'
 import type { User } from '@supabase/supabase-js'
 import {
   submitOpsCustomerPortalSync,
@@ -21,6 +22,7 @@ export type PortalOnboardingResult = {
   status: PortalOnboardingStatus
   userId?: string | null
   message?: string | null
+  processingFailed?: boolean
 }
 
 export type PortalOnboardingInput = {
@@ -57,6 +59,8 @@ type PortalOnboardingJob = {
   status: 'pending' | 'processing' | 'completed' | 'retryable_failure' | 'manual_review'
   email: string
   auth_user_id: string | null
+  invitation_nonce: string | null
+  invitation_auth_user_id: string | null
   payload: PortalOnboardingInput
   attempt_count: number
   max_attempts: number
@@ -66,11 +70,11 @@ type PortalOnboardingJob = {
   updated_at: string
 }
 
-const JOB_COLUMNS = 'id,submission_attempt_id,status,email,auth_user_id,payload,attempt_count,max_attempts,next_attempt_at,last_error,locked_at,updated_at'
+const JOB_COLUMNS = 'id,submission_attempt_id,status,email,auth_user_id,invitation_nonce,invitation_auth_user_id,payload,attempt_count,max_attempts,next_attempt_at,last_error,locked_at,updated_at'
 const EXISTING_ACCOUNT_MESSAGE = 'Ett konto finns redan för e-postadressen. Logga in för att koppla den här teckningen till Mina sidor. Välj själv återställning av lösenord om du behöver en ny inloggningslänk.'
 
 function waitingForExistingAccount(job: PortalOnboardingJob): boolean {
-  return job.next_attempt_at === null && job.last_error === 'existing_auth_user_requires_login' &&
+  return !job.invitation_auth_user_id && job.next_attempt_at === null && job.last_error === 'existing_auth_user_requires_login' &&
     (job.status === 'pending' || job.status === 'manual_review')
 }
 
@@ -97,6 +101,18 @@ function fullName(input: PortalOnboardingInput): string | null {
   return [input.firstName, input.lastName].filter(Boolean).join(' ').trim() || null
 }
 
+export function initialPortalProfile(input: PortalOnboardingInput, authEmail: string | null) {
+  return {
+    email: authEmail,
+    first_name: input.firstName ?? null,
+    last_name: input.lastName ?? null,
+    full_name: fullName(input),
+    phone: input.phone ?? null,
+    customer_type: input.customerType,
+    company_name: input.companyName ?? null,
+  }
+}
+
 function isUuid(value: string | null | undefined): value is string {
   return Boolean(
     value &&
@@ -109,9 +125,9 @@ function authRedirectTo(): string {
   return `${siteUrl()}/auth/confirm?next=${next}`
 }
 
-async function loadServiceClient(): Promise<SupabaseServiceClient> {
-  const { supabaseService } = await import('@/lib/supabase/service')
-  return supabaseService
+async function loadServiceClient(signal?: AbortSignal): Promise<SupabaseServiceClient> {
+  const { supabaseService, scopedSupabaseService } = await import('@/lib/supabase/service')
+  return signal ? scopedSupabaseService(signal) : supabaseService
 }
 
 async function findSafelyLinkedProfile(
@@ -163,11 +179,6 @@ function profilePayload(
   const app = input.application
   return {
     user_id: userId,
-    email: normalizeEmail(input.email),
-    first_name: input.firstName ?? null,
-    last_name: input.lastName ?? null,
-    full_name: fullName(input),
-    phone: input.phone ?? null,
     onboarding_state: onboardingState,
     billing_customer_ref: app.customer_number ?? app.customer_reference ?? null,
     contract_customer_ref: app.customer_number ?? app.external_customer_id ?? null,
@@ -175,8 +186,6 @@ function profilePayload(
     customer_number: app.customer_number ?? null,
     external_customer_id: app.external_customer_id ?? null,
     portal_identity_id: portalIdentityId ?? undefined,
-    customer_type: input.customerType,
-    company_name: input.companyName ?? null,
     metadata: {
       source: 'ops_application_onboarding',
       submission_attempt_id: input.submissionAttemptId,
@@ -198,12 +207,13 @@ async function upsertLocalPortalRows(
   supabase: SupabaseServiceClient,
   input: PortalOnboardingInput,
   userId: string,
+  authEmail: string | null,
   onboardingState: 'portal_email_confirmation_sent' | 'portal_existing_customer_linked' | 'verified',
   portalIdentityId: string | null | undefined,
   assertClaim: () => Promise<void>,
 ) {
   await writePortalProfileWithStableIdentity(supabase, userId, input.application,
-    profilePayload(input, userId, onboardingState, portalIdentityId), assertClaim)
+    profilePayload(input, userId, onboardingState, portalIdentityId), assertClaim, initialPortalProfile(input, authEmail))
 
   const contractExternalReference =
     input.application.contract_reference ?? input.application.contract_number ?? null
@@ -302,6 +312,7 @@ async function updateClaimedJob(
   id: string,
   claim: PortalProcessingClaim,
   patch: Record<string, unknown>,
+  beforeInvitationProof = false,
 ): Promise<void> {
   let update = supabase
     .from('portal_onboarding_jobs')
@@ -311,6 +322,7 @@ async function updateClaimedJob(
     .eq('attempt_count', claim.attempt)
     .eq('locked_at', claim.lockedAt)
   update = claim.authUserId ? update.eq('auth_user_id', claim.authUserId) : update.is('auth_user_id', null)
+  if (beforeInvitationProof) update = update.is('invitation_auth_user_id', null)
   const { data, error } = await update.select('id').maybeSingle<{ id: string }>()
   if (error) throw new Error(`Portal onboarding claimed update failed: ${error.message}`)
   if (!data) throw new Error('Portal onboarding processing claim was lost.')
@@ -337,6 +349,9 @@ async function claimJob(
     .eq('next_attempt_at', job.next_attempt_at)
     .in('status', ['pending', 'retryable_failure'])
   update = job.auth_user_id ? update.eq('auth_user_id', job.auth_user_id) : update.is('auth_user_id', null)
+  update = job.invitation_auth_user_id
+    ? update.eq('invitation_auth_user_id', job.invitation_auth_user_id)
+    : update.is('invitation_auth_user_id', null)
   const { data, error } = await update.select('id').maybeSingle<{ id: string }>()
   if (error) throw new Error(`Portal onboarding job claim failed: ${error.message}`)
   return data ? { attempt, lockedAt, authUserId: job.auth_user_id } : null
@@ -350,11 +365,13 @@ function retryAt(attempt: number): string {
 async function queueJob(
   supabase: SupabaseServiceClient,
   input: PortalOnboardingInput,
+  keepSchedule = false,
 ): Promise<PortalOnboardingJob> {
   function verifyIdentity(job: PortalOnboardingJob) {
+    const boundUserId = job.auth_user_id ?? job.invitation_auth_user_id
     if (normalizeEmail(job.email) !== normalizeEmail(input.email) ||
       stablePortalCustomerIdentityConflicts(job.payload.application, input.application) ||
-      (job.auth_user_id && input.authenticatedUserId && job.auth_user_id !== input.authenticatedUserId)) {
+      (boundUserId && input.authenticatedUserId && boundUserId !== input.authenticatedUserId)) {
       throw new OpsError('Teckningens kundkoppling stämmer inte med det väntande försöket.', 409, {
         code: 'portal_onboarding_job_identity_conflict', retryable: false,
       })
@@ -372,7 +389,7 @@ async function queueJob(
   }
 
   const existing = await readJob()
-  if (existing && (existing.status === 'completed' || existing.status === 'processing' ||
+  if (existing && (keepSchedule || existing.status === 'completed' || existing.status === 'processing' ||
     existing.status === 'manual_review' || waitingForExistingAccount(existing))) return existing
 
   const now = new Date().toISOString()
@@ -436,6 +453,7 @@ async function processJob(
   supabase: SupabaseServiceClient,
   job: PortalOnboardingJob,
   onClaim?: (claim: PortalProcessingClaim) => void,
+  signal?: AbortSignal,
 ): Promise<PortalOnboardingResult> {
   if (job.status === 'completed') return { status: 'profile_linked', userId: job.auth_user_id }
   if (waitingForExistingAccount(job)) return { status: 'pending', message: EXISTING_ACCOUNT_MESSAGE }
@@ -463,12 +481,13 @@ async function processJob(
   const assertClaim = () => assertWorkerClaim(supabase, job.id, processingClaim)
 
   try {
-    if (input.authenticatedUserId && job.auth_user_id && input.authenticatedUserId !== job.auth_user_id) {
+    const boundUserId = job.auth_user_id ?? job.invitation_auth_user_id
+    if (input.authenticatedUserId && boundUserId && input.authenticatedUserId !== boundUserId) {
       throw new OpsError('Kundkontot stämmer inte med den väntande kopplingen.', 409, {
         code: 'portal_onboarding_auth_binding_conflict', retryable: false,
       })
     }
-    let userId = input.authenticatedUserId?.trim() || job.auth_user_id
+    let userId = input.authenticatedUserId?.trim() || boundUserId
 
     if (!userId) {
       const safelyLinked = await findSafelyLinkedProfile(supabase, input)
@@ -476,7 +495,8 @@ async function processJob(
     }
 
     if (!userId) {
-      await assertClaim()
+      const invitationNonce = job.invitation_nonce ?? randomUUID()
+      await updateClaimedJob(supabase, job.id, processingClaim, { invitation_nonce: invitationNonce }, true)
       const { data, error } = await supabase.auth.admin.inviteUserByEmail(normalizeEmail(input.email), {
         redirectTo: authRedirectTo(),
         data: {
@@ -486,9 +506,19 @@ async function processJob(
           contract_number: input.application.contract_number ?? null,
           application_number: input.application.application_number ?? null,
           source: 'gridex_website_application',
+          gridex_portal_invitation: invitationNonce,
         },
       })
-      if (error) {
+      if (!error) {
+        userId = data.user?.id ?? null
+      } else {
+        const { data: invitation, error: proofError } = await supabase.from('portal_onboarding_jobs')
+          .select('invitation_auth_user_id').eq('id', job.id).eq('invitation_nonce', invitationNonce)
+          .maybeSingle<{ invitation_auth_user_id: string | null }>()
+        if (proofError) throw new Error('Portal onboarding invitation proof could not be loaded.')
+        userId = invitation?.invitation_auth_user_id ?? null
+      }
+      if (error && !userId) {
         if (!isExistingAuthUserInviteError(error)) {
           throw new Error(`Supabase invite failed: ${error.message}`)
         }
@@ -500,13 +530,12 @@ async function processJob(
           last_error: 'existing_auth_user_requires_login',
           next_attempt_at: null,
           locked_at: null,
-        })
+        }, true)
         return {
           status: 'pending',
           message: EXISTING_ACCOUNT_MESSAGE,
         }
       }
-      userId = data.user?.id ?? null
       if (!userId) throw new Error('Supabase invite returned no user id.')
       await updateClaimedJob(supabase, job.id, processingClaim, { auth_user_id: userId })
     }
@@ -518,12 +547,13 @@ async function processJob(
     assertPortalOnboardingAuthUserEligible(userId, authData.user)
     await assertProfileCompatible(supabase, userId, input)
     const isConfirmed = confirmed(authData.user)
+    const authEmail = normalizeEmail(authData.user.email ?? '') || null
 
     if (processingClaim.authUserId !== userId) {
       await updateClaimedJob(supabase, job.id, processingClaim, { auth_user_id: userId })
     }
     if (!isConfirmed) {
-      await upsertLocalPortalRows(supabase, input, userId, 'portal_email_confirmation_sent', undefined, assertClaim)
+      await upsertLocalPortalRows(supabase, input, userId, authEmail, 'portal_email_confirmation_sent', undefined, assertClaim)
       await updateClaimedJob(supabase, job.id, processingClaim, {
         status: 'pending',
         auth_user_id: userId,
@@ -554,24 +584,30 @@ async function processJob(
       }
     }
 
+    if (!authEmail) throw new OpsError('Kundkontot saknar en verifierad e-postadress.', 403, {
+      code: 'portal_onboarding_auth_email_required', retryable: false,
+    })
+    // A verified change of login address requires a new request body and idempotency key.
+    const syncKey = authEmail === normalizeEmail(input.email) ? input.submissionAttemptId :
+      createHash('sha256').update(JSON.stringify([input.submissionAttemptId, authEmail])).digest('hex')
     await assertClaim()
     const sync = await submitOpsCustomerPortalSync({
       identity: {
         userId,
-        email: normalizeEmail(input.email),
+        email: authEmail,
         customerNumber: input.application.customer_number,
         externalCustomerId,
       },
-      idempotencyKey: input.submissionAttemptId,
+      idempotencyKey: syncKey,
       customerNumber: input.application.customer_number,
       externalCustomerId,
-      email: normalizeEmail(input.email),
+      email: authEmail,
       metadata: {
         source: 'website_portal_onboarding_reconciliation',
         submission_attempt_id: input.submissionAttemptId,
         application_number: input.application.application_number,
       },
-    })
+    }, signal)
 
     const accessGranted = sync.synced?.access_granted === true
     const portalRole = syncedText(sync.synced, ['portal_role', 'role'])
@@ -582,7 +618,7 @@ async function processJob(
     }
 
     const portalIdentityId = syncedText(sync.synced, ['identity_id', 'portal_identity_id', 'customer_portal_user_id'])
-    await upsertLocalPortalRows(supabase, input, userId, 'verified', portalIdentityId ?? userId, assertClaim)
+    await upsertLocalPortalRows(supabase, input, userId, authEmail, 'verified', portalIdentityId ?? userId, assertClaim)
     await updateClaimedJob(supabase, job.id, processingClaim, {
       status: 'completed',
       auth_user_id: userId,
@@ -593,6 +629,7 @@ async function processJob(
     })
     return { status: 'profile_linked', userId }
   } catch (error) {
+    signal?.throwIfAborted()
     const message = error instanceof Error ? error.message : String(error)
     const exhausted = (isOpsError(error) && !error.retryable) || attempt >= job.max_attempts
     await updateClaimedJob(supabase, job.id, processingClaim, {
@@ -602,20 +639,26 @@ async function processJob(
       locked_at: null,
     }).catch((jobError) => console.error('[customer portal] failed to persist retry state', jobError))
     console.error('[customer portal] durable onboarding attempt failed', error)
-    return { status: exhausted ? 'failed' : 'pending', message }
+    return { status: exhausted ? 'failed' : 'pending', message, processingFailed: true }
   }
 }
 
 export async function ensureCustomerPortalOnboarding(
   input: PortalOnboardingInput,
+  options?: { queueOnly: true },
 ): Promise<PortalOnboardingResult> {
   if (env('GRIDEX_ENABLE_PORTAL_ONBOARDING') === 'false') return { status: 'skipped' }
   if (!input.application.customer_number && !input.application.external_customer_id) {
     return { status: 'pending', message: 'OPS returned no customer reference yet.' }
   }
   try {
-    const supabase = await loadServiceClient()
-    return await processJob(supabase, await queueJob(supabase, input))
+    const supabase = await loadServiceClient(options?.queueOnly ? AbortSignal.timeout(4_000) : undefined)
+    const job = await queueJob(supabase, input, options?.queueOnly)
+    if (!options?.queueOnly) return await processJob(supabase, job)
+    if (job.status === 'completed') return { status: 'profile_linked', userId: job.auth_user_id }
+    if (waitingForExistingAccount(job)) return { status: 'pending', message: EXISTING_ACCOUNT_MESSAGE }
+    if (job.status === 'manual_review') return { status: 'pending', message: 'Mina sidor-kopplingen behöver verifieras av kundservice.' }
+    return { status: 'pending' }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error('[customer portal] onboarding could not be queued', error)
@@ -630,6 +673,7 @@ function onboardingIdentityKeys(job: PortalOnboardingJob): string[] {
     ['email', normalizeEmail(job.email)],
     ['email', typeof job.payload?.email === 'string' ? normalizeEmail(job.payload.email) : null],
     ['auth', job.auth_user_id],
+    ['auth', job.invitation_auth_user_id],
     ['auth', job.payload?.authenticatedUserId],
     ['customer', job.payload?.application?.customer_number],
     ['external', job.payload?.application?.external_customer_id],
@@ -641,15 +685,17 @@ export async function processPortalOnboardingJobs(limit = 25, signal?: AbortSign
   completed: number
   pending: number
   failed: number
+  oldestRunnableAgeMs: number | null
 }> {
   signal?.throwIfAborted()
-  const supabase = await loadServiceClient()
+  const supabase = await loadServiceClient(signal)
   await recoverStalePortalOnboardingJobs(supabase)
+  const selectedAt = Date.now()
   const { data, error } = await supabase
     .from('portal_onboarding_jobs')
     .select(JOB_COLUMNS)
     .in('status', ['pending', 'retryable_failure'])
-    .lte('next_attempt_at', new Date().toISOString())
+    .lte('next_attempt_at', new Date(selectedAt).toISOString())
     .order('next_attempt_at', { ascending: true })
     .limit(Math.max(1, Math.min(limit, 100)))
     .returns<PortalOnboardingJob[]>()
@@ -681,9 +727,9 @@ export async function processPortalOnboardingJobs(limit = 25, signal?: AbortSign
           if (job.status !== 'retryable_failure' || !job.next_attempt_at) return
           retriesStarted++
           maxRetryLagMs = Math.max(maxRetryLagMs, Date.parse(claim.lockedAt) - Date.parse(job.next_attempt_at))
-        })
+        }, signal)
         if (result.status === 'profile_linked') completed += 1
-        else if (result.status === 'failed') failed += 1
+        else if (result.status === 'failed' || result.processingFailed) failed += 1
         else pending += 1
       } catch (error) {
         failed += 1
@@ -691,8 +737,11 @@ export async function processPortalOnboardingJobs(limit = 25, signal?: AbortSign
       }
     }))
   }
+  signal?.throwIfAborted()
   if (retriesStarted) console.info('[customer portal onboarding] retry delay', { retriesStarted, maxRetryLagMs })
-  return { processed: (data ?? []).length, completed, pending, failed }
+  const earliest = Date.parse(data?.[0]?.next_attempt_at ?? '')
+  const oldestRunnableAgeMs = Number.isFinite(earliest) ? Math.max(0, selectedAt - earliest) : null
+  return { processed: (data ?? []).length, completed, pending, failed, oldestRunnableAgeMs }
 }
 
 export async function resumePortalOnboardingForConfirmedUser(input: {
@@ -715,13 +764,16 @@ export async function resumePortalOnboardingForConfirmedUser(input: {
   let completed = 0
   let processed = 0
   for (const job of data ?? []) {
-    if (job.auth_user_id && job.auth_user_id !== input.userId) continue
+    const boundUserId = job.auth_user_id ?? job.invitation_auth_user_id
+    if (boundUserId && boundUserId !== input.userId) continue
     const now = new Date().toISOString()
     const waitingForLogin = waitingForExistingAccount(job)
-    if (job.attempt_count >= job.max_attempts || (!waitingForLogin && !dueForProcessing(job, now))) continue
+    const confirmedInvitation = job.invitation_auth_user_id === input.userId &&
+      (job.status === 'pending' || job.status === 'retryable_failure')
+    if (job.attempt_count >= job.max_attempts || (!waitingForLogin && !confirmedInvitation && !dueForProcessing(job, now))) continue
 
     const payload = { ...job.payload, authenticatedUserId: input.userId }
-    const nextAttemptAt = waitingForLogin ? now : job.next_attempt_at
+    const nextAttemptAt = waitingForLogin || confirmedInvitation ? now : job.next_attempt_at
     const status = waitingForLogin ? 'pending' : job.status
     let update = supabase.from('portal_onboarding_jobs').update({
       auth_user_id: input.userId,
@@ -734,9 +786,12 @@ export async function resumePortalOnboardingForConfirmedUser(input: {
       .eq('status', job.status)
       .eq('attempt_count', job.attempt_count)
     update = job.auth_user_id ? update.eq('auth_user_id', job.auth_user_id) : update.is('auth_user_id', null)
+    update = job.invitation_auth_user_id
+      ? update.eq('invitation_auth_user_id', job.invitation_auth_user_id)
+      : update.is('invitation_auth_user_id', null)
     update = waitingForLogin
       ? update.is('next_attempt_at', null).eq('last_error', 'existing_auth_user_requires_login')
-      : update.eq('next_attempt_at', job.next_attempt_at)
+      : job.next_attempt_at ? update.eq('next_attempt_at', job.next_attempt_at) : update.is('next_attempt_at', null)
     const { data: resumed, error: resumeError } = await update.select('id').maybeSingle<{ id: string }>()
     if (resumeError) throw new Error('Portal onboarding resume claim failed: ' + resumeError.message)
     if (!resumed) continue

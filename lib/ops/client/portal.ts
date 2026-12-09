@@ -47,6 +47,7 @@ import { annualToMonthlyKwh } from '@/lib/website/consumptionEstimator'
 import type { components as WebsiteApiComponents } from '@/lib/ops/generated/website-api';
 import { isStrictCalendarDate, stockholmCalendarDate } from '@/lib/website/businessDate'
 import { canonicalSha256 } from '@/lib/ops/canonicalJson'
+import { notificationTimestamp } from '@/lib/customerPortal/notificationData'
 import { logContractVersionDrift } from '@/lib/ops/contractCompatibility'
 import {
   CONTRACT_PARSER_VERSION,
@@ -347,17 +348,19 @@ export async function fetchOpsCustomerResource(
   resource: OpsCustomerReadResource,
   opaqueId?: string | null,
   listQuery?: string | URLSearchParams | null,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const basePath = OPS_CUSTOMER_READ_PATHS[resource];
+  const init = signal ? { signal } : undefined;
   if (listQuery instanceof URLSearchParams && opaqueId == null) {
     if (!['metering-values', 'documents', 'legal-acceptances', 'powers-of-attorney'].includes(resource)) {
       throw new Error('Invalid customer list query target')
     }
-    return opsCustomerFetch(listQuery.size ? `${basePath}?${listQuery}` : basePath, identity);
+    return opsCustomerFetch(listQuery.size ? `${basePath}?${listQuery}` : basePath, identity, init);
   }
   if (typeof listQuery === 'string' && listQuery) {
-    if (resource !== 'invoices' || opaqueId != null) throw new Error('Invalid invoicing pagination target')
-    return opsCustomerFetch(`${basePath}?${new URLSearchParams({ cursor: listQuery })}`, identity);
+    if (!['invoices', 'sites', 'documents', 'notifications'].includes(resource) || opaqueId != null) throw new Error('Invalid customer pagination target')
+    return opsCustomerFetch(`${basePath}?${new URLSearchParams({ cursor: listQuery })}`, identity, init);
   }
   if (opaqueId !== undefined && opaqueId !== null) {
     const id = opaqueId.trim();
@@ -369,11 +372,11 @@ export async function fetchOpsCustomerResource(
     }
     const detailPath = `${basePath}/${encodeURIComponent(id)}`;
     const query = listQuery instanceof URLSearchParams ? `?${listQuery}` : '';
-    return opsCustomerFetch(detailPath + query, identity);
+    return opsCustomerFetch(detailPath + query, identity, init);
   }
   return opsCustomerFetch(basePath, identity, resource === "contracts"
-    ? { headers: CONTRACT_READ_HEADERS }
-    : undefined);
+    ? { ...init, headers: CONTRACT_READ_HEADERS }
+    : init);
 }
 
 export function rowsAsObjects(payload: unknown): Record<string, unknown>[] {
@@ -456,7 +459,7 @@ export async function fetchOpsCustomerPortalBundle(
 export async function markOpsCustomerNotificationsRead(
   identity: OpsPortalIdentity,
   input: { notificationIds: string[]; operationId: string },
-): Promise<void> {
+) {
   const ids = [...new Set(input.notificationIds.map((id) => id.trim()).filter(Boolean))];
   if (ids.length === 0) {
     throw new OpsError("Minst en notis måste anges.", 400, {
@@ -470,11 +473,23 @@ export async function markOpsCustomerNotificationsRead(
     `notification-read:${identity.userId}:${input.operationId}`,
   );
 
-  await opsCustomerFetch("/api/v1/customer/notifications/read", identity, {
+  const response = await opsCustomerFetch("/api/v1/customer/notifications/read", identity, {
     method: "POST",
     headers,
     body: JSON.stringify({ notification_references: ids }),
   });
+  const receipt = recordValue(recordValue(response)?.data);
+  const readAt = notificationTimestamp(normalizeText(receipt?.read_at));
+  const references = receipt?.notification_references;
+  const updated = receipt?.updated_count;
+  if (!readAt || !Array.isArray(references) ||
+    references.length !== ids.length || !ids.every(id => references.includes(id)) ||
+    typeof updated !== 'number' || !Number.isSafeInteger(updated) || updated < 0 || updated > ids.length) {
+    throw new OpsError('Gridex kunde inte bekräfta meddelandets lässtatus.', 502, {
+      code: 'ops_notification_read_receipt_invalid',
+    });
+  }
+  return { readAt };
 }
 
 export function normalizeWarnings(row: Record<string, unknown>): string[] {
@@ -539,6 +554,7 @@ export async function submitOpsCustomerPortalSync(
     email?: string | null;
     metadata?: Record<string, unknown>;
   },
+  signal?: AbortSignal,
 ): Promise<OpsCustomerSyncResult> {
   const headers = portalHeaders(input.identity);
   const customerNumber = normalizeText(input.customerNumber) ?? normalizeText(input.identity.customerNumber)
@@ -570,6 +586,7 @@ export async function submitOpsCustomerPortalSync(
     method: "POST",
     headers,
     body: JSON.stringify(body),
+    signal,
   });
   const row = responseObject(payload);
   const data = recordValue(row.data);

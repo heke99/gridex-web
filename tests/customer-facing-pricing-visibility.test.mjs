@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { issueWebsitePricingQuote, verifyWebsitePricingQuote } from '../lib/website/pricingQuote.ts'
+import { normalizePublicContractApiPayload } from '../lib/website/publicContractContract.ts'
+import { buildPublicContractDisplay } from '../lib/website/publicContractDisplay.ts'
+import { toBrowserPublicContract } from '../lib/website/publicDtos.ts'
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
@@ -66,6 +69,7 @@ const issued = issueWebsitePricingQuote({
     valid_until: '2030-01-01T00:00:00.000Z',
     pricing_snapshot_schema_version: '2026-08-02.1',
     price_option_reference: 'price_option_visibility',
+    price_option_terms: { binding_months: 12, auto_renew_enabled: true, renewal_term_months: 6 },
     area_price_reference: 'area_price_visibility_se3',
     invoice_delivery_method: 'email',
     selected_component_references: [],
@@ -101,6 +105,7 @@ const tokenPayload = JSON.parse(Buffer.from(issued.token.split('.')[2], 'base64u
 assert.equal(tokenPayload.specification?.fees?.invoiceFeeSek, 19, 'canonical signed audit state must retain hidden fees')
 assert.equal(tokenPayload.total_monthly_cost_sek, 208, 'the browser total must still include the hidden invoice fee')
 assert.equal(tokenPayload.area_price_reference, 'area_price_visibility_se3', 'signed quote must retain canonical area price reference')
+assert.deepEqual(tokenPayload.price_option_terms, { binding_months: 12, auto_renew_enabled: true, renewal_term_months: 6 })
 assert.deepEqual(tokenPayload.settlement, {
   model: 'fixed_price',
   customer_accepts: 'fixed_energy_price',
@@ -116,3 +121,21 @@ assert.equal(resultCard.includes('kommer från OPS'), false)
 assert.equal(resultCard.includes('fees.invoiceFeeSek'), false)
 assert.equal(resultCard.includes('• inräknad'), false)
 assert.equal(resultCard.includes('CUSTOMER_NETWORK_FEE_NOTICE'), true)
+
+const published = JSON.parse(read('tests/fixtures/public-contracts.ops-2026-10-04.1.json')).data[0]
+const publicOffer = normalizePublicContractApiPayload(published)
+assert.ok(publicOffer)
+const contradictory = { ...publicOffer, binding_period_months: 12, automatic_renewal: true }
+const paused = buildPublicContractDisplay(contradictory)
+assert.equal(paused.ready, true)
+assert.equal(paused.onlineReady, false)
+assert.ok(paused.rows.every(row => !['binding_period_months', 'automatic_renewal'].includes(row.key)))
+assert.equal(toBrowserPublicContract(contradictory).binding_period_months, null)
+assert.equal(toBrowserPublicContract(contradictory).automatic_renewal, null)
+
+const laterTerms = { ...publicOffer.price_options[0], binding_months: 12, auto_renew_enabled: true,
+  renewal_term_months: 6, earliest_start_date: '2027-01-01', price_option_reference: 'separate_option' }
+const partial = buildPublicContractDisplay({ ...contradictory, price_options: [publicOffer.price_options[0], laterTerms] })
+assert.equal(partial.onlineReady, true)
+assert.equal(partial.rows.find(row => row.key === 'price_option_terms_notice')?.formatted, 'Visas för ditt prisalternativ')
+assert.equal(partial.rows.some(row => row.key === 'automatic_renewal'), false)

@@ -1,5 +1,5 @@
 import { submitOpsCustomerPortalSync, isOpsError, OpsError } from '@/lib/ops/client'
-import { assertPortalOnboardingAuthUserEligible, type PortalOnboardingInput } from '@/lib/customerPortal/onboarding'
+import { assertPortalOnboardingAuthUserEligible, initialPortalProfile, type PortalOnboardingInput } from '@/lib/customerPortal/onboarding'
 import { stablePortalCustomerIdentityConflicts, writePortalProfileWithStableIdentity } from '@/lib/customerPortal/stableIdentity'
 import { supabaseService } from '@/lib/supabase/service'
 import { readWebsiteApplicationResultState } from '@/lib/website/applicationResultStore'
@@ -19,6 +19,7 @@ type PortalClaimJob = {
   status: 'pending' | 'processing' | 'completed' | 'retryable_failure' | 'manual_review'
   email: string
   auth_user_id: string | null
+  invitation_auth_user_id: string | null
   customer_number: string | null
   external_customer_id: string | null
   payload: PortalOnboardingInput
@@ -52,11 +53,6 @@ function syncedText(row: Record<string, unknown> | null | undefined, keys: strin
   return null
 }
 
-function fullName(input: PortalOnboardingInput): string | null {
-  if (input.customerType === 'business') return input.companyName?.trim() || null
-  return [input.firstName, input.lastName].filter(Boolean).join(' ').trim() || null
-}
-
 async function markJob(
   job: PortalClaimJob,
   patch: Record<string, unknown>,
@@ -69,6 +65,9 @@ async function markJob(
     .eq('attempt_count', job.attempt_count)
   update = job.locked_at ? update.eq('locked_at', job.locked_at) : update.is('locked_at', null)
   update = job.auth_user_id ? update.eq('auth_user_id', job.auth_user_id) : update.is('auth_user_id', null)
+  update = job.invitation_auth_user_id
+    ? update.eq('invitation_auth_user_id', job.invitation_auth_user_id)
+    : update.is('invitation_auth_user_id', null)
   const { data, error } = await update.select('id').maybeSingle()
   if (error) throw new Error(`Portal claim job update failed: ${error.message}`)
   return Boolean(data)
@@ -115,17 +114,13 @@ async function stillOwnsClaim(job: PortalClaimJob): Promise<boolean> {
 async function upsertClaimedPortalRows(
   input: PortalOnboardingInput,
   userId: string,
+  authEmail: string,
   portalIdentityId: string | null,
   assertClaim: () => Promise<void>,
 ): Promise<void> {
   const app = input.application
   await writePortalProfileWithStableIdentity(supabaseService, userId, app, {
     user_id: userId,
-    email: normalizeEmail(input.email),
-    first_name: input.firstName ?? null,
-    last_name: input.lastName ?? null,
-    full_name: fullName(input),
-    phone: input.phone ?? null,
     onboarding_state: 'verified',
     billing_customer_ref: app.customer_number ?? app.customer_reference ?? null,
     contract_customer_ref: app.customer_number ?? app.external_customer_id ?? null,
@@ -133,8 +128,6 @@ async function upsertClaimedPortalRows(
     customer_number: app.customer_number ?? null,
     external_customer_id: app.external_customer_id ?? null,
     portal_identity_id: portalIdentityId ?? userId,
-    customer_type: input.customerType,
-    company_name: input.companyName ?? null,
     metadata: {
       source: 'verified_checkout_portal_claim',
       submission_attempt_id: input.submissionAttemptId,
@@ -142,7 +135,7 @@ async function upsertClaimedPortalRows(
       contract_reference: app.contract_reference ?? null,
       customer_reference: app.customer_reference ?? null,
     },
-  }, assertClaim)
+  }, assertClaim, initialPortalProfile(input, authEmail))
 
   const contractExternalReference = app.contract_reference ?? app.contract_number ?? null
   if (contractExternalReference) {
@@ -246,7 +239,7 @@ export async function resumePortalOnboardingFromResultProof(input: {
 
   const { data: jobData, error: jobError } = await supabaseService
     .from('portal_onboarding_jobs')
-    .select('id,submission_attempt_id,status,email,auth_user_id,customer_number,external_customer_id,payload,attempt_count,max_attempts,locked_at')
+    .select('id,submission_attempt_id,status,email,auth_user_id,invitation_auth_user_id,customer_number,external_customer_id,payload,attempt_count,max_attempts,locked_at')
     .eq('submission_attempt_id', submissionAttemptId)
     .maybeSingle()
   if (jobError) throw new Error(`Portal claim onboarding read failed: ${jobError.message}`)
@@ -259,6 +252,9 @@ export async function resumePortalOnboardingFromResultProof(input: {
       : { status: 'blocked', message: 'completed_job_bound_to_other_user' }
   }
   if (job.status === 'processing') return { status: 'pending', message: 'onboarding_job_already_processing' }
+  if (job.invitation_auth_user_id && job.invitation_auth_user_id !== input.userId) {
+    return { status: 'blocked', message: 'onboarding_job_bound_to_other_user' }
+  }
 
   const email = normalizeEmail(input.email)
   const payloadEmail = normalizeEmail(job.payload.email)
@@ -306,6 +302,9 @@ export async function resumePortalOnboardingFromResultProof(input: {
     .eq('external_customer_id', job.external_customer_id)
     .eq('customer_number', job.customer_number)
   claimQuery = job.auth_user_id ? claimQuery.eq('auth_user_id', job.auth_user_id) : claimQuery.is('auth_user_id', null)
+  claimQuery = job.invitation_auth_user_id
+    ? claimQuery.eq('invitation_auth_user_id', job.invitation_auth_user_id)
+    : claimQuery.is('invitation_auth_user_id', null)
   const { data: claimedData, error: claimError } = await claimQuery
     .select('id')
     .maybeSingle()
@@ -355,7 +354,7 @@ export async function resumePortalOnboardingFromResultProof(input: {
 
     const portalIdentityId = syncedText(sync.synced, ['identity_id', 'portal_identity_id', 'customer_portal_user_id'])
     if (!await stillOwnsClaim(claimedJob)) return { status: 'pending', message: 'onboarding_job_processing_claim_lost' }
-    await upsertClaimedPortalRows(payload, input.userId, portalIdentityId, async () => {
+    await upsertClaimedPortalRows(payload, input.userId, email, portalIdentityId, async () => {
       if (!await stillOwnsClaim(claimedJob)) throw new Error('onboarding_job_processing_claim_lost')
     })
     const completed = await markJob(claimedJob, {

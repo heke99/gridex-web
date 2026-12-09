@@ -1,0 +1,32 @@
+{
+  "cli": {
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "simulator": {
+      "distribution": "internal",
+      "ios": { "simulator": true },
+      "env": { "GRIDEX_NATIVE_BUILD_PROFILE": "simulator" }
+    },
+    "internal": {
+      "distribution": "internal",
+      "environment": "preview",
+      "channel": "gridex-preview",
+      "autoIncrement": true,
+      "env": {
+        "GRIDEX_NATIVE_BUILD_PROFILE": "internal",
+        "EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL": "preview"
+      }
+    },
+    "store": {
+      "distribution": "store",
+      "environment": "production",
+      "channel": "gridex-production",
+      "autoIncrement": true,
+      "env": {
+        "GRIDEX_NATIVE_BUILD_PROFILE": "store",
+        "EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL": "store"
+      }
+    }
+  }
+}

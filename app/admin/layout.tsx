@@ -18,7 +18,7 @@ export default async function AdminLayout({
 
   return (
     <>
-      <AuthSessionSync />
+      <AuthSessionSync userId={ctx.userId} />
       <AdminShell ctx={ctx}>{children}</AdminShell>
     </>
   )

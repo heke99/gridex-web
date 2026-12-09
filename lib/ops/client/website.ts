@@ -19,6 +19,7 @@ import {
   GRIDEX_WEBSITE_OPENAPI_SHA256,
 } from '@/lib/ops/contract';
 import { OpsError, OpsSchemaError, isOpsError } from '@/lib/ops/errors'
+import { publicContractOpaqueEtag } from '@/lib/ops/httpSafety'
 import { isCompatibleAdditiveResponseSchemaError } from '@/lib/ops/schemaCompatibility'
 import { isSupportedResponseVersion } from '@/lib/ops/responseProfiles'
 import {
@@ -577,7 +578,7 @@ export async function fetchOpsCurrentMarketPrice(
 
 export async function fetchOpsWebsiteApplicationStatus(
   applicationNumber: string,
-  options?: { includeWebhookDiagnostics?: boolean },
+  options?: { includeWebhookDiagnostics?: boolean; signal?: AbortSignal },
 ): Promise<OpsWebsiteApplicationStatus> {
   const normalized = normalizeText(applicationNumber)
   if (!normalized) {
@@ -592,7 +593,7 @@ export async function fetchOpsWebsiteApplicationStatus(
   let payload: unknown
   if (options?.includeWebhookDiagnostics === false) {
     const preference = 'omit-webhook-diagnostics'
-    const response = await opsRequest(endpoint, { headers: { Prefer: preference } }, {
+    const response = await opsRequest(endpoint, { headers: { Prefer: preference }, signal: options.signal }, {
       validateRequest: headers => assertWebsiteOperationRequest(endpoint, 'get', undefined, headers),
     })
     if (response.headers.get('preference-applied') === preference) {
@@ -603,7 +604,7 @@ export async function fetchOpsWebsiteApplicationStatus(
     }
     payload = response.payload
   } else {
-    payload = await opsFetch(endpoint)
+    payload = await opsFetch(endpoint, options?.signal ? { signal: options.signal } : undefined)
   }
   await verifiedOrganizationReference(payload, endpoint)
   const root = recordValue(payload)
@@ -894,12 +895,6 @@ export async function persistentPublicContractsCacheEntry(
   }
 }
 
-function publicContractOpaqueEtag(value: string | null): string | null {
-  // If-None-Match uses weak comparison (RFC9110§13.1.2). CDN compression
-  // may add W/ to the200 tag while the origin's304 retains its strong form.
-  return value?.match(/^(?:W\/)?("[\x21\x23-\x7E\x80-\xFF]*")$/)?.[1] ?? null
-}
-
 /** Scheduling hint only. Callers must still validate against the fetched catalogue. */
 export function hasRecentlySeenPublicOffer(customerType: WebsiteCustomerType, offerReference: string): boolean {
   const cached = publicContractsCache.get(publicContractsCacheKey(customerType))
@@ -976,13 +971,15 @@ export async function fetchOpsPublicContractsSnapshot(
       })
     }
     const expectedOpaqueEtag = publicContractOpaqueEtag(cached.etag)
-    if (options.allowStaleFallback === false && (!expectedOpaqueEtag || publicContractOpaqueEtag(response.headers.get('etag')) !== expectedOpaqueEtag)) {
+    if (!expectedOpaqueEtag || publicContractOpaqueEtag(response.headers.get('etag')) !== expectedOpaqueEtag) {
       throw new OpsError('OPS bekräftade inte den förväntade avtalsrevisionens ETag.', 502, {
         code: 'ops_public_contracts_304_validator_mismatch',
         retryable: false,
       })
     }
-    return snapshotFromCacheEntry(cached, {
+    options.signal?.throwIfAborted()
+    const confirmedAt = new Date().toISOString()
+    const confirmed = snapshotFromCacheEntry(cached, {
       source: 'cache',
       stale: false,
       staleReason: null,
@@ -990,6 +987,24 @@ export async function fetchOpsPublicContractsSnapshot(
       upstreamRequestId: response.headers.get('x-request-id') ?? cached.upstream_request_id,
       upstreamCorrelationId: response.headers.get('x-correlation-id') ?? cached.upstream_correlation_id,
     })
+    // Keep repeated live validations of very recent catalogue data read-only.
+    if (Date.parse(confirmedAt) - Date.parse(cached.fetched_at) < 10_000) return confirmed
+
+    const renewed = { ...confirmed, fetched_at: confirmedAt }
+    const stored = await storeWebsitePublicContractSnapshot({
+      cacheKey,
+      customerType: publicContractsCustomerTypeKey(customerType),
+      snapshot: renewed,
+    })
+    if (!stored.stored) {
+      throw new OpsError('Avtalskatalogens bekräftade revision kunde inte sparas.', 503, {
+        code: 'ops_public_contracts_stale_revision',
+        retryable: true,
+      })
+    }
+    const current = publicContractsCache.get(cacheKey)
+    if (current === cached || !current) publicContractsCache.set(cacheKey, { ...renewed, cache_key: cacheKey })
+    return renewed
   }
 
   let organizationReference: string

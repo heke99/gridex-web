@@ -8,7 +8,7 @@ import { POST as resolveEnergyArea } from '../app/api/checkout/energy-area/resol
 import { POST as marketPrice } from '../app/api/web/market-price/current/route.ts'
 import { getVerifiedOpsIntegrationContext } from '../lib/ops/client.ts'
 import { GRIDEX_WEBSITE_API_CONTRACT_VERSION as version } from '../lib/ops/contract.ts'
-import { API_PERFORMANCE_PREFIX, API_PERFORMANCE_SCHEMA, observeApiOperation, recordApiCache, recordOpsPerformance } from '../lib/observability/apiPerformance.ts'
+import { API_PERFORMANCE_PREFIX, API_PERFORMANCE_SCHEMA, observeApiOperation, observeCheckoutStep, recordApiCache, recordOpsPerformance } from '../lib/observability/apiPerformance.ts'
 import { parseApiPerformanceEvents, summarizeApiPerformance } from '../scripts/summarize-api-performance.mjs'
 
 process.env.GRIDEX_API_KEY = 'gridex_performance_synthetic_private_key'
@@ -22,6 +22,28 @@ function capture(t) {
   t.after(() => { console.info = info; globalThis.fetch = fetch })
   return { lines, events: () => parseApiPerformanceEvents(lines.join('\n')) }
 }
+
+test('mobile performance distinguishes approved resources without logging identifiers or headers', async t => {
+  const log = capture(t)
+  const revision = process.env.VERCEL_GIT_COMMIT_SHA
+  process.env.VERCEL_GIT_COMMIT_SHA = 'a'.repeat(40)
+  t.after(() => { if (revision === undefined) delete process.env.VERCEL_GIT_COMMIT_SHA; else process.env.VERCEL_GIT_COMMIT_SHA = revision })
+  const route = '/api/v1/customer/invoices/PRIVATE_REFERENCE?token=PRIVATE_TOKEN'
+  const response = await observeApiOperation('mobile_invoices', async () => {
+    recordOpsPerformance({ path: route, method: 'GET', durationMs: 15, attempts: 1, rateLimitedResponses: 0, status: 404, success: false })
+    return new Response(null, { status: 404 })
+  }, '1.2.3')
+  const entry = JSON.parse(log.lines[0].slice(API_PERFORMANCE_PREFIX.length))
+  assert.equal(response.status, 404)
+  assert.equal(entry.surface, 'mobile_invoices')
+  assert.equal(entry.app_version, '1.2.3')
+  assert.equal(entry.server_revision, 'a'.repeat(40))
+  assert.match(entry.request_id, /^[a-f0-9-]{36}$/)
+  assert.equal(entry.upstream[0].route, '/customer/invoices/:reference')
+  assert.doesNotMatch(log.lines[0], /PRIVATE_REFERENCE|PRIVATE_TOKEN/)
+  assert.equal(log.events()[0].surface, 'mobile_invoices')
+  assert.equal(log.events()[0].upstream[0].route, '/customer/invoices/:reference')
+})
 function ok(payload = {}) {
   return Response.json(payload, { headers: { 'X-Gridex-Contract-Version': version } })
 }
@@ -219,6 +241,20 @@ test('report percentiles, cache denominators and retries use supplied records on
   assert.equal(parseApiPerformanceEvents('irrelevant or malformed logs').length, 0)
   const hostile = parseApiPerformanceEvents(JSON.stringify({ schema: API_PERFORMANCE_SCHEMA, kind: 'operation', surface: 'PRIVATE_EMAIL', duration_ms: -1, upstream: [{ route: '/PRIVATE_ADDRESS', method: 'PRIVATE_PASSWORD' }], cache: [{ layer: 'PRIVATE_IP', result: 'hit', count: 1 }] }))
   assert.doesNotMatch(JSON.stringify(summarizeApiPerformance(hostile)), /PRIVATE_/)
+})
+
+test('checkout handoff measures allowed steps without recording an error payload', async t => {
+  const log = capture(t)
+  await observeApiOperation('checkout_context', async () => {
+    await observeCheckoutStep('handoff_lookup', async () => null)
+    await assert.rejects(observeCheckoutStep('handoff_storage', async () => { throw Error('PRIVATE_CHECKOUT_VALUE') }))
+    return new Response(null, { status: 503 })
+  })
+  const report = summarizeApiPerformance(log.events())
+  assert.equal(report.operations.checkout_context.errors, 1)
+  assert.equal(report.checkout_steps['checkout_context handoff_lookup'].samples, 1)
+  assert.equal(report.checkout_steps['checkout_context handoff_storage'].errors, 1)
+  assert.doesNotMatch(JSON.stringify(log.lines), /PRIVATE_CHECKOUT_VALUE/)
 })
 
 test('market price distinguishes quota exhaustion, limiter failure and OPS rate limiting', async t => {

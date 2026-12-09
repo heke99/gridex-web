@@ -2,6 +2,8 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { mobileConfigPermissions } from '@/lib/admin/mobileConfigAccess'
+import { customerMessagePermissions } from '@/lib/admin/customerMessageAccess'
 
 type AccessRule = {
   anyOf?: string[]
@@ -89,6 +91,18 @@ export default function AdminNav({
       label: 'Dashboard',
       subtitle: 'Översikt, KPI:er och status',
       rule: { anyOf: ['admin.access', 'support_tickets.manage'] },
+    },
+    {
+      href: '/admin/mobile-config',
+      label: 'App och meddelanden',
+      subtitle: 'Driftläge och konfigurationshistorik',
+      rule: roles.includes('super_admin') ? undefined : { anyOf: [...mobileConfigPermissions] },
+    },
+    {
+      href: '/admin/customer-messages',
+      label: 'Kundutskick',
+      subtitle: 'Utkast, mottagare och leveransstatus',
+      rule: roles.includes('super_admin') ? undefined : { anyOf: [...customerMessagePermissions] },
     },
     {
       href: '/admin/contracts',

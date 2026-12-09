@@ -7,6 +7,8 @@ import * as customerType from '../lib/website/customerType.ts'
 import { lockedLegalDocumentLinks } from '../lib/website/lockedLegalDocumentLinks.ts'
 import * as checkoutAddress from '../lib/website/checkoutAddress.ts'
 import { invoiceContactErrors } from '../lib/website/invoiceContact.ts'
+import { CUSTOMER_CATALOG_PAUSED_NOTICE } from '../lib/website/customerFacingCopy.ts'
+import * as priceOptionTerms from '../lib/website/priceOptionTerms.ts'
 
 function read(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -33,7 +35,8 @@ const items = [
   { offer_reference: 'private-offer', customer_types: ['household'], name: 'Privat' },
   {
     offer_reference: 'business-offer', customer_types: ['company'], name: 'Företag', energy_direction: 'production',
-    price_options: [{ option_id: 'region-price' }], pricing_components: [{ component_key: 'spot' }],
+    price_options: [{ option_id: 'region-price', binding_months: 0, auto_renew_enabled: false, renewal_term_months: null }],
+    pricing_components: [{ component_key: 'spot' }],
   },
   { offer_reference: 'both-offer', customer_types: ['both'], name: 'Båda' },
 ]
@@ -69,6 +72,8 @@ function loadPage(file, liveSignupEnabled, { checkoutContext, loadFeed, liveCont
     '@/lib/website/requestedStart': { PAST_REQUESTED_START_MESSAGE: 'Startdatumet har passerat', parseRequestedStartSelection: ({ requestedDate }) => requestedDate === '2000-01-01' ? ({ ok: false, code: 'requested_start_date_past' }) : ({ ok: true, value: { mode: 'earliest_possible' } }) },
     '@/lib/website/signupValidation': { digitsOnly: value => value.replace(/\D/g, ''), normalizePhoneToE164: () => null },
     '@/lib/website/customerType': customerType,
+    '@/lib/website/customerFacingCopy': { CUSTOMER_CATALOG_PAUSED_NOTICE },
+    '@/lib/website/priceOptionTerms': priceOptionTerms,
     '@/lib/website/publicContractFeed': {
       loadWebsitePublicContractFeed: loadFeed ?? (async () => ({ contracts: items, cards, state: 'feed_loaded_with_contracts', snapshot: { stale: false } })),
       logWebsitePublicContractFeedError: () => {},
@@ -135,7 +140,7 @@ for (const [contracts, availableCards] of [[items, cards], [[], []]]) {
     loadFeed: async () => ({ contracts, cards: availableCards, snapshot: { stale: true } }),
   })
   const visible = await renderCatalogue(staleCatalog)
-  assert.ok(visible.some(node => node.props?.children === 'Vi kan inte bekräfta aktuella elavtal just nu.'))
+  assert.ok(visible.some(node => node.props?.children === CUSTOMER_CATALOG_PAUSED_NOTICE))
   assert.ok(!visible.some(node => ['Aktuellt', 'Inga elavtal finns att visa just nu'].includes(node.props?.children)))
   assert.ok(!visible.some(node => node.props?.href?.startsWith('/teckna-avtal')))
   assert.equal(visible.filter(node => node.type === 'article').length, availableCards.length)
@@ -155,13 +160,18 @@ assert.equal(homeBoundary.props.fallback.props.id, 'rakna-elpris')
 const renderHomeCalculator = homeBoundary.props.children.type()
 assert.equal(homeFeedLoads, 1)
 assert.ok(flatten(homePage.props.children.filter(node => node !== homeBoundary)).some(node => node.type === 'h1'))
-releaseHomeFeed({ contracts: items, state: 'feed_loaded_with_contracts' })
+releaseHomeFeed({ contracts: items, state: 'feed_loaded_with_contracts', snapshot: { stale: false } })
 const homeCalculator = await renderHomeCalculator
 assert.equal(homeCalculator.type, 'ElectricityCalculator')
 assert.deepEqual(JSON.parse(JSON.stringify(homeCalculator.props.contracts[1])), {
   name: 'Företag', value: 'business-offer', offerReference: 'business-offer',
   energyDirection: 'production', customerTypes: ['company'],
 })
+const staleHome = loadPage('app/(public)/page.tsx', true, {
+  loadFeed: async () => ({ contracts: items, state: 'feed_loaded_with_contracts', snapshot: { stale: true } }),
+})()
+const staleHomeCalculator = await staleHome.props.children.find(node => node.type === 'Suspense').props.children.type()
+assert.equal(staleHomeCalculator.props.contractsLoadError, CUSTOMER_CATALOG_PAUSED_NOTICE)
 
 const signupFile = 'app/(public)/teckna-avtal/page.tsx'
 const signup = loadPage(signupFile, true)
@@ -176,6 +186,16 @@ for (const [offer, expected] of [['private-offer', 'private'], ['business-offer'
 
 const quoteContext = { quoteReference: 'previous-quote' }
 const checkoutRequest = { searchParams: Promise.resolve({ checkout: 'saved-checkout' }) }
+for (const [stale, contracts] of [[true, items], [false, items], [false, []]]) {
+  const reopened = loadPage(signupFile, true, {
+    checkoutContext: { selectedOffer: 'business-offer', customerType: 'business', quoteContext },
+    loadFeed: async () => ({ contracts, snapshot: { stale } }),
+  })
+  const flow = findSignupFlow(await reopened(checkoutRequest))
+  assert.equal(flow.props.canSubmit, !stale && contracts.length > 0)
+  assert.equal(flow.props.contractsLoadError, stale ? CUSTOMER_CATALOG_PAUSED_NOTICE : null)
+  assert.equal(flow.props.initialQuoteContext, contracts.length ? quoteContext : null)
+}
 for (const customerType of ['private', 'business']) {
   const restoreSignup = loadPage(signupFile, true, {
     checkoutContext: { selectedOffer: 'business-offer', customerType, quoteContext },

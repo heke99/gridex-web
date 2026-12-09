@@ -10,7 +10,8 @@ export async function awaitArtifact(name,directory,{
  if(!/^[a-z0-9-]+$/.test(name)||!directory||!/^\d+$/.test(runId??'')||!/^\d+$/.test(runAttempt)||!/^[-\w.]+\/[-\w.]+$/.test(repository??''))throw Error('Invalid artifact request');
  mkdirSync(directory,{recursive:true,mode:0o700});
  if(readdirSync(directory).length)throw Error('Artifact destination must be empty');
- const timeoutMinutes=name==='ios-customer-terminal'?90:name==='android-customer-terminal'?40:25;
+ const iosProducer=name==='ios-customer-terminal'?'customer-qualification':name==='consumption-ios-terminal'?'consumption-qualification':null;
+ const timeoutMinutes=iosProducer?90:name==='android-customer-terminal'?40:25;
  const deadline=now()+timeoutMinutes*60*1000;
  let failures=0,found=false;
  let producerCompletedAt=null,nextProducerCheck=0;
@@ -27,13 +28,13 @@ export async function awaitArtifact(name,directory,{
   }
   if(name==='ios-encrypted-customer-fixture'&&data.artifacts.some(a=>a.name==='mobile-backend-setup-failed'))throw Error('Shared disposable backend failed; inspect its sanitized evidence');
   if(data.artifacts.some(a=>a.name===name&&!a.expired)){found=true;break;}
-  if(name==='ios-customer-terminal'&&now()>=nextProducerCheck){
+  if(iosProducer&&now()>=nextProducerCheck){
    nextProducerCheck=now()+15000;
    let producer;
    try{
     const jobs=JSON.parse(execute('gh',['api',`repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs`],{encoding:'utf8',timeout:Math.max(1,Math.min(20000,deadline-now())),stdio:['ignore','pipe','pipe']}));
     if(!Array.isArray(jobs.jobs))throw Error('Invalid producer status');
-    producer=jobs.jobs.find(job=>job.name==='ios-customer');
+    producer=jobs.jobs.find(job=>job.name==='ios-customer'||job.name===`${iosProducer} / ios-customer`);
    }catch{await pause();continue;}
    if(producer?.status==='completed'){
     producerCompletedAt??=now();

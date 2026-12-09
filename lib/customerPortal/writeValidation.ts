@@ -1,6 +1,10 @@
 import { isStrictCalendarDate } from '@/lib/website/businessDate'
 import { isIP } from 'node:net'
 
+export const customerContactFields = ['first_name', 'last_name', 'phone', 'language_code'] as const
+export type ContactField = typeof customerContactFields[number]
+export type CustomerContactChange = Partial<Record<ContactField, string>>
+
 export function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)

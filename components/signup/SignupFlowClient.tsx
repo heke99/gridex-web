@@ -37,6 +37,7 @@ const CustomerApplicationForm = dynamic(
 
 type Props = {
   contracts: SignupContractOption[];
+  contractsLoadError?: string | null;
   initialSelectedValue: string;
   initialCustomerType?: WebsiteCustomerType;
   authenticatedEmail?: string | null;
@@ -52,6 +53,7 @@ type Props = {
 
 export default function SignupFlowClient({
   contracts: initialContracts,
+  contractsLoadError = null,
   initialSelectedValue,
   initialCustomerType = "private",
   authenticatedEmail,
@@ -162,6 +164,7 @@ export default function SignupFlowClient({
     <div className="space-y-10">
       <ElectricityCalculator
         contracts={contracts}
+        contractsLoadError={contractsLoadError}
         selectedValue={selectedValue}
         onSelectedValueChange={updateSelectedValue}
         customerType={customerType}

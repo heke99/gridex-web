@@ -3,16 +3,22 @@ import Link from 'next/link'
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import type { OpsPortalIdentity } from '@/lib/ops/client/portal'
+import { isOpsError } from '@/lib/ops/errors'
 import {
   getOpsPortalIdentityForUser,
+  getPortalInvoiceDetail,
   getPortalSession,
+  getVerifiedContractContext,
 } from '@/lib/customerPortal/service'
-import { addSupportMessageAction, createSupportTicketAction } from './actions'
+import { addSupportMessageAction } from './actions'
+import CreateSupportForm from '@/components/support/CreateSupportForm'
 import AttachmentUpload from '@/components/support/AttachmentUpload'
+import CustomerSupportHistory from '@/components/support/CustomerSupportHistory'
+import { readSupportHistory, supportMessagePage, type SupportHistoryPage, type SupportSection } from '@/lib/support/customerHistory'
 import {
-  listOpsCustomerSupportAttachments,
+  fetchOpsCustomerSupportCase,
   listOpsCustomerSupportCases,
-  listOpsCustomerSupportMessages,
+  validSupportReference,
 } from '@/lib/ops/client/customerSupport'
 
 export const dynamic = 'force-dynamic'
@@ -31,14 +37,6 @@ function formatDate(value: string | null | undefined) {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(value))
-}
-
-function formatSenderLabel(senderType: string) {
-  if (senderType === 'customer') return 'Du'
-  if (senderType === 'staff') return 'Kundservice'
-  if (senderType === 'system') return 'System'
-  if (senderType === 'integration') return 'Meddelande'
-  return 'Meddelande'
 }
 
 function isTicketClosed(status: string) {
@@ -89,8 +87,6 @@ function getStatusBadgeClass(status: string) {
 
 function statusMessage(status?: string) {
   switch (status) {
-    case 'created':
-      return 'Ditt ärende har skapats.'
     case 'message-sent':
       return 'Ditt meddelande har skickats.'
     default:
@@ -98,72 +94,39 @@ function statusMessage(status?: string) {
   }
 }
 
-type SupportSectionProps = {
+async function SupportSectionHistory({ identity, reference, fallbackHref, cursor, section, initial }: {
   identity: OpsPortalIdentity
   reference: string
-  retryHref: string
+  fallbackHref: string
   cursor?: string
-}
-
-function supportPageHref(href: string, key: 'message_cursor' | 'attachment_cursor', cursor: string) {
-  const [path, queryAndHash] = href.split('?')
-  const [search, hash] = queryAndHash.split('#')
-  const query = new URLSearchParams(search)
-  query.set(key, cursor)
-  return `${path}?${query}#${hash}`
-}
-
-async function SupportMessages({ identity, reference, retryHref, cursor }: SupportSectionProps) {
-  const result = await listOpsCustomerSupportMessages(identity, reference, cursor).catch(() => null)
-  if (!result) return <p role="status">
-    Meddelandena kunde inte hämtas just nu. <a href={retryHref} className="underline">Försök igen</a>.
-  </p>
-  return <>
-    {!result.data.length && <p className="text-sm text-white/60">Inga meddelanden på den här sidan.</p>}
-    {result.data.map(message => (
-      <div key={message.message_reference} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-        <div className="text-xs text-white/45">
-          {formatSenderLabel(message.author_type)} • {formatDate(message.created_at)}
-        </div>
-        <div className="mt-2 whitespace-pre-wrap text-sm text-white/85">{message.body}</div>
-      </div>
-    ))}
-    {result.nextCursor && <Link href={supportPageHref(retryHref, 'message_cursor', result.nextCursor)} prefetch={false} className="underline">Nästa sida med meddelanden</Link>}
-  </>
-}
-
-async function SupportAttachments({ identity, reference, retryHref, cursor }: SupportSectionProps) {
-  const result = await listOpsCustomerSupportAttachments(identity, reference, cursor).catch(() => null)
-  if (!result) return <p role="status">
-    Bilagorna kunde inte hämtas just nu. <a href={retryHref} className="underline">Försök igen</a>.
-  </p>
-  return <>
-    {result.data.length ? <ul>{result.data.map(file => (
-      <li key={file.attachment_reference}>
-        <a className="underline" href={`/api/customer-support/cases/${reference}/attachments/${file.attachment_reference}`}>{file.file_name}</a>
-        {' · '}{Math.ceil(file.byte_size / 1024)} kB
-      </li>
-    ))}</ul> : <p className="text-sm text-white/60">Inga godkända bilagor på den här sidan.</p>}
-    {result.nextCursor && <Link href={supportPageHref(retryHref, 'attachment_cursor', result.nextCursor)} prefetch={false} className="underline">Nästa sida med bilagor</Link>}
-  </>
-}
-
-export default async function DashboardSupportPage({
-  searchParams,
-}: {
-  searchParams?: Promise<{ status?: string; cursor?: string | string[]; case?: string | string[]; message_cursor?: string | string[]; attachment_cursor?: string | string[] }>
+  section: SupportSection
+  initial?: SupportHistoryPage | null
 }) {
-  const { supabase, user } = await getPortalSession()
+  const page = !cursor && initial ? initial : await readSupportHistory(identity, reference, section, cursor).catch(() => null)
+  return <CustomerSupportHistory key={`${reference}:${section}:${cursor ?? ''}`} section={section} reference={reference}
+    initial={page} initialCursor={cursor ?? null} fallbackHref={fallbackHref} />
+}
+
+type SupportParams = { status?: string; invoice?: string | string[]; contract?: string | string[]; cursor?: string | string[]; case?: string | string[]; message_cursor?: string | string[]; attachment_cursor?: string | string[] }
+
+export default async function DashboardSupportPage({ searchParams }: { searchParams?: Promise<SupportParams> }) {
+  const session = await getPortalSession()
+  const { supabase, user } = session
   const params = (await searchParams) ?? {}
   const banner = statusMessage(params.status)
-  const cursor = typeof params.cursor === 'string' ? params.cursor : null
   const identity = await getOpsPortalIdentityForUser(supabase, user)
-  const result = await listOpsCustomerSupportCases(identity, {
-    limit: 5,
-    ...(cursor ? { cursor } : {}),
-  })
-  const tickets = result.data
+  const invoice = params.contract === undefined && typeof params.invoice === 'string' && /^[A-Za-z0-9_-]{1,240}$/.test(params.invoice)
+    ? await getPortalInvoiceDetail(params.invoice).catch(() => null) : null
 
+  const context = typeof params.contract === 'string' && params.invoice === undefined
+    ? await getVerifiedContractContext(params.contract, session).catch(() => null) : null
+  const contract = context?.site ? {
+    reference: context.contract.contract_reference,
+    name: context.contract.contract_name || context.contract.contract_reference,
+    facilityReference: context.site.site_reference,
+    facility: [context.site.address, context.site.city].filter(Boolean).join(', ') || context.site.facility_id || context.site.site_reference,
+  } : null
+  const contextUnavailable = params.contract !== undefined && !contract
   const createTicketRequestId = randomUUID()
 
   return (
@@ -181,63 +144,43 @@ export default async function DashboardSupportPage({
         </div>
       ) : null}
 
-      <form
-        action={createSupportTicketAction}
-        className="space-y-4 rounded-3xl border border-white/10 bg-black/30 p-5 sm:p-6"
-      >
-        <input type="hidden" name="client_request_id" value={createTicketRequestId} />
+      {params.invoice && !invoice && !contextUnavailable && <p role="status" className="text-sm text-amber-100">Fakturan kunde inte verifieras. Du kan fortfarande skapa ett allmänt ärende.</p>}
+      {contextUnavailable && <p role="status" className="text-sm text-amber-100">
+        Avtalet och anläggningen kunde inte verifieras. <Link href="/dashboard/contracts" className="underline">Öppna Mina avtal</Link> eller <Link href="/dashboard/support" className="underline">skapa ett allmänt ärende</Link>.
+      </p>}
+      {!contextUnavailable && <CreateSupportForm key={createTicketRequestId} requestId={createTicketRequestId} account={user.id} invoice={invoice} contract={contract} />}
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-lg font-semibold">Skapa nytt ärende</h2>
-            <p className="mt-1 text-sm text-white/60">
-              Beskriv ditt ärende så tydligt som möjligt för snabbare hjälp.
-            </p>
-          </div>
+      <Suspense fallback={<p role="status">Hämtar ärenden…</p>}>
+        <SupportHistory identity={identity} params={params} />
+      </Suspense>
+    </div>
+  )
+}
+
+async function SupportHistory({ identity, params }: { identity: OpsPortalIdentity; params: SupportParams }) {
+  const cursor = typeof params.cursor === 'string' ? params.cursor : null
+  const reference = typeof params.case === 'string' ? params.case : null
+  if (params.case !== undefined && !validSupportReference(reference)) return <p role="status">Ärendet hittades inte. <Link href="/dashboard/support" className="underline">Till ärendehistoriken</Link></p>
+  const result = await (reference
+    ? fetchOpsCustomerSupportCase(identity, reference).then(({ data, nextCursor }) => ({
+        data: [data], page: { has_more: false, next_cursor: null }, messages: supportMessagePage({ data: data.messages, nextCursor }),
+      }))
+    : listOpsCustomerSupportCases(identity, { limit: 5, ...(cursor ? { cursor } : {}) }).then(list => ({ ...list, messages: null }))
+  ).catch((error: unknown) => ({ missing: isOpsError(error) && [400, 403, 404].includes(error.status) }))
+  if ('missing' in result) return (
+    <p role="status">
+      {reference && result.missing ? 'Ärendet hittades inte.' : 'Ärendena kunde inte hämtas just nu.'}{' '}
+      <Link href="/dashboard/support" className="underline">Till ärendehistoriken</Link>
+    </p>
+  )
+  const tickets = result.data
+  return (
+    <>
+      {params.status === 'created' && reference && tickets.some(ticket => ticket.case_reference === reference) && (
+        <div role="status" className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-100">
+          Ditt ärende har skapats. <Link href={`/dashboard/support?${new URLSearchParams({ case: reference })}#${reference}`} className="underline">Ärendereferens {reference}</Link>
         </div>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="md:col-span-2">
-            <label className="mb-2 block text-xs text-white/60">Ämne</label>
-            <input
-              name="subject"
-              maxLength={180}
-              required
-              placeholder="Till exempel: Fråga om faktura eller flytt"
-              className="h-11 w-full rounded-xl border border-white/10 bg-black/40 px-3"
-            />
-          </div>
-
-          <div>
-            <label className="mb-2 block text-xs text-white/60">Kategori</label>
-            <select
-              name="category"
-              className="h-11 w-full rounded-xl border border-white/10 bg-black/40 px-3"
-            >
-              <option value="general">Allmänt</option>
-              <option value="invoice">Faktura</option>
-              <option value="move">Flytt</option>
-              <option value="contract">Avtal</option>
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label className="mb-2 block text-xs text-white/60">Beskrivning</label>
-          <textarea
-            name="description"
-            maxLength={8000}
-            required
-            placeholder="Beskriv ditt ärende här"
-            className="min-h-[140px] w-full rounded-2xl border border-white/10 bg-black/40 px-3 py-3"
-          />
-        </div>
-
-        <button className="h-11 w-full rounded-xl bg-white px-4 text-sm font-semibold text-black sm:w-auto">
-          Skapa ärende
-        </button>
-      </form>
-
+      )}
       <div className="space-y-4">
         {tickets.map(ticket => {
           const closed = isTicketClosed(ticket.status)
@@ -300,7 +243,7 @@ export default async function DashboardSupportPage({
                   <section className="mt-5 space-y-3">
                     <h3 className="font-semibold">Meddelanden</h3>
                     <Suspense fallback={<p role="status">Hämtar meddelanden…</p>}>
-                      <SupportMessages identity={identity} reference={ticket.case_reference} retryHref={retryHref} cursor={messageCursor} />
+                      <SupportSectionHistory section="messages" identity={identity} reference={ticket.case_reference} fallbackHref={retryHref} cursor={messageCursor} initial={result.messages} />
                     </Suspense>
                   </section>
                   {!closed && (
@@ -329,7 +272,7 @@ export default async function DashboardSupportPage({
                   <section className="mt-5 space-y-3">
                     <h3 className="font-semibold">Bilagor</h3>
                     <Suspense fallback={<p role="status">Hämtar bilagor…</p>}>
-                      <SupportAttachments identity={identity} reference={ticket.case_reference} retryHref={retryHref} cursor={attachmentCursor} />
+                      <SupportSectionHistory section="attachments" identity={identity} reference={ticket.case_reference} fallbackHref={retryHref} cursor={attachmentCursor} />
                     </Suspense>
                     {!closed && <AttachmentUpload endpoint={`/api/customer-support/cases/${ticket.case_reference}/attachments`} />}
                   </section>
@@ -355,6 +298,6 @@ export default async function DashboardSupportPage({
           ) : null}
         </nav>
       ) : null}
-    </div>
+    </>
   )
 }

@@ -1,5 +1,5 @@
 import { createSupabaseServerActionClient } from '@/lib/supabase/server'
-import { submitOpsCustomerProfileUpdate } from '@/lib/ops/client'
+import { submitCustomerProfileChange } from '@/lib/customerPortal/profileChange'
 import { getOpsPortalIdentityForUser } from '@/lib/customerPortal/service'
 import { customerApiErrorResponse, validationError } from '@/lib/customerPortal/apiErrors'
 import { privateJsonResponse, readWebJson, webErrorResponse } from '@/lib/api/webBoundary'
@@ -24,13 +24,13 @@ export async function POST(req: Request) {
 
   try {
     const identity = await getOpsPortalIdentityForUser(supabase, user)
-    const result = await submitOpsCustomerProfileUpdate({
+    const { result, projectionPending } = await submitCustomerProfileChange({
       identity,
       idempotencyKey: operationId,
       profile,
       metadata: { source: 'gridex_web_profile_update_route' },
     })
-    return privateJsonResponse({ data: result, queued: false })
+    return privateJsonResponse({ data: result, queued: false, ...(projectionPending && { projection_pending: true }) })
   } catch (error) {
     return customerApiErrorResponse(error, {
       logLabel: 'profile-update',

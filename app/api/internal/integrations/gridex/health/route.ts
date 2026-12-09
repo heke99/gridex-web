@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getAdminContext } from '@/lib/admin/getAdminContext'
 import {
   fetchOpsPublicContractDiagnostics,
@@ -12,27 +13,37 @@ import {
 } from '@/lib/ops/config'
 import { loadWebsitePublicContractFeed } from '@/lib/website/publicContractFeed'
 import { inspectWebsitePublicContractSnapshotStore } from '@/lib/website/publicContractSnapshotStore'
+import { scopedSupabaseService } from '@/lib/supabase/service'
 import releaseManifest from '@/docs/openapi/release-manifest.json'
 import verificationStatus from '@/docs/openapi/verification-status.json'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-type LastHealthState = {
-  successAt: string | null
-  errorAt: string | null
-  error: {
-    code: string | null
-    status: number | null
-    requestId: string | null
-    correlationId: string | null
-  } | null
+type Flow = 'overall' | 'integration' | 'catalogue' | 'checkout' | 'diagnostics'
+type HealthRow = { flow: Flow; observed_at: string; ready: boolean; successful_at: string | null; failed_at: string | null }
+
+const releaseVerification = {
+  synced: Boolean(verificationStatus.live_sync_verified),
+  checksum_matches: null,
+  verified_at_release: verificationStatus.verified_at,
+  release_contract_version: verificationStatus.contract_version,
 }
 
-let lastHealthState: LastHealthState = {
-  successAt: null,
-  errorAt: null,
-  error: null,
+async function recordHealth(deployment: ReturnType<typeof getGridexDeploymentMetadata>, checkedAt: string, flows: Partial<Record<Flow, boolean>>) {
+  try {
+    const key = createHash('sha256').update(JSON.stringify([process.env.VERCEL_ENV ?? 'local', deployment.deploymentId ?? deployment.commitSha])).digest('hex')
+    const db = scopedSupabaseService(AbortSignal.timeout(2_500))
+    const { data, error } = await db.rpc('gridex_record_ops_health_observations', { p_deployment_key: key,
+      p_observed_at: checkedAt, p_flows: flows }).returns<HealthRow[]>()
+    if (error || !Array.isArray(data)) return { available: false, flows: [], last: null }
+    const overall = data.find(row => row.flow === 'overall')
+    return { available: true, flows: data.map(({ flow, observed_at, ready, successful_at, failed_at }) => ({
+      flow, observed_at, ready, successful_at, failed_at,
+    })), last: { successful_call_at: overall?.successful_at ?? null, failed_call_at: overall?.failed_at ?? null } }
+  } catch {
+    return { available: false, flows: [], last: null }
+  }
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -104,14 +115,14 @@ export async function GET(request: Request) {
         }))
       : null
 
-    lastHealthState = {
-      successAt: checkedAt,
-      errorAt: lastHealthState.errorAt,
-      error: lastHealthState.error,
-    }
+    const catalogueReady = feed.contracts.length > 0 && !feed.snapshot.stale
+    const checkoutReady = catalogueReady && context.capabilities.website_checkout_ready && durableSnapshotStore.available
+    const ok = checkoutReady && diagnosticsResult.ok
+    const history = await recordHealth(deployment, checkedAt, { overall: ok, integration: true, catalogue: catalogueReady,
+      checkout: checkoutReady, diagnostics: diagnosticsResult.ok })
 
     return NextResponse.json({
-      ok: feed.contracts.length > 0 && context.capabilities.website_checkout_ready && durableSnapshotStore.available,
+      ok,
       checked_at: checkedAt,
       force_refresh: forceFresh,
       configuration,
@@ -136,14 +147,8 @@ export async function GET(request: Request) {
         breaking: releaseManifest.specifications.website.compatibility === 'breaking',
         compatible: context.contract_version === GRIDEX_WEBSITE_API_CONTRACT_VERSION,
       },
-      website_contract: {
-        synced: Boolean(verificationStatus.live_sync_verified),
-        checksum_matches: Boolean(verificationStatus.live_sync_verified),
-      },
-      customer_portal_contract: {
-        synced: Boolean(verificationStatus.live_sync_verified),
-        checksum_matches: Boolean(verificationStatus.live_sync_verified),
-      },
+      website_contract: releaseVerification,
+      customer_portal_contract: releaseVerification,
       price_options: {
         published: priceOptionCount > 0,
         schema_valid: feed.contracts.length > 0 && feed.blockedContracts.length === 0,
@@ -186,24 +191,12 @@ export async function GET(request: Request) {
       diagnostics: diagnosticsResult.ok
         ? { available: true, items: diagnostics }
         : { available: false, error: diagnosticsResult.error },
-      last: {
-        successful_call_at: lastHealthState.successAt,
-        failed_call_at: lastHealthState.errorAt,
-        error: lastHealthState.error,
-      },
-    })
+      history: { available: history.available, flows: history.flows },
+      last: history.last ?? { successful_call_at: null, failed_call_at: null },
+    }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     const safe = safeOpsError(error)
-    lastHealthState = {
-      successAt: lastHealthState.successAt,
-      errorAt: checkedAt,
-      error: {
-        code: safe.code,
-        status: safe.status,
-        requestId: safe.requestId,
-        correlationId: safe.correlationId,
-      },
-    }
+    const history = await recordHealth(deployment, checkedAt, { overall: false })
     console.error('[gridex integration health] failed', safe)
     return NextResponse.json(
       {
@@ -223,21 +216,13 @@ export async function GET(request: Request) {
           breaking: releaseManifest.specifications.website.compatibility === 'breaking',
           compatible: false,
         },
-        website_contract: {
-          synced: Boolean(verificationStatus.live_sync_verified),
-          checksum_matches: Boolean(verificationStatus.live_sync_verified),
-        },
-        customer_portal_contract: {
-          synced: Boolean(verificationStatus.live_sync_verified),
-          checksum_matches: Boolean(verificationStatus.live_sync_verified),
-        },
+        website_contract: releaseVerification,
+        customer_portal_contract: releaseVerification,
         error: safe,
-        last: {
-          successful_call_at: lastHealthState.successAt,
-          failed_call_at: lastHealthState.errorAt,
-        },
+        history: { available: history.available, flows: history.flows },
+        last: history.last ?? { successful_call_at: null, failed_call_at: null },
       },
-      { status: safe.status && safe.status >= 400 && safe.status < 600 ? safe.status : 502 },
+      { status: safe.status && safe.status >= 400 && safe.status < 600 ? safe.status : 502, headers: { 'Cache-Control': 'private, no-store' } },
     )
   }
 }

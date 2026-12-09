@@ -22,6 +22,7 @@ const OriginalDate = Date, nativeFetch = globalThis.fetch
 let clock = OriginalDate.now(), durable = null, upstreamStatus = 200, requestAdvanceMs = 0
 let notModifiedEtag = '"cold-catalogue"'
 const calls = [], reads = [], portfolioCalls = [], catalogueBytes = []
+let rejectRenewal = false
 globalThis.Date = class extends OriginalDate {
   constructor(...args) { super(...(args.length ? args : [clock])) }
   static now() { return clock }
@@ -44,6 +45,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.origin === 'https://snapshot-cold.invalid') {
     if (url.pathname.endsWith('/rpc/store_website_public_contract_snapshot_v2')) {
       const args = JSON.parse(init.body)
+      if (rejectRenewal) return json([{ stored: false, result: 'rejected_older_than_local_publication_state', stored_revision: 43 }])
       durable = { cache_key: args.p_cache_key, snapshot: structuredClone(args.p_snapshot) }
       return json([{ stored: true, result: 'stored', empty_authorized: false, stored_revision: args.p_publication_revision }])
     }
@@ -128,31 +130,31 @@ try {
   upstreamStatus = 200
   publicContractsCache.clear() // Model a different cold server instance.
   clock = initialClock + 16 * 60_000
+  const old = durable.snapshot.fetched_at
+  notModifiedEtag = '"different-catalogue"'
+  await assert.rejects(() => fetchOpsPublicContractsSnapshot(null), { code: 'ops_public_contracts_304_validator_mismatch' })
+  assert.equal(durable.snapshot.fetched_at, old)
+  notModifiedEtag = '"cold-catalogue"'
+  rejectRenewal = true
+  await assert.rejects(() => fetchOpsPublicContractsSnapshot(null), { code: 'ops_public_contracts_stale_revision' })
+  assert.equal(durable.snapshot.fetched_at, old)
+  rejectRenewal = false
   const confirmed = await fetchOpsPublicContractsSnapshot(null)
   assert.equal(confirmed.upstream_status, 304, 'expired display data can retain its ETag for live upstream verification')
   assert.equal(calls.at(-1), '\"cold-catalogue\"')
   assert.equal(confirmed.stale, false)
   assert.deepEqual(confirmed.contracts, first.contracts)
+  assert.equal(confirmed.fetched_at, new Date(clock).toISOString())
+  assert.equal(durable.snapshot.fetched_at, confirmed.fetched_at)
   assert.ok(Date.parse(reads.at(-1).searchParams.get('fetched_at').slice(4)) < Date.parse(first.fetched_at))
   const strictExpired = await fetchOpsPublicContractsSnapshot(null, { allowStaleFallback: false })
   assert.equal(strictExpired.upstream_status, 304, 'an older compatible candidate still requires live confirmation')
   assert.equal(strictExpired.stale, false)
 
   upstreamStatus = 503
-  await assert.rejects(fetchOpsPublicContractsSnapshot(null), error => error.status === 503,
-    'expired data is a revalidation candidate, never an outage fallback')
-  publicContractsCache.clear()
-  await assert.rejects(fetchOpsPublicContractsSnapshot(null), error => error.status === 503,
-    'a cold instance must not serve an unconfirmed expired durable snapshot either')
-
-  // Exercise the same real durable store used by background304 renewal. Its
-  // success must remain usable even while process memory retains the old age.
-  const { storeWebsitePublicContractSnapshot } = await import('../lib/website/publicContractSnapshotStore.ts')
-  const renewed = { ...confirmed, fetched_at: new Date().toISOString() }
-  await storeWebsitePublicContractSnapshot({ cacheKey: durable.cache_key, customerType: 'all', snapshot: renewed })
   const afterRenewal = await fetchOpsPublicContractsSnapshot(null)
   assert.equal(afterRenewal.stale, true)
-  assert.equal(afterRenewal.fetched_at, renewed.fetched_at, 'a successful durable renewal is reread before denying fallback')
+  assert.equal(afterRenewal.fetched_at, confirmed.fetched_at, 'the successful conditional response renews the outage budget')
 
   clock += 899_000
   requestAdvanceMs = 2_000

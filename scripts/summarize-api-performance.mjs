@@ -1,8 +1,8 @@
 import { readFile, writeFile, stat } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { API_PERFORMANCE_SCHEMA, API_PERFORMANCE_PREFIX, apiPerformanceRoute } from '../lib/observability/apiPerformance.ts'
+import { API_PERFORMANCE_SCHEMA, API_PERFORMANCE_PREFIX, apiPerformanceRoute, apiPerformanceSurfaces, checkoutPerformanceSteps } from '../lib/observability/apiPerformance.ts'
 
-const surfaces = new Set(['contracts_feed', 'contracts_endpoint', 'energy_area', 'quote', 'quote_validation', 'market_price'])
+const surfaces = new Set(apiPerformanceSurfaces)
 const layers = new Set(['integration_context', 'public_contract_data', 'public_contract_snapshot', 'public_contract_refresh'])
 const results = new Set(['hit', 'miss', 'join', 'bypass', 'lookup', 'fill', 'scheduled', 'error'])
 const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 86_400_000 ? value : 0
@@ -27,6 +27,9 @@ function cleanEvent(value) {
     cache: (Array.isArray(value.cache) ? value.cache : []).slice(0, 32)
       .filter(item => layers.has(item?.layer) && results.has(item?.result))
       .map(item => ({ layer: item.layer, result: item.result, count: count(item.count) })),
+    steps: (Array.isArray(value.steps) ? value.steps : []).slice(0, 8)
+      .filter(item => checkoutPerformanceSteps.includes(item?.step))
+      .map(item => ({ step: item.step, duration_ms: number(item.duration_ms), outcome: item.outcome === 'success' ? 'success' : 'error' })),
   }
 }
 
@@ -65,7 +68,7 @@ const percentile = (values, quantile) => {
 }
 
 export function summarizeApiPerformance(events) {
-  const operations = new Map(), upstream = new Map(), cache = new Map()
+  const operations = new Map(), upstream = new Map(), cache = new Map(), checkoutSteps = new Map()
   let truncated = 0, accepted = 0
   for (const raw of events) {
     const event = cleanEvent({ schema: API_PERFORMANCE_SCHEMA, ...raw })
@@ -91,6 +94,12 @@ export function summarizeApiPerformance(events) {
       item[observation.result] = (item[observation.result] ?? 0) + observation.count
       cache.set(observation.layer, item)
     }
+    for (const observation of event.steps) {
+      const key = event.surface + ' ' + observation.step
+      const item = checkoutSteps.get(key) ?? { samples: 0, errors: 0, durations: [] }
+      item.samples++; item.errors += observation.outcome === 'error' ? 1 : 0; item.durations.push(observation.duration_ms)
+      checkoutSteps.set(key, item)
+    }
   }
   function timing(item) {
     const { durations, ...rest } = item
@@ -110,6 +119,7 @@ export function summarizeApiPerformance(events) {
     records: accepted, rate_unit: 'percent', upstream_observations_truncated: truncated,
     operations: Object.fromEntries([...operations].sort().map(([key, item]) => [key, timing(item)])),
     upstream: Object.fromEntries([...upstream].sort().map(([key, item]) => [key, timing(item)])),
+    ...(checkoutSteps.size ? { checkout_steps: Object.fromEntries([...checkoutSteps].sort().map(([key, item]) => [key, timing(item)])) } : {}),
     cache: cacheResults,
     notes: [
       'Durations cover server operations or complete logical OPS calls, including waits/retries; not browser rendering.',

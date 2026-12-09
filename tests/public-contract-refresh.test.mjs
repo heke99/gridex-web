@@ -156,33 +156,6 @@ test('background refresh uses the conditional catalogue path while final validat
   assert.notEqual(f.state.providerOptions[0].options?.forceFresh, true)
 })
 
-test('validated 304 refreshes freshness only through the existing atomic snapshot guard', async t => {
-  const f = fixture(t)
-  f.state.providerSnapshot = { ...f.state.snapshot, upstream_status: 304, not_modified: true }
-  const oldTime = Date.parse(f.state.snapshot.fetched_at)
-  const r = f.request(); await r.load({ customerType: 'private' }); await r.drain()
-  assert.equal(f.state.persisted.length, 1)
-  const stored = f.state.persisted[0]
-  assert.equal(stored.cacheKey, 'synthetic-tenant-a:private')
-  assert.equal(stored.customerType, 'private')
-  assert.ok(Date.parse(stored.snapshot.fetched_at) > oldTime)
-  assert.equal(stored.snapshot.etag, f.state.snapshot.etag)
-  assert.equal(stored.snapshot.publication_revision, 42)
-  assert.deepEqual(stored.snapshot.contracts, f.state.snapshot.contracts)
-  assert.equal(f.warnings.length, 0)
-})
-
-test('a rejected durable 304 refresh cannot become a cached success marker', async t => {
-  const f = fixture(t)
-  f.state.providerSnapshot = { ...f.state.snapshot, upstream_status: 304, not_modified: true }
-  f.state.storeResult = { stored: false, result: 'rejected_older_than_local_publication_state' }
-  const first = f.request(); await first.load(); await first.drain()
-  const second = f.request(); await second.load(); await second.drain()
-  assert.equal(f.calls, 2)
-  assert.equal(f.state.persisted.length, 2)
-  assert.equal(f.warnings.length, 2)
-})
-
 test('a transient stale fallback cannot become a cached success or renew durable freshness', async t => {
   const f = fixture(t)
   f.state.providerSnapshot = { ...f.state.snapshot, stale: true, stale_reason: 'ops_request_timeout' }
@@ -277,7 +250,12 @@ test('catalogue age is enforced on a Next cache hit independently of background 
 
   elapsed = 901_000
   await assert.rejects(f.request(false).load(), { code: 'public_contract_snapshot_expired', status: 503 })
-  assert.equal(f.calls, 0)
+  assert.equal(f.calls, 1, 'an expired Next entry gets one foreground verification attempt')
+  f.state.providerSnapshot = { ...f.state.snapshot, fetched_at: new Date(clock + elapsed).toISOString(), upstream_status: 304 }
+  f.advance(16_000)
+  const recovered = await f.request(false).load()
+  assert.equal(recovered.snapshot.stale, false)
+  assert.equal(recovered.snapshot.upstream_status, 304)
 })
 
 test('public monthly spot averages reuse the Next data cache independently of the process cache', async t => {
@@ -369,7 +347,7 @@ test('publication webhook asks for another delivery if website cache revalidatio
     },
     revalidatePath(path) { paths.push(path) },
     async rpc(name, input) {
-      assert.equal(name, 'apply_ops_publication_event')
+      assert.equal(name, 'apply_ops_publication_event_v2')
       const duplicate = stored.has(input.p_event_id)
       if (duplicate) assert.deepEqual(input, stored.get(input.p_event_id))
       else stored.set(input.p_event_id, input)

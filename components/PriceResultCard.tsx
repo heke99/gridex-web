@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import type { WebsitePricingPreview } from "@/lib/website/publicApi";
+import { websitePriceOptionTermRows } from '@/lib/website/priceOptionTerms';
 import {
   CUSTOMER_MARKET_SETTLEMENT_NOTICE,
   CUSTOMER_NETWORK_FEE_NOTICE,
+  CUSTOMER_PRODUCTION_SETTLEMENT_NOTICE,
   CUSTOMER_VERIFIED_PRICE_BASIS_LABEL,
+  isMarketSettledContract,
 } from "@/lib/website/customerFacingCopy";
 
 type Props = { data: WebsitePricingPreview; updatedAt?: Date; onSelect?: () => void; onCompare?: () => void; continueHref?: string | null };
@@ -27,10 +30,6 @@ function contractTypeLabel(type: WebsitePricingPreview["contract"]["contractType
   if (type === "portfolio_managed") return "Förvaltat avtal";
   return "Mixavtal";
 }
-function isMarketSettledContract(type: WebsitePricingPreview["contract"]["contractType"]) {
-  return type !== "fixed" && type !== "monthly_fixed";
-}
-
 function isCustomerVisibleAssumption(label: string) {
   const normalized = label.trim().toLocaleLowerCase("sv-SE");
   const isInternalSpotPortfolioRule = normalized.includes("spot- och portföljpris");
@@ -46,6 +45,8 @@ export default function PriceResultCard({ data, updatedAt, onSelect, onCompare, 
   const canonicalLines = specification?.canonicalLines ?? [];
   const production = data.energy_direction === 'production';
   const estimate = data.customer_type === 'business' ? totalMonthlyCostSek : totalMonthlyCostInclVatSek;
+  const visibleLineTotal = canonicalLines.reduce((sum, line) => sum + (data.customer_type === 'business' ? line.amountExVat : line.amountIncVat), 0);
+  const unitemizedAmount = hasNumber(estimate) && canonicalLines.length ? estimate - visibleLineTotal : 0;
   const taxLabel = data.customer_type === 'business' ? 'exkl. moms' : 'inkl. moms';
   const contractHref = continueHref ?? (contract.offer_reference ? `/teckna-avtal?offer=${encodeURIComponent(contract.offer_reference)}` : "/teckna-avtal");
   const estimatedInclVat = hasNumber(totalMonthlyCostInclVatSek) ? totalMonthlyCostInclVatSek : undefined;
@@ -78,14 +79,18 @@ export default function PriceResultCard({ data, updatedAt, onSelect, onCompare, 
             <div className="text-sm text-gray-400">{production ? 'Beräknad månadsersättning' : 'Beräknad månadskostnad'} {taxLabel}</div>
             <div className="mt-2 text-4xl font-bold tracking-tight text-white">{hasNumber(estimate) ? `${formatNumber(estimate)} kr` : "Kan inte visas"}<span className="ml-2 text-lg text-gray-400">/ mån</span></div>
             {hasNumber(pricePerKwhOre) ? <div className="mt-2 text-sm text-gray-400">{formatOre(pricePerKwhOre)} öre/kWh exkl. moms före fasta avgifter</div> : null}
-            {hasNumber(data.totalYearlyCostSek) ? <p className="mt-2 text-sm text-gray-400">{production ? 'Beräknad årsersättning' : 'Beräknad årskostnad'} inkl. moms: {formatNumber(data.totalYearlyCostSek)} kr</p> : null}
+            {hasNumber(data.totalYearlyCostSek) ? <p className="mt-2 text-sm text-gray-400">{production ? 'Beräknad årsersättning' : 'Beräknad årskostnad'} {formatNumber(data.totalYearlyCostSek)} kr {data.yearlyVatIncluded === true ? 'inkl. moms' : data.yearlyVatIncluded === false ? 'exkl. moms' : '(momsgrund ej angiven)'}</p> : null}
           </div>
           <div className="rounded-2xl border border-white/10 bg-black/30 p-5 text-sm">
             <div className="font-medium text-white">Prisunderlag</div>
             <dl className="mt-3 space-y-2 text-gray-300">
+              {data.start_date && <div className="flex justify-between gap-4"><dt>{data.requested_start_mode === 'earliest_possible' ? 'Preliminärt startdatum i beräkningen' : 'Startdatum i beräkningen'}</dt><dd className="text-right text-white">{data.start_date}</dd></div>}
               {data.pricing_interval ? <div className="flex justify-between gap-4"><dt>Prisintervall</dt><dd className="text-right text-white">{data.pricing_interval}</dd></div> : null}
               {data.source_period ? <div className="flex justify-between gap-4"><dt>Underlagsperiod</dt><dd className="text-right text-white">{data.source_period}</dd></div> : null}
               {marketTimestamp ? <div className="flex justify-between gap-4"><dt>Marknadsdata</dt><dd className="text-right text-white">{marketTimestamp}</dd></div> : null}
+              {data.price_option_terms && websitePriceOptionTermRows(data.price_option_terms).map(({ label, value }) => (
+                <div key={label} className="flex justify-between gap-4"><dt>{label}</dt><dd className="text-right text-white">{value}</dd></div>
+              ))}
             </dl>
           </div>
         </div>
@@ -101,13 +106,19 @@ export default function PriceResultCard({ data, updatedAt, onSelect, onCompare, 
           {hasNumber(fees.elcertOre) ? <div className="flex justify-between gap-4"><span className="text-gray-300">Elcertifikat</span><span className="text-gray-100">{formatOre(fees.elcertOre)} öre/kWh</span></div> : null}
           {hasNumber(fees.monthlyFeeSek) ? <div className="flex justify-between gap-4"><span className="text-gray-300">Månadsavgift</span><span className="text-gray-100">{formatNumber(fees.monthlyFeeSek, 2)} kr/mån</span></div> : null}
           </>}
+          {Math.abs(unitemizedAmount) >= 0.005 ? <div className="flex justify-between gap-4">
+            <span className="text-gray-300">Övrigt i beräkningen {taxLabel}</span>
+            <span className="text-gray-100">{formatNumber(unitemizedAmount, 2)} kr</span>
+          </div> : null}
           <div className="border-t border-white/10 pt-3">
             {hasNumber(totalMonthlyCostSek) ? <div className="flex justify-between gap-4"><span className="text-gray-300">Beräknat exkl. moms</span><span className="text-gray-100">{formatNumber(totalMonthlyCostSek)} kr/mån</span></div> : null}
             {hasNumber(estimatedInclVat) ? <div className="mt-2 flex justify-between gap-4"><span className="text-gray-300">Beräknat inkl. moms</span><span className="font-semibold text-white">{formatNumber(estimatedInclVat)} kr/mån</span></div> : null}
           </div>
         </div>
 
-        {marketSettled ? <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-4 text-xs leading-relaxed text-cyan-100">{CUSTOMER_MARKET_SETTLEMENT_NOTICE}</div> : null}
+        {marketSettled ? <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-4 text-xs leading-relaxed text-cyan-100">
+          {production ? CUSTOMER_PRODUCTION_SETTLEMENT_NOTICE : CUSTOMER_MARKET_SETTLEMENT_NOTICE}
+        </div> : null}
         {visibleAssumptions.length ? <div className="rounded-2xl border border-white/10 bg-white/5 p-5 text-sm"><div className="font-medium text-white">Antaganden i beräkningen</div><ul className="mt-3 space-y-2 text-gray-300">{visibleAssumptions.map((item, index) => <li key={`${item.code ?? item.label}-${index}`}>• {item.label}{item.value !== undefined && item.value !== null ? `: ${String(item.value)}${item.unit ? ` ${item.unit}` : ""}` : ""}</li>)}</ul></div> : null}
         <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-100">{CUSTOMER_NETWORK_FEE_NOTICE}</div>
 

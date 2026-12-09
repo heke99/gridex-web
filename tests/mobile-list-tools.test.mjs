@@ -4,7 +4,7 @@ const rows=[{reference:'one',number:'INV-123',status:'paid',title:'Faktura',desc
 test('invoice search matches loaded invoice numbers and opaque references only',()=>{assert.equal(visibleCustomerRows('invoices',rows,'inv-123','all')[0].reference,'one');assert.equal(visibleCustomerRows('invoices',rows,'two','all').length,1);assert.equal(visibleCustomerRows('invoices',rows,'Elavtal','all').length,0);});
 test('support search and status compose without changing source rows',()=>{const before=JSON.stringify(rows);assert.equal(visibleCustomerRows('support',rows,'elavtal','open').length,1);assert.equal(visibleCustomerRows('support',rows,'elavtal','paid').length,0);assert.equal(JSON.stringify(rows),before);});
 test('overview counts only fetched records and preserves missing status',()=>{const summary=loadedSummary('invoices',rows);assert.equal(summary.count,3);assert.ok(summary.statuses.some(([label,n])=>label==='Uppgift saknas'&&n===1));assert.equal(loadedSummary('support',[]).count,0);});
-test('contract calendar days preserve leap days and reject impossible dates',()=>{assert.ok(calendarDate('2028-02-29').includes('29'));for(const v of [null,'2026-02-30','2026-11-06T00:00:00Z','bad'])assert.equal(calendarDate(v),'Uppgift saknas');});
+test('contract calendar days preserve leap days and display verified instants in Stockholm time',()=>{assert.ok(calendarDate('2028-02-29').includes('29'));assert.equal(calendarDate('2026-11-06T23:00:00Z'),'7 november 2026');for(const v of [null,'2026-02-30','bad'])assert.equal(calendarDate(v),'Uppgift saknas');});
 
 test('search finds contracts, facilities, documents and notifications by visible fields', () => {
  for (const [resource, field, value, query] of [

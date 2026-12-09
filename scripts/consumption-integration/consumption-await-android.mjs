@@ -7,7 +7,7 @@ while(Date.now()<deadline){
  try{
   const artifacts=api(`repos/${repository}/actions/runs/${run}/artifacts`).artifacts;
   if(artifacts.some(a=>a.name==='consumption-android-terminal'&&!a.expired)){await awaitArtifact('consumption-android-terminal',process.argv[2]);process.exit(0);}
-  const producer=api(`repos/${repository}/actions/runs/${run}/jobs`).jobs.find(j=>j.name==='customer-stack');
+  const producer=api(`repos/${repository}/actions/runs/${run}/jobs`).jobs.find(j=>['customer-stack','consumption-qualification / customer-stack'].includes(j.name));
   if(producer?.status==='completed'){completedAt??=Date.now();if(Date.now()-completedAt>60000)throw Error('PRODUCER_TERMINAL');}
   errors=0;
  }catch(error){if(error.message==='PRODUCER_TERMINAL')throw Error('Android producer ended without its terminal proof');if(++errors>2)throw Error('Android producer metadata unavailable');}

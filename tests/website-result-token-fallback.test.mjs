@@ -6,10 +6,11 @@ const resultStore = read('lib/website/applicationResultStore.ts')
 
 assert.ok(resultStore.includes('randomBytes(32)'))
 assert.ok(resultStore.includes('function createOpaqueResultToken()'))
-assert.ok(resultStore.includes('const useStatelessToken = Boolean(configuredResultTokenSecret())'))
+assert.ok(resultStore.includes('const encryption = activeResultCipher()'))
 assert.ok(resultStore.includes('? encodeStatelessResult({'))
 assert.ok(resultStore.includes(': createOpaqueResultToken()'))
-assert.ok(resultStore.includes('if (useStatelessToken)'))
+assert.ok(resultStore.includes('if (encryption)'))
+assert.ok(resultStore.includes("websiteServerSigningKeyring('application-result')"))
 assert.ok(resultStore.includes("throw new Error('Website result storage is unavailable.')"))
 assert.ok(
   resultStore.includes("return /^[A-Za-z0-9_-]{32,160}$/.test(normalized)"),

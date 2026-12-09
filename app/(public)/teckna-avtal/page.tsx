@@ -31,6 +31,7 @@ import { checkRateLimit } from "@/lib/security/rateLimit";
 import { invoiceContactErrors } from "@/lib/website/invoiceContact";
 import { lockedLegalDocumentLinks } from "@/lib/website/lockedLegalDocumentLinks";
 import type { SignupContractOption } from "@/lib/website/signupContractOption";
+import { websitePriceEvidence } from "@/lib/website/priceEvidence";
 
 import {
   validateContractDisplaySnapshot,
@@ -50,6 +51,8 @@ import {
 } from "@/lib/website/submissionStore";
 import { ensureCustomerPortalOnboarding } from "@/lib/customerPortal/onboarding";
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from "@/lib/website/customerType";
+import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
+import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
 import { createWebsiteApplicationResult } from "@/lib/website/applicationResultStore";
 import { readWebsiteCheckoutContext } from "@/lib/website/checkoutContextStore";
 import { isPublicContractReady } from "@/lib/website/publicContractDisplay";
@@ -121,6 +124,7 @@ function legalDocumentOrigin(): string | null {
 }
 
 function toSignupContractOption(item: OpsPublicContract): SignupContractOption {
+  const terms = websiteCatalogPriceTerms(item);
   return {
     name: item.name,
     value: item.offer_reference,
@@ -148,10 +152,11 @@ function toSignupContractOption(item: OpsPublicContract): SignupContractOption {
       .filter((component) => component.website_card_visible),
     validFrom: item.valid_from ?? null,
     validTo: item.valid_to ?? null,
-    bindingPeriodMonths: item.binding_period_months ?? null,
+    bindingPeriodMonths: terms.bindingMonths,
     noticePeriodDays: item.notice_period_days ?? null,
     noticePeriodMonths: item.notice_period_months ?? null,
-    automaticRenewal: item.automatic_renewal ?? null,
+    automaticRenewal: terms.autoRenew,
+    ...(terms.allBlocked && { priceTermsBlocked: true }),
     included: item.included ?? null,
     excluded: item.excluded ?? null,
     startInfo: item.start_info ?? null,
@@ -226,6 +231,8 @@ function errorText(code?: string) {
       return "Mina sidor-kopplingen är tillfälligt blockerad av API-kontraktet. Kontakta kundservice så hjälper vi dig att slutföra teckningen.";
     case "ops_unavailable":
       return "Vi kunde inte teckna just nu. Försök igen om en stund eller kontakta kundservice.";
+    case "submission_outcome_unknown":
+      return "Vi väntar på besked om din teckning. Prova igen med samma uppgifter om en stund för att återuppta samma försök.";
     case "live_disabled":
       return "Teckning online är inte aktiverad just nu.";
     case "invalid_link":
@@ -542,7 +549,10 @@ export default async function TecknaPage({
   const status = getOpsClientStatus();
   const catalog = status.configured
     ? loadWebsitePublicContractFeed({ context: "website signup" }).then(
-        ({ contracts }) => ({ contracts, loadError: null }),
+        ({ contracts, snapshot }) => ({
+          contracts,
+          loadError: snapshot.stale ? CUSTOMER_CATALOG_PAUSED_NOTICE : null,
+        }),
         (error: unknown) => {
           logWebsitePublicContractFeedError("website signup", error);
           return { contracts: [], loadError: "Vi kunde inte hämta aktuella elavtal just nu." };
@@ -577,6 +587,10 @@ export default async function TecknaPage({
     contractSupportsCustomerType(restoredCheckoutContract.customer_types, checkoutContext.customerType)
     ? checkoutContext
     : null;
+  // Next captures the action's arguments during rendering, before its guards run.
+  const savedResolutionToken = checkoutContextUsable?.quoteContext.resolution_token;
+  const savedPricingToken = checkoutContextUsable?.pricingPreview?.pricing_token;
+  const savedCurrentResolutionToken = checkoutContextUsable?.quoteContext.current_resolution_token;
   const selectedContract = restoredCheckoutContract ?? selectedContractFromParams(
     contracts,
     requestedOfferExists ? params : { ...params, offer: undefined },
@@ -976,9 +990,8 @@ export default async function TecknaPage({
     const pricingQuoteToken = normalizeText(formData.get("pricing_snapshot_token"));
     const pricingSnapshotReference = normalizeText(formData.get("pricing_snapshot_reference"));
     const currentResolutionToken =
-      checkoutContextUsable?.quoteContext.resolution_token === resolutionToken &&
-      checkoutContextUsable.pricingPreview.pricing_token === pricingQuoteToken
-        ? checkoutContextUsable.quoteContext.current_resolution_token
+      savedResolutionToken === resolutionToken && savedPricingToken === pricingQuoteToken
+        ? savedCurrentResolutionToken
         : undefined;
     let verifiedQuote: Awaited<ReturnType<typeof validateCanonicalWebsiteQuote>>;
     try {
@@ -1013,6 +1026,13 @@ export default async function TecknaPage({
         reason: verifiedQuote.reason,
         offer_reference: offer.offer_reference,
       });
+      if (verifiedQuote.reason === 'price_option_terms_unverified') {
+        return fail("price_changed", {
+          step: 0,
+          requiresQuoteRefresh: true,
+          fieldErrors: { pricing: PRICE_OPTION_TERMS_UNAVAILABLE },
+        });
+      }
       return fail("price_changed", {
         step: 1,
         fieldErrors: { pricing: "Prisunderlaget kunde inte verifieras automatiskt. Försök skicka teckningen igen." },
@@ -1347,14 +1367,17 @@ export default async function TecknaPage({
       }
     } catch (error) {
       const context = opsErrorContext(error);
+      const outcomeUnknown = !isOpsError(error) || error.status >= 500 || error.status === 408 ||
+        context.code === 'idempotency_in_progress';
       await updateWebsiteSubmission({
         submissionAttemptId,
-        status: "failed",
-        errorCode: context.code || null,
-        errorMessage: error instanceof Error ? error.message : String(error),
+        status: outcomeUnknown ? "submitting" : "failed",
+        errorCode: outcomeUnknown ? 'submission_outcome_unknown' : context.code || null,
+        errorMessage: outcomeUnknown ? null : error instanceof Error ? error.message : String(error),
       }).catch((storageError) => {
         console.error("[website signup] failed to persist submission error", storageError);
       });
+      if (outcomeUnknown) return fail("submission_outcome_unknown");
       const publicCode = opsErrorCode(error);
       const fieldFailure = opsFieldFailure(error);
       return fail(publicCode, {
@@ -1374,6 +1397,7 @@ export default async function TecknaPage({
       const pendingUpdate = {
         submissionAttemptId, status: 'submitting' as const,
         opsApplicationNumber: result.application_number ?? null,
+        opsApplicationReference: result.application_reference ?? null,
         opsResultSnapshot: result.raw ?? null,
       }
       await updateWebsiteSubmission(pendingUpdate).catch((error) =>
@@ -1449,6 +1473,32 @@ export default async function TecknaPage({
       communication: result.communication.raw ?? null,
     } satisfies WebsiteSubmissionUpdateInput;
 
+    const portalOnboarding = await ensureCustomerPortalOnboarding({
+      application: result,
+      submissionAttemptId,
+      email,
+      firstName: firstName || null,
+      lastName: lastName || null,
+      companyName: companyName || null,
+      phone,
+      customerType,
+      address,
+      postalCode,
+      city,
+      facilityId: facilityId || null,
+      meteringPointId: null,
+      offerReference: offer.offer_reference,
+      productCode: offer.product_code ?? null,
+      contractName: offer.name,
+      authenticatedUserId: linkedAuthUserId,
+    }, { queueOnly: true }).catch((error) => {
+      console.error(
+        "[website signup] non-blocking portal onboarding failed after successful OPS application",
+        error,
+      );
+      return { status: "failed" as const, message: "portal_onboarding_failed" };
+    });
+
     try {
       await updateWebsiteSubmission(acceptedSubmissionUpdate);
     } catch (error) {
@@ -1473,32 +1523,6 @@ export default async function TecknaPage({
       });
     }
 
-    const portalOnboarding = await ensureCustomerPortalOnboarding({
-      application: result,
-      submissionAttemptId,
-      email,
-      firstName: firstName || null,
-      lastName: lastName || null,
-      companyName: companyName || null,
-      phone,
-      customerType,
-      address,
-      postalCode,
-      city,
-      facilityId: facilityId || null,
-      meteringPointId: null,
-      offerReference: offer.offer_reference,
-      productCode: offer.product_code ?? null,
-      contractName: offer.name,
-      authenticatedUserId: linkedAuthUserId,
-    }).catch((error) => {
-      console.error(
-        "[website signup] non-blocking portal onboarding failed after successful OPS application",
-        error,
-      );
-      return { status: "failed" as const, message: "portal_onboarding_failed" };
-    });
-
     let resultToken: string
     try {
       resultToken = await createWebsiteApplicationResult({
@@ -1510,6 +1534,7 @@ export default async function TecknaPage({
           workflowState: result.workflow_state,
           continuationJobId: result.continuation_job_id ?? null,
           signatureSnapshotSha256: result.signature_snapshot_sha256,
+          priceEvidence: websitePriceEvidence(canonicalPricingPreviewSnapshot),
           status: result.status,
           energyDirection: result.energy_direction ?? offer.energy_direction,
           portalStatus: safePortalStatus(portalOnboarding.status),
@@ -1622,13 +1647,7 @@ export default async function TecknaPage({
         </div>
       ) : null}
 
-      {loadError ? (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-          {loadError} Teckning är därför tillfälligt pausad.
-        </div>
-      ) : null}
-
-      {!status.liveSignupEnabled ? (
+      {!status.liveSignupEnabled && !loadError ? (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
           Teckning online är inte aktiverad just nu. Kontakta kundservice om du
           vill ha hjälp.
@@ -1637,6 +1656,7 @@ export default async function TecknaPage({
 
       <SignupFlowClient
         contracts={signupOptions}
+        contractsLoadError={loadError}
         initialSelectedValue={selectedValue}
         initialCustomerType={initialCustomerType}
         authenticatedEmail={currentAuth?.email ?? null}

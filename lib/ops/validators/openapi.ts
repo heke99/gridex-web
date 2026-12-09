@@ -319,10 +319,10 @@ function assertOperationQuery(contract: ContractName, path: string, method: stri
       retryable: false,
     })
   }
-  // The mounted OPS invoice list accepts the continuation it returns. The
-  // frozen portal specification has no query parameter for that continuation.
+  // Portal list responses can carry a continuation even when the frozen
+  // release omits the corresponding query parameter.
   if (contract === 'customer-portal' && method.toLowerCase() === 'get' &&
-      parsed.pathname === '/api/v1/customer/invoices' &&
+      /^\/api\/v1\/customer\/(?:invoices|sites|documents|notifications)$/.test(parsed.pathname) &&
       !queryParameters.some(parameter => parameter.name === 'cursor')) {
     queryParameters.push({ in: 'query', name: 'cursor', schema: { type: 'string', minLength: 1, maxLength: 2048 } })
   }

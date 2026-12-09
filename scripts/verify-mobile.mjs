@@ -1,10 +1,15 @@
 import {spawnSync,execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 const checks=[
+ ['mobile-config-revisions',['--experimental-strip-types','--experimental-loader','./tests/mobile-read-loader.mjs','--test','tests/mobile-config-revisions.test.mjs','tests/mobile-version-policy.test.mjs']],
  ['published-consumption-contract',['--experimental-strip-types','--experimental-loader','./tests/typescript-alias-loader.mjs','--test','tests/mobile-gridex-consumption-openapi.test.mjs']],
- ['customer-routes',['--experimental-strip-types','--experimental-loader','./tests/mobile-read-loader.mjs','--test','tests/mobile-detail-routes.test.mjs','tests/mobile-extras.test.mjs']],
+ ['customer-routes',['--experimental-strip-types','--experimental-loader','./tests/mobile-read-loader.mjs','--test','tests/mobile-detail-routes.test.mjs','tests/mobile-extras.test.mjs','tests/customer-app-links.test.mjs','tests/mobile-push-installation.test.mjs']],
+ ['customer-message-publication',['--experimental-strip-types','--experimental-loader','./tests/customer-message-publication-loader.mjs','--test','tests/customer-message-publication.test.mjs']],
+ ['push-delivery',['--experimental-strip-types','--experimental-loader','./tests/typescript-alias-loader.mjs','--test','tests/mobile-push-delivery.test.mjs']],
+ ['push-native',['--experimental-strip-types','--experimental-loader','./tests/mobile-account-loader.mjs','--test','tests/native-push-lifecycle.test.mjs']],
+ ['ota-native',['--experimental-strip-types','--experimental-loader','./tests/mobile-account-loader.mjs','--test','tests/mobile-ota-lifecycle.test.mjs']],
  ['account-and-provider',['--experimental-strip-types','--experimental-loader','./tests/mobile-read-loader.mjs','--test','tests/mobile-consumption.test.mjs','tests/mobile-gridex-consumption.test.mjs','tests/mobile-list-tools.test.mjs','tests/mobile-account-writes.test.mjs','tests/mobile-backend-neutral.test.mjs','tests/mobile-market-prices.test.mjs','tests/mobile-app-export.test.mjs','tests/mobile-secure-storage.test.mjs','tests/mobile-readiness.test.mjs','tests/openapi-release-revisions.test.mjs']],
- ['native-lifecycle',['--experimental-strip-types','--experimental-loader','./tests/mobile-account-loader.mjs','--test','tests/mobile-account-lifecycle.test.mjs','tests/mobile-account-adapter.test.mjs','tests/mobile-contract-actions.test.mjs','tests/mobile-market-ui.test.mjs','tests/mobile-phone-editor.test.mjs','tests/mobile-list-ui.test.mjs','tests/mobile-consumption-ui.test.mjs']],
+ ['native-lifecycle',['--experimental-strip-types','--experimental-loader','./tests/mobile-account-loader.mjs','--test','tests/mobile-account-lifecycle.test.mjs','tests/mobile-account-adapter.test.mjs','tests/mobile-contract-actions.test.mjs','tests/mobile-market-ui.test.mjs','tests/mobile-phone-editor.test.mjs','tests/mobile-list-ui.test.mjs','tests/mobile-consumption-ui.test.mjs','tests/mobile-version-lifecycle.test.mjs','tests/mobile-app-links-lifecycle.test.mjs']],
 ];
 const results=[];
 for(const [name,args]of checks){const started=Date.now();const run=spawnSync(process.execPath,args,{encoding:'utf8'});results.push({name,passed:run.status===0,exitCode:run.status,durationMs:Date.now()-started});if(run.status!==0)process.stderr.write((run.stdout??'')+(run.stderr??''));console.log(`${run.status===0?'PASS':'FAIL'} ${name}`);}

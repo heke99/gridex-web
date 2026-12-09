@@ -6,10 +6,11 @@ export async function readPortalQueueStatus(
 ): Promise<PortalQueueStatus> {
   try {
     const { supabaseService } = await import('@/lib/supabase/service')
-    const { data, error } = await supabaseService
-      .from(queue)
-      .select('status')
-      .eq(queue === 'portal_onboarding_jobs' ? 'auth_user_id' : 'user_id', userId)
+    const query = supabaseService.from(queue).select('status')
+    const customerQuery = queue === 'portal_onboarding_jobs'
+      ? query.or(`auth_user_id.eq.${userId},invitation_auth_user_id.eq.${userId}`)
+      : query.eq('user_id', userId)
+    const { data, error } = await customerQuery
       .in('status', ['manual_review', 'pending', 'processing', 'retryable_failure'])
       // The text index puts manual_review before the retryable states.
       .order('status', { ascending: true })

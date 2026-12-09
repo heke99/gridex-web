@@ -181,7 +181,7 @@ export async function handlePublicationChangedWebhook(request: Request) {
 
   const payload = publicationPayload
 
-  const { data, error } = await supabase.rpc('apply_ops_publication_event', {
+  const { data, error } = await supabase.rpc('apply_ops_publication_event_v2', {
     p_event_id: eventId,
     p_delivery_id: deliveryId,
     p_organization_reference: payload.organization_reference,

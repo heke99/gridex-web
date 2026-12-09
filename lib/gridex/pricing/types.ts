@@ -87,6 +87,7 @@ export type PricingDiagnostics = {
     avgSpotOre: number
     source?:
       | 'gridex_monthly_spot_prices'
+      | 'gridex_spot_basis_revisions'
       | 'gridex_spot_monthly_avg'
       | 'elprisetjustnu_api'
   }

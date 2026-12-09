@@ -2,18 +2,6 @@ name: Mobile portability foundation
 
 on:
   pull_request:
-    paths:
-      - 'packages/mobile-foundation/**'
-      - 'packages/customer-backend/**'
-      - 'scripts/check-mobile-readiness.mjs'
-      - 'apps/mobile/**'
-      - 'scripts/export-mobile-foundation.mjs'
-      - 'scripts/export-mobile-app.mjs'
-      - 'docs/mobile/**'
-      - 'tests/mobile-*'
-      - 'lib/mobile/**'
-      - 'app/api/mobile/**'
-      - '.github/workflows/mobile-portability.yml'
   push:
     branches: [main]
     paths:
@@ -31,13 +19,45 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  checks: read
+
+env:
+  WEB_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      portability: ${{ steps.paths.outputs.portability }}
+      customer: ${{ steps.paths.outputs.customer }}
+      consumption: ${{ steps.paths.outputs.consumption }}
+      native: ${{ steps.paths.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.WEB_COMMIT }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: paths
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+          HEAD_COMMIT: ${{ env.WEB_COMMIT }}
+          OPS_COMMIT: ${{ vars.GRIDEX_QUALIFICATION_OPS_COMMIT }}
+        run: node scripts/mobile-integration/qualification-scope.mjs
   standalone-export:
+    needs: scope
+    if: needs.scope.outputs.portability == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.WEB_COMMIT }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -46,6 +66,8 @@ jobs:
       - run: node --experimental-strip-types --experimental-loader ./tests/mobile-read-loader.mjs --test packages/mobile-foundation/test/brand.test.mjs tests/mobile-foundation-export.test.mjs tests/mobile-app-export.test.mjs tests/mobile-backend-neutral.test.mjs tests/mobile-readiness.test.mjs tests/mobile-market-prices.test.mjs tests/mobile-account-writes.test.mjs tests/mobile-list-tools.test.mjs tests/mobile-consumption.test.mjs tests/mobile-gridex-consumption.test.mjs tests/mobile-contracts-handler.test.mjs tests/mobile-secure-storage.test.mjs tests/mobile-customer-data.test.mjs tests/mobile-customer-resources.test.mjs tests/mobile-details.test.mjs tests/mobile-detail-data.test.mjs tests/mobile-support-writes.test.mjs
 
   native-shell:
+    needs: scope
+    if: needs.scope.outputs.portability == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -53,6 +75,8 @@ jobs:
         working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.WEB_COMMIT }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -66,10 +90,14 @@ jobs:
       - run: npx expo export --platform ios --output-dir dist-ios
 
   portable-native-export:
+    needs: scope
+    if: needs.scope.outputs.portability == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.WEB_COMMIT }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -84,3 +112,51 @@ jobs:
           npm run typecheck
           npm run export:android
           npx expo export --platform ios --output-dir dist-ios
+
+  customer-qualification:
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.native == 'true' && needs.scope.outputs.customer == 'true'
+    uses: ./.github/workflows/mobile-customer-qualification.yml
+    with:
+      ops_commit: ${{ vars.GRIDEX_QUALIFICATION_OPS_COMMIT }}
+
+  consumption-qualification:
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.native == 'true' && needs.scope.outputs.consumption == 'true'
+    uses: ./.github/workflows/mobile-consumption-qualification.yml
+    with:
+      ops_commit: ${{ vars.GRIDEX_QUALIFICATION_OPS_COMMIT }}
+
+  mobile-verification:
+    name: Mobile verification
+    needs: [scope, standalone-export, native-shell, portable-native-export, customer-qualification, consumption-qualification]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SCOPE: ${{ needs.scope.result }}
+      PORTABILITY: ${{ needs.scope.outputs.portability }}
+      NATIVE: ${{ needs.scope.outputs.native }}
+      CUSTOMER: ${{ needs.scope.outputs.customer }}
+      CONSUMPTION: ${{ needs.scope.outputs.consumption }}
+      STANDALONE_RESULT: ${{ needs.standalone-export.result }}
+      SHELL_RESULT: ${{ needs.native-shell.result }}
+      EXPORT_RESULT: ${{ needs.portable-native-export.result }}
+      CUSTOMER_RESULT: ${{ needs.customer-qualification.result }}
+      CONSUMPTION_RESULT: ${{ needs.consumption-qualification.result }}
+    steps:
+      - run: |
+          test "$SCOPE" = success
+          if test "$PORTABILITY" != true; then
+            echo 'No mobile verification inputs changed.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$STANDALONE_RESULT" = success
+          test "$SHELL_RESULT" = success
+          test "$EXPORT_RESULT" = success
+          if test "$GITHUB_EVENT_NAME" = pull_request && test "$NATIVE" = true; then
+            if test "$CUSTOMER" = true; then test "$CUSTOMER_RESULT" = success; fi
+            if test "$CONSUMPTION" = true; then test "$CONSUMPTION_RESULT" = success; fi
+          elif test "$GITHUB_EVENT_NAME" = pull_request && { test "$CUSTOMER" = true || test "$CONSUMPTION" = true; }; then
+            echo 'Native qualification awaits GRIDEX_QUALIFICATION_OPS_COMMIT. The synthetic checks ran.' >> "$GITHUB_STEP_SUMMARY"
+          fi

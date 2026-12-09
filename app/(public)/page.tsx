@@ -9,6 +9,8 @@ import type { ContractOption } from "@/components/ElectricityCalculator";
 import { faqByIds } from "@/lib/content/faq";
 import { isOpsError } from "@/lib/ops/client";
 import { loadWebsitePublicContractFeed, logWebsitePublicContractFeedError } from "@/lib/website/publicContractFeed";
+import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
+import { websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
 
 export const revalidate = 15;
 
@@ -44,6 +46,8 @@ async function HomeCalculator() {
           ? `PUB-${feed.snapshot.publication_revision}`
           : randomUUID().slice(0, 8).toUpperCase());
       contractsLoadError = `Publicerade elavtal kan inte visas just nu. Supportreferens: ${reference}.`;
+    } else if (feed.snapshot.stale) {
+      contractsLoadError = CUSTOMER_CATALOG_PAUSED_NOTICE;
     }
     options = feed.contracts.map((item) => ({
       name: item.name,
@@ -51,6 +55,7 @@ async function HomeCalculator() {
       offerReference: item.offer_reference,
       energyDirection: item.energy_direction,
       customerTypes: item.customer_types ?? null,
+      ...(websiteCatalogPriceTerms(item).allBlocked && { priceTermsBlocked: true }),
     }));
   } catch (error) {
     logWebsitePublicContractFeedError("website home", error);

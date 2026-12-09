@@ -1,24 +1,63 @@
 export type Resource = 'contracts' | 'sites' | 'invoices' | 'support' | 'profile' | 'notifications' | 'documents' | 'powers' | 'acceptances';
 export type CustomerRow = { reference: string; [key: string]: string | number | null };
+const bindingMessages = {
+  customer_binding_required: 'Koppla kundkontot för att se dina kunduppgifter.',
+  customer_binding_pending: 'Kundkopplingen slutförs fortfarande. Försök hämta uppgifterna igen om en stund.',
+  customer_binding_out_of_sync: 'Kundkopplingen behöver kontrolleras av kundservice.',
+};
+export type CustomerBindingProblem = keyof typeof bindingMessages;
+export function customerBindingProblem(status: number, code: unknown): CustomerBindingProblem | null {
+  return status === 409 && typeof code === 'string' && Object.hasOwn(bindingMessages, code) ? code as CustomerBindingProblem : null;
+}
+export function customerBindingMessage(problem: CustomerBindingProblem) {
+  return bindingMessages[problem];
+}
+
+export class ConsumptionReadError extends Error {
+  readonly kind: 'rate_limited' | 'temporarily_unavailable' | 'access_unverified' | 'snapshot_unverified' | 'binding_unverified';
+  readonly retryAt: number | null;
+  constructor(kind: ConsumptionReadError['kind'], retryAt: number | null = null) {
+    super('Consumption read could not be completed');
+    this.kind = kind;
+    this.retryAt = retryAt;
+  }
+}
+
+export function consumptionReadError(status: number, code: unknown, retryAfter: string | null) {
+  const wait = retryAfter !== null && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1_000 : 0;
+  const retryAt = wait > 0 && Number.isFinite(new Date(Date.now() + wait).getTime()) ? Date.now() + wait : null;
+  if (status === 429) return new ConsumptionReadError('rate_limited', retryAt);
+  if (code === 'consumption_temporarily_unavailable') return new ConsumptionReadError('temporarily_unavailable', retryAt);
+  if (code === 'consumption_access_unverified') return new ConsumptionReadError('access_unverified');
+  if (code === 'consumption_snapshot_unverified') return new ConsumptionReadError('snapshot_unverified');
+  return new Error('Consumption unavailable');
+}
 const fields: Record<Resource, string[]> = {
   contracts: ['name', 'status', 'startDate'],
   sites: ['address', 'postalCode', 'city', 'facilityId', 'priceArea', 'status'],
   invoices: ['number', 'status', 'currency', 'dueDate', 'paidAt'],
   profile: ['name','email','phone','customerNumber','customerType','status'],
-  notifications: ['title','message','severity','status','readAt','createdAt'],
+  notifications: ['title','message','severity','status','readAt','createdAt','entityType','entityId'],
   documents: ['title','type','version','status','createdAt','availability'],
   powers: ['scope','status','acceptedAt','validFrom','validTo'],
   acceptances: ['type','documentCode','version','acceptedAt','source'],
   support: ['title', 'description', 'status', 'createdAt', 'updatedAt'],
 };
+const contractText = ['requestedStartDate', 'confirmedStartDate', 'actualStartDate', 'facilityReference', 'lifecycle', 'energyDirection', 'priceModel', 'priceArea', 'autoRenew'];
+const contractNumbers = ['monthlyFee', 'invoiceFee', 'fixedPrice', 'markup', 'variableFee', 'bindingMonths', 'noticeMonths'];
 export function parseCustomerRows(resource: Resource, body: unknown): CustomerRow[] {
   const rows = (body as { data?: Record<string, unknown> })?.data?.[resource];
   if (!Array.isArray(rows)) throw new Error('Invalid customer response');
   return rows.map(row => {
     if (!row || typeof row.reference !== 'string' || !row.reference
-      || fields[resource].some(k => row[k] !== null && typeof row[k] !== 'string')
+      || fields[resource].some(k => row[k] !== null && typeof row[k] !== 'string' &&
+        !(row[k] === undefined && (k === 'paidAt' || k === 'entityType' || k === 'entityId')))
       || (resource === 'invoices' && row.amount !== null && (typeof row.amount !== 'number' || !Number.isFinite(row.amount)))) throw new Error('Invalid customer row');
-    return Object.fromEntries(['reference', ...fields[resource], ...(resource === 'invoices' ? ['amount'] : [])].map(k => [k, row[k]])) as CustomerRow;
+    const contractFields = resource === 'contracts' ? [
+      ...contractText.filter(key => typeof row[key] === 'string'),
+      ...contractNumbers.filter(key => typeof row[key] === 'number' && Number.isFinite(row[key])),
+    ] : [];
+    return Object.fromEntries(['reference', ...fields[resource], ...contractFields, ...(resource === 'invoices' ? ['amount'] : [])].map(k => [k, row[k] ?? null])) as CustomerRow;
   });
 }
 /** Password reset stays in the existing verified web flow; never append tokens. */

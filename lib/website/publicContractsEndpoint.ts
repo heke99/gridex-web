@@ -1,5 +1,5 @@
 import { observeApiOperation } from '@/lib/observability/apiPerformance'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { isOpsError, getOpsClientStatus } from '@/lib/ops/client'
 import { GRIDEX_WEBSITE_API_VERSION_HEADER } from '@/lib/ops/contract'
@@ -14,12 +14,11 @@ function customerType(request: Request): { value: WebsiteCustomerType | null; va
   return value ? { value, valid: true } : { value: null, valid: false }
 }
 
-function etagMatches(request: Request, etag: string | null): boolean {
-  if (!etag) return false
+function etagMatches(request: Request, etag: string): boolean {
   return (request.headers.get('if-none-match') ?? '')
     .split(',')
     .map((value) => value.trim())
-    .includes(etag)
+    .some((value) => value === '*' || value.replace(/^W\//, '') === etag.replace(/^W\//, ''))
 }
 
 function supportReference(error: unknown): string {
@@ -80,11 +79,12 @@ function publicError(error: unknown): { status: number; code: string; state: str
 async function handlePublicContractsResponse(request: Request) {
   const requestId = request.headers.get('x-request-id')?.trim() || randomUUID()
   const correlationId = request.headers.get('x-correlation-id')?.trim() || requestId
+  const errorHeaders = { 'Cache-Control': 'no-store', 'X-Request-ID': requestId }
   const filter = customerType(request)
   if (!filter.valid) {
     return NextResponse.json(
       { error: { code: 'validation_error', message: 'customer_type måste vara private eller business.', field: 'customer_type' } },
-      { status: 400 },
+      { status: 400, headers: errorHeaders },
     )
   }
 
@@ -106,7 +106,7 @@ async function handlePublicContractsResponse(request: Request) {
           message: 'Aktuella elavtal kan inte hämtas just nu.',
         },
       },
-      { status: 503 },
+      { status: 503, headers: errorHeaders },
     )
   }
 
@@ -116,11 +116,16 @@ async function handlePublicContractsResponse(request: Request) {
       customerType: filter.value,
     })
     const { snapshot } = feed
+    const payload = buildPublicContractsPayload({ feed, requestId, correlationId })
+    // Transport IDs change on each request. The weak validator describes the
+    // effective catalogue and its availability metadata after local filtering.
+    const representation = { ...payload, meta: { ...payload.meta, request_id: undefined, correlation_id: undefined } }
+    const etag = `W/"${createHash('sha256').update(JSON.stringify(representation)).digest('base64url')}"`
     const headers = new Headers({
       'Cache-Control': 'no-store, max-age=0',
       'Vary': 'Accept-Encoding',
     })
-    if (snapshot.etag) headers.set('ETag', snapshot.etag)
+    headers.set('ETag', etag)
     if (snapshot.publication_revision !== null) {
       headers.set('X-Gridex-Publication-Revision', String(snapshot.publication_revision))
     }
@@ -132,12 +137,12 @@ async function handlePublicContractsResponse(request: Request) {
     headers.set('X-Gridex-Schema-SHA256', snapshot.schema_sha256)
     headers.set('X-Request-ID', requestId)
 
-    if (!snapshot.stale && etagMatches(request, snapshot.etag)) {
+    if (!snapshot.stale && etagMatches(request, etag)) {
       return new NextResponse(null, { status: 304, headers })
     }
 
     return NextResponse.json(
-      buildPublicContractsPayload({ feed, requestId, correlationId }),
+      payload,
       { headers },
     )
   } catch (error) {
@@ -154,7 +159,7 @@ async function handlePublicContractsResponse(request: Request) {
     })
     return NextResponse.json(
       { error: { code: mapped.code, state: mapped.state, message: mapped.message, reference } },
-      { status: mapped.status },
+      { status: mapped.status, headers: errorHeaders },
     )
   }
 }

@@ -5,10 +5,41 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { exportMobileApp } from '../scripts/export-mobile-app.mjs';
 const source = new URL('../',import.meta.url).pathname;
 const fixture={brand:{id:'other-energy',displayName:'Other Energy',supportUrl:'https://other.example/support',theme:{canvas:'#000000',surface:'#111111',text:'#ffffff',muted:'#aaaaaa',accent:'#22ccdd',accentText:'#000000'}},applicationId:'com.other.energy',scheme:'other-energy'};
 async function temporary(fn){const base=await mkdtemp(join(tmpdir(),'mobile-app-export-'));try{await fn(base);}finally{await rm(base,{recursive:true,force:true});}}
+
+test('native build profiles separate the simulator and centrally counted distribution builds', async () => {
+ const projectRoot=join(source,'apps/mobile');
+ const eas=JSON.parse(await readFile(join(projectRoot,'eas.json'),'utf8'));
+ assert.equal(eas.cli.appVersionSource,'remote');
+ assert.equal(eas.build.simulator.ios.simulator,true);
+ assert.equal(eas.build.internal.autoIncrement,true);
+ assert.equal(eas.build.store.autoIncrement,true);
+ assert.equal(eas.build.store.distribution,'store');
+ const configUrl=pathToFileURL(join(projectRoot,'app.config.ts')).href;
+ const evaluate=(profile,vars={})=>spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','-e',
+  `import config from ${JSON.stringify(configUrl)};const x=config({projectRoot:${JSON.stringify(projectRoot)}}); console.log(JSON.stringify({scheme:x.scheme,ios:x.ios,android:x.android,version:x.version,project:x.extra?.eas?.projectId}));`],
+  { env: { PATH: process.env.PATH,...eas.build[profile].env,...vars }, encoding:'utf8' });
+ const simulator=evaluate('simulator');assert.equal(simulator.status,0,simulator.stderr);
+ assert.equal(JSON.parse(simulator.stdout).ios.bundleIdentifier,'se.gridex.el.dev');
+ const unset=evaluate('store');assert.notEqual(unset.status,0);assert.match(unset.stderr,/Signed Gridex builds require/);
+ const project='11111111-1111-4111-8111-111111111111';
+ const signed={GRIDEX_EAS_PROJECT_ID:project,GRIDEX_APP_VERSION:'2.5.1',GRIDEX_APP_SCHEME:'gridex-fixture',
+  GRIDEX_IOS_BUNDLE_IDENTIFIER:'example.gridex.ios',GRIDEX_ANDROID_APPLICATION_ID:'example.gridex.android'};
+ for (const profile of ['internal','store']) {
+  const result=evaluate(profile,signed);assert.equal(result.status,0,result.stderr);
+  const status=JSON.parse(result.stdout);assert.equal(status.version,'2.5.1');assert.equal(status.project,project);
+  assert.equal(status.scheme,'gridex-fixture');assert.equal(status.ios.bundleIdentifier,'example.gridex.ios');
+  assert.equal(status.android.package,'example.gridex.android');
+ }
+ const developmentId=evaluate('store',{...signed,GRIDEX_IOS_BUNDLE_IDENTIFIER:'se.gridex.el.dev'});
+ assert.notEqual(developmentId.status,0);
+ const wrongChannel=evaluate('internal',{...signed,EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL:'store'});
+ assert.notEqual(wrongChannel.status,0);
+});
 test('whole native source exports with neutral branding and a verified source manifest',()=>temporary(async base=>{
  const target=await exportMobileApp(join(base,'app'));const manifest=JSON.parse(await readFile(join(target,'source-manifest.json'),'utf8'));
  assert.equal(manifest.backendIncluded,true);assert.equal(manifest.backendKind,'provider-neutral-adapter');assert.equal(manifest.customerDataIncluded,false);

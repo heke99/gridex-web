@@ -11,6 +11,9 @@ test('mobile endpoint supports buyer backend path and rejects cross-origin/path 
  for(const [origin,path,prefix]of [['http://buyer.test','profile','/v1'],['https://buyer.test/path','profile','/v1'],['https://buyer.test','../foreign','/v1'],['https://buyer.test','profile','//evil.test'],['https://buyer.test','profile','/v1?customer=foreign']])assert.throws(()=>customerEndpoint(origin,path,undefined,prefix));
  assert.equal(contractWebUrl('https://gridex.se','signup'),'https://gridex.se/teckna');
  assert.equal(contractWebUrl('https://buyer.test','contracts'),'https://buyer.test/dashboard/contracts');
+ assert.equal(contractWebUrl('https://gridex.se','support','contract_selected'),'https://gridex.se/dashboard/support?contract=contract_selected');
+ assert.equal(contractWebUrl('https://gridex.se','documents','old_contract'),'https://gridex.se/dashboard/documents?contract=old_contract');
+ assert.throws(()=>contractWebUrl('https://gridex.se','support','another&customer=not-mine'));
 });
 test('reference backend uses only verified tenant/customer binding without OPS calls',async()=>{
  let seen;const handle=createCustomerBackend({authenticate:async()=>({...identity,privateKey:'secret'}),provider:{read:async(binding,operation)=>{seen={binding,operation};return {items:[{reference:'own',name:null,status:null,startDate:null}]};}}});

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {REFERENCE,MARKET_REFERENCE,FRESH,REUSED,compose,assertMetadata,verifyArchive,assertReferenceReport,assertPrebuildPackage,assertMarketEvidence} from '../scripts/mobile-integration/ios-case-reuse.mjs';
+import {REFERENCE,MARKET_REFERENCE,FRESH,REUSED,compose,assertMetadata,verifyArchive,assertReferenceReport,assertPrebuildPackage,assertMarketEvidence,selectReuse} from '../scripts/mobile-integration/ios-case-reuse.mjs';
 import {buildSuite} from '../scripts/mobile-integration/ios-customer-suite.mjs';
 const source='a'.repeat(40),root=fileURLToPath(new URL('../scripts/mobile-integration/',import.meta.url));
 const plan=buildSuite(readFileSync(root+'ios-customer.yaml','utf8'),{root,webCommit:source}).plan;
@@ -31,6 +31,24 @@ test('actual reuse CLI resolves its adapter and rejects a foreign checkout witho
  finally{rmSync(directory,{recursive:true,force:true});}
 });
 
+test('unavailable or expired iOS evidence leaves the full fresh suite eligible',async t=>{
+ const {mkdtempSync,rmSync,existsSync,writeFileSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+ const directory=mkdtempSync(join(tmpdir(),'gridex-ios-reuse-choice-'));
+ t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ for(const [key,value] of Object.entries({RUNNER_TEMP:directory,GRIDEX_IOS_REUSE_REQUESTED:'true',GRIDEX_OPS_COMMIT:REFERENCE.ops})){
+  const previous=process.env[key];process.env[key]=value;t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;});
+ }
+ const report=join(directory,'ios-case-reuse.json');
+ for(const reason of ['artifact not found','artifact expired','source differs']){
+  writeFileSync(report,'stale');
+  assert.equal(await selectReuse(async()=>{throw Error(reason);}),false);
+  assert.equal(existsSync(report),false);
+ }
+ assert.equal(await selectReuse(async()=>writeFileSync(report,'qualified')),true);
+ process.env.GRIDEX_OPS_COMMIT='f'.repeat(40);
+ assert.equal(await selectReuse(async()=>assert.fail('Historical evidence belongs to the earlier OPS revision')),false);
+ assert.equal(existsSync(report),false);
+});
 
 test('Expo derived launch scripts preserve every product and dependency field',()=>{
  const before=JSON.parse(readFileSync(root+'../../apps/mobile/package.json','utf8')),after=structuredClone(before);after.scripts.android='expo run:android';after.scripts.ios='expo run:ios';assertPrebuildPackage(before,after);

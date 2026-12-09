@@ -7,15 +7,24 @@ import {fork} from 'node:child_process';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {requireLoopback,bounds} from '../scripts/consumption-integration/consumption-fixtures.mjs';
+import {qualificationScope} from '../scripts/mobile-integration/qualification-scope.mjs';
 
 test('consumption fixtures require the exact disposable PostgreSQL endpoint',()=>{
  assert.equal(requireLoopback('postgresql://postgres:synthetic@127.0.0.1:54322/postgres'),'postgresql://postgres:synthetic@127.0.0.1:54322/postgres');
  for(const url of ['postgresql://postgres:test@remote.example:54322/postgres','postgresql://postgres:test@127.0.0.1:5432/postgres','postgresql://other:test@127.0.0.1:54322/postgres','postgresql://postgres:test@127.0.0.1:54322/other','postgresql://postgres:test@127.0.0.1:54322/postgres?host=remote.example','http://postgres:test@127.0.0.1:54322/postgres'])assert.throws(()=>requireLoopback(url));
 });
 test('only declared calendar periods can reach the independent SQL oracle',()=>{for(const value of [0,-1,1,32,'7;SELECT 1'])assert.throws(()=>bounds(value));});
-test('targeted native qualification cannot trigger the old broad customer workflow',()=>{
- const path=new URL('../.github/workflows/mobile-customer-qualification.yml',import.meta.url),old=readFileSync(path,'utf8');
- assert.ok(old.includes("'scripts/mobile-integration/**'"));assert.ok(!old.includes('scripts/consumption-integration/'));
+test('the common PR check scopes customer, consumption, shared inputs and documentation independently',()=>{
+ for (const [path, expected] of [
+  ['app/api/mobile/customer/profile/route.ts', [true, false, true]],
+  ['app/api/mobile/customer/consumption/route.ts', [true, true, true]],
+  ['apps/mobile/src/CustomerAccess.tsx', [true, true, true]],
+  ['packages/customer-backend/consumption.mjs', [false, true, true]],
+  ['docs/openapi/customer-portal-v1.json', [true, true, true]],
+  ['supabase/migrations/customer_data.sql', [true, true, true]],
+  ['quality/change-notes.md', [false, false, false]],
+  ['scripts/consumption-integration/consumption-ios.sh', [false, true, true]],
+ ]) assert.deepEqual(Object.values(qualificationScope([path])), expected, path);
  const android=readFileSync(new URL('../scripts/consumption-integration/consumption-android.py',import.meta.url),'utf8');
  assert.ok(android.includes('source.split(marker)[0]'));assert.ok(!android.includes('android-core-qualify.py'));assert.ok(!android.includes('android-features.py'));
 });

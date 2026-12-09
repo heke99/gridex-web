@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { InputAccessoryView, Keyboard, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
@@ -14,13 +14,17 @@ const copy: Record<Tab, { title: string; body: string }> = {
 };
 
 /** Presentation-only shell. Never treats a chosen brand as authorization. */
-export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode }) {
-  const [active, setActive] = useState<Tab>('Hem');
+export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel, notice, customerLinkSequence }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode; notice?: React.ReactNode; customerLinkSequence?: number }) {
+  const [navigation, setNavigation] = useState<{ tab: Tab; link?: number }>(() => ({ tab: customerLinkSequence ? 'Mer' : 'Hem', link: customerLinkSequence }));
+  const followLink = customerLinkSequence !== undefined && navigation.link !== customerLinkSequence;
+  const active = followLink ? 'Mer' : navigation.tab;
+  if (followLink) setNavigation({ tab: 'Mer', link: customerLinkSequence });
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const openTab = (tab: Tab) => {
-    setActive(tab);
+    setNavigation(current => ({ ...current, tab }));
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
+  useEffect(() => { if (customerLinkSequence !== undefined) scroll.current?.scrollTo({ y: 0, animated: false }); }, [customerLinkSequence]);
   const t = brand.theme;
   const insets = useSafeAreaInsets();
   return <View testID="energy-app-shell" style={[styles.root, { backgroundColor: t.canvas, paddingTop: insets.top + 12, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
@@ -29,6 +33,7 @@ export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel
       <Text style={[styles.brand, { color: t.accent }]}>{brand.displayName}</Text>
       <Text accessibilityRole="header" style={[styles.title, { color: t.text }]}>{copy[active].title}</Text>
       <Text style={[styles.body, { color: t.muted }]}>{copy[active].body}</Text>
+      {notice}
       {active === 'Elpriser' && pricePanel}
       {(active === 'Hem' || active === 'Avtal') && contractPanel}
       {(typeof customerPanel === 'function' ? customerPanel(active) : customerPanel) ?? <View style={[styles.card, { backgroundColor: t.surface }]}>

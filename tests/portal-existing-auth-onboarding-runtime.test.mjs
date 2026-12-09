@@ -19,7 +19,7 @@ const input = {
 // result persistence boundaries. No production service or email is reachable.
 const errorsUrl = new URL('../lib/ops/errors.ts', import.meta.url).href
 const seams = new Map([
-  ['@/lib/supabase/service', 'export const supabaseService = { from: (...args) => globalThis.portalFixture.from(...args), get auth() { return globalThis.portalFixture.auth } };'],
+  ['@/lib/supabase/service', 'export const supabaseService = { from: (...args) => globalThis.portalFixture.from(...args), get auth() { return globalThis.portalFixture.auth } }; export const scopedSupabaseService = () => supabaseService;'],
   ['@/lib/supabase/server', 'export async function createSupabaseServerActionClient() { return { auth: { async getUser() { return { data: { user: globalThis.portalFixture.callbackUser }, error: null }; } } }; }'],
   ['@/lib/ops/client', 'export { OpsError, isOpsError } from ' + JSON.stringify(errorsUrl) + '; export async function submitOpsCustomerPortalSync(input) { return globalThis.portalFixture.sync(input); }'],
   ['@/lib/website/applicationResultStore', 'export async function readWebsiteApplicationResultState(token) { return globalThis.portalFixture.result(token); } export function isWebsiteApplicationResultTokenShape(token) { return token === "signed-result"; }'],
@@ -105,8 +105,9 @@ function fixture(options = {}) {
       }],
     },
     auth: { admin: {
-      async inviteUserByEmail() {
+      async inviteUserByEmail(address, invitation) {
         f.invites += 1
+        if (f.onInvite) return f.onInvite(address, invitation)
         return options.newUser ? { data: { user: { id: userId } }, error: null }
           : { data: {}, error: { status: 422, message: 'User already registered', code: 'email_exists' } }
       },
@@ -161,6 +162,20 @@ for (const startingWithJob of [true, false]) {
   })
 }
 
+test('checkout can persist onboarding before the receipt without contacting Auth or OPS', async () => {
+  const f = fixture()
+  const queued = await onboarding.ensureCustomerPortalOnboarding(input, { queueOnly: true })
+  assert.deepEqual(queued, { status: 'pending' })
+  const job = f.tables.portal_onboarding_jobs[0]
+  assert.equal(job.status, 'pending')
+  assert.ok(job.next_attempt_at)
+  assert.equal(f.invites + f.syncs.length, 0)
+  assert.equal(f.tables.customer_profiles.length, 0)
+  const run = await onboarding.processPortalOnboardingJobs()
+  assert.equal(run.processed, 1)
+  assert.equal(f.tables.portal_onboarding_jobs[0].last_error, 'existing_auth_user_requires_login')
+})
+
 test('existing account waits for explicit claim without sending mail or minting reset tokens', async () => {
   const f = fixture()
   const result = await onboarding.ensureCustomerPortalOnboarding(input)
@@ -186,6 +201,62 @@ test('repeat checkout and scheduled worker leave an existing-account wait idempo
   assert.equal(f.syncs.length, 0)
 })
 
+test('confirmation recovers a proven invite after the worker failed to save the Auth ID', async () => {
+  const f = fixture()
+  f.onInvite = (address, invitation) => {
+    const job = f.tables.portal_onboarding_jobs[0]
+    assert.equal(address, email)
+    assert.ok(job.invitation_nonce)
+    assert.equal(invitation.data.gridex_portal_invitation, job.invitation_nonce)
+    job.invitation_auth_user_id = userId
+    return { data: { user: { id: userId } }, error: null }
+  }
+  f.rejectUpdate = (table, _row, patch) => table === 'portal_onboarding_jobs' && patch?.auth_user_id === userId
+  const result = await onboarding.ensureCustomerPortalOnboarding(input)
+  assert.equal(result.processingFailed, true)
+  const job = f.tables.portal_onboarding_jobs[0]
+  assert.equal(job.status, 'retryable_failure')
+  assert.equal(job.auth_user_id, null)
+  assert.equal(f.syncs.length, 0)
+  f.rejectUpdate = undefined
+
+  const unrelated = await resume.resumePortalOnboardingForConfirmedUserSafely({ userId: otherId, email })
+  assert.equal(unrelated.blocked, 1)
+  assert.equal(job.status, 'retryable_failure')
+  const confirmed = await resume.resumePortalOnboardingForConfirmedUserSafely({ userId, email })
+  assert.equal(confirmed.completed, 1)
+  assert.equal(job.auth_user_id, userId)
+  assert.equal(f.invites, 1)
+  assert.equal(f.syncs.length, 1)
+})
+
+test('overlapping attempts and a lost invite response recover through the original recorded invitation', async () => {
+  const f = fixture()
+  const committed = Promise.withResolvers()
+  const disconnected = Promise.withResolvers()
+  f.onInvite = async (_address, invitation) => {
+    const job = f.tables.portal_onboarding_jobs[0]
+    assert.equal(job.invitation_nonce, invitation.data.gridex_portal_invitation)
+    job.invitation_auth_user_id = userId
+    committed.resolve()
+    await disconnected.promise
+    throw Error('Synthetic loss of the invite response')
+  }
+  const interrupted = onboarding.ensureCustomerPortalOnboarding(input)
+  await committed.promise
+  try {
+    assert.equal((await onboarding.ensureCustomerPortalOnboarding(input)).status, 'pending')
+    assert.equal(f.invites, 1)
+  } finally {
+    disconnected.resolve()
+  }
+  assert.equal((await interrupted).processingFailed, true)
+  f.tables.portal_onboarding_jobs[0].next_attempt_at = '2026-01-01T00:00:00Z'
+  assert.equal((await onboarding.processPortalOnboardingJobs()).completed, 1)
+  assert.equal(f.invites, 1)
+  assert.equal(f.syncs.length, 1)
+})
+
 test('login alone cannot claim an unbound job by shared email', async () => {
   const f = fixture()
   f.tables.portal_onboarding_jobs.push(waitingJob())
@@ -209,6 +280,43 @@ test('explicit signed-result claim links once and preserves older contract proje
   assert.equal(f.tables.customer_contract_portal_links.length, 2)
   assert.equal(f.tables.customer_contract_portal_links[0].contract_external_ref, 'old-contract')
   assert.equal(f.resets + f.generatedLinks, 0)
+})
+
+test('a delayed onboarding job uses the current Auth address and preserves newer contact fields', async () => {
+  const currentEmail = 'new-login@example.invalid'
+  const f = fixture({ authUser: { email: currentEmail } })
+  const job = waitingJob({ auth_user_id: userId, last_error: null, next_attempt_at: '2026-01-01T00:00:00Z' })
+  Object.assign(job.payload, { phone: '0700000000', firstName: 'Tidigare' })
+  f.tables.portal_onboarding_jobs.push(job)
+  const profile = {
+    user_id: userId, customer_number: 'C-1001', external_customer_id: 'customer-1',
+    email: currentEmail, phone: '+46701112233', first_name: 'Nuvarande',
+  }
+  f.tables.customer_profiles.push(profile)
+  f.onSync = () => { profile.phone = '+46703334455' }
+
+  assert.equal((await onboarding.processPortalOnboardingJobs()).completed, 1)
+  assert.equal(f.syncs[0].email, currentEmail)
+  assert.equal(f.syncs[0].identity.email, currentEmail)
+  assert.notEqual(f.syncs[0].idempotencyKey, job.submission_attempt_id)
+  assert.equal(profile.email, currentEmail)
+  assert.equal(profile.phone, '+46703334455')
+  assert.equal(profile.first_name, 'Nuvarande')
+  assert.equal(profile.portal_identity_id, 'identity-1')
+  assert.equal(f.tables.customer_contract_portal_links[0].contract_external_ref, 'contract-1')
+})
+
+test('a signed checkout claim adds the contract without restoring the application phone', async () => {
+  const f = fixture()
+  const job = waitingJob()
+  job.payload.phone = '0700000000'
+  f.tables.portal_onboarding_jobs.push(job)
+  const profile = { user_id: userId, customer_number: 'C-1001', external_customer_id: 'customer-1', email, phone: '+46701112233' }
+  f.tables.customer_profiles.push(profile)
+
+  assert.equal((await claim.resumePortalOnboardingFromResultProof({ userId, email, resultToken: 'signed-result' })).status, 'linked')
+  assert.equal(profile.phone, '+46701112233')
+  assert.equal(f.tables.customer_contract_portal_links[0].contract_external_ref, 'contract-1')
 })
 
 test('expired checkout proof causes no ownership or persistence changes', async () => {
@@ -508,7 +616,8 @@ test('a failed first reservation leaves that job retryable and lets the second j
   f.tables.portal_onboarding_jobs.push(first, second)
   f.rejectUpdate = (table, row, patch) => table === 'portal_onboarding_jobs' &&
     row.id === first.id && patch?.status === 'processing'
-  const result = await onboarding.processPortalOnboardingJobs()
+  const { oldestRunnableAgeMs, ...result } = await onboarding.processPortalOnboardingJobs()
+  assert.ok(oldestRunnableAgeMs > 0)
   assert.deepEqual(result, { processed: 2, completed: 1, pending: 0, failed: 1 })
   assert.equal(first.status, 'pending')
   assert.equal(first.locked_at, null)
@@ -563,7 +672,9 @@ test('independent activation runs during a blocked Auth call while the same cust
   } finally {
     release()
   }
-  assert.deepEqual(await batch, { processed: 3, completed: 3, pending: 0, failed: 0 })
+  const { oldestRunnableAgeMs, ...result } = await batch
+  assert.ok(oldestRunnableAgeMs >= 0)
+  assert.deepEqual(result, { processed: 3, completed: 3, pending: 0, failed: 0 })
   assert.deepEqual(f.writes.filter(write => write.patch.status === 'processing').map(write => write.id), ['job-1', 'job-3', 'job-2'])
 })
 

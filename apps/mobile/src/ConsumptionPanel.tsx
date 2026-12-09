@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
-import { MAX_CONSUMPTION_ITEMS, consumptionSelection, summarizeDailyConsumption, type DailyConsumption, type Consumption, type ConsumptionSelection } from '../../../packages/customer-backend/consumption.mjs';
+import { MAX_CONSUMPTION_ITEMS, MAX_DAILY_CONSUMPTION_ITEMS, consumptionSelection, summarizeDailyConsumption, type DailyConsumption, type Consumption, type ConsumptionSelection } from '../../../packages/customer-backend/consumption.mjs';
 import type { ConsumptionPreference } from './useCustomerAccount';
-import { parseCustomerRows, type CustomerRow } from './customerData';
+import { ConsumptionReadError, parseCustomerRows, type CustomerRow } from './customerData';
 
 type Read = (kind: 'sites' | 'consumption', query: Record<string, string>, signal: AbortSignal) => Promise<unknown>;
 const stockholmDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -43,13 +43,13 @@ export function parseDailyConsumption(body: unknown, expected: ConsumptionSelect
       typeof value.complete !== 'boolean' || !Array.isArray(value.days) || value.days.length > 33) throw new Error('Invalid daily consumption');
   const first = localDate(new Date(expected.from));
   const last = localDate(new Date(Date.parse(expected.to) - 1));
+  const validDate = (date: unknown): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    date >= first && date <= last && new Date(Date.parse(date)).toJSON()?.slice(0, 10) === date;
   let previous = '';
   let total = 0;
   let intervals = 0;
   const days = value.days.map(day => {
-    if (!day || typeof day.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.date) ||
-        day.date <= previous || day.date < first || day.date > last ||
-        new Date(Date.parse(day.date)).toJSON()?.slice(0, 10) !== day.date ||
+    if (!day || !validDate(day.date) || day.date <= previous ||
         !Number.isFinite(day.kwh) || day.kwh < 0 || !Number.isSafeInteger(day.intervals) || day.intervals <= 0) {
       throw new Error('Invalid consumption day');
     }
@@ -58,11 +58,44 @@ export function parseDailyConsumption(body: unknown, expected: ConsumptionSelect
     intervals += day.intervals;
     return { date: day.date, kwh: day.kwh, intervals: day.intervals };
   });
+  const unallocatedKwh = value.unallocatedKwh ?? 0;
+  const unallocatedIntervals = value.unallocatedIntervals ?? 0;
+  if (!Number.isFinite(unallocatedKwh) || unallocatedKwh < 0 || !Number.isSafeInteger(unallocatedIntervals) ||
+      unallocatedIntervals < 0 || intervals + unallocatedIntervals > MAX_DAILY_CONSUMPTION_ITEMS || (!unallocatedIntervals && unallocatedKwh !== 0)) {
+    throw new Error('Invalid unallocated consumption');
+  }
+  total += unallocatedKwh;
   if (!Number.isFinite(total) || !Number.isFinite(value.totalKwh) ||
-      Math.abs(total - value.totalKwh) > Math.max(0.000001, total * 1e-12) || intervals > MAX_CONSUMPTION_ITEMS) {
+      Math.abs(total - value.totalKwh) > Math.max(0.000001, total * 1e-12)) {
     throw new Error('Invalid daily consumption total');
   }
-  return { ...expected, days, totalKwh: total, complete: value.complete };
+  const coverage = value.coverage;
+  if (coverage !== undefined) {
+    previous = '';
+    if (!Array.isArray(coverage) || coverage.length > 33 || coverage.some(day => {
+      if (!day || !validDate(day.date) || day.date <= previous ||
+          !['full', 'partial', 'missing', 'outside_delivery'].includes(day.state) ||
+          !Number.isSafeInteger(day.expectedMs) || !Number.isSafeInteger(day.observedMs) ||
+          day.expectedMs < 0 || day.observedMs < 0 || day.observedMs > day.expectedMs ||
+          (day.state === 'outside_delivery') !== (day.expectedMs === 0) ||
+          (day.state === 'full' && day.observedMs !== day.expectedMs) ||
+          (day.state === 'missing' && day.observedMs > 0)) return true;
+      previous = day.date;
+      return false;
+    })) throw new Error('Invalid consumption coverage');
+  }
+  const segments = value.segments;
+  if (segments !== undefined) {
+    let from = expected.from;
+    if (!Array.isArray(segments) || segments.length < 2 || segments.length > 6 || segments.some(segment => {
+      if (!segment || segment.from !== from || typeof segment.complete !== 'boolean') return true;
+      consumptionSelection({ facility: expected.facility, from, to: segment.to });
+      from = segment.to;
+      return false;
+    }) || from !== expected.to || value.complete !== segments.every(segment => segment.complete)) throw new Error('Invalid consumption segments');
+  }
+  return { ...expected, days, totalKwh: total, complete: value.complete,
+    ...(unallocatedIntervals ? { unallocatedKwh, unallocatedIntervals } : {}), ...(coverage ? { coverage } : {}), ...(segments ? { segments } : {}) };
 }
 export function ConsumptionPanel({ theme:t, read, initialPreference, onPreferenceChange }: {
   theme: MobileBrand['theme'];
@@ -70,53 +103,139 @@ export function ConsumptionPanel({ theme:t, read, initialPreference, onPreferenc
   initialPreference?: ConsumptionPreference;
   onPreferenceChange?: (selection: ConsumptionPreference) => void;
 }) {
-  const [sites,setSites]=useState<CustomerRow[]>([]);
-  const [preferredFacility] = useState(initialPreference?.facility ?? '');
-  const [facility,setFacility]=useState('');
-  const [days,setDays]=useState(initialPreference?.days ?? 7);
-  const [tick,setTick]=useState(0);
-  const [data,setData]=useState<DailyConsumption|null>(null); const [busy,setBusy]=useState(true); const [error,setError]=useState('');
-  useEffect(()=>{
-    const controller=new AbortController(); let current=true; const timeout=setTimeout(()=>controller.abort(),20000);
-    void (async()=>{
-      await Promise.resolve(); if(!current)return;
-      setBusy(true);setData(null);setError('');
-      if (!facility) {
-        const rows = parseCustomerRows('sites', await read('sites', {}, controller.signal));
-        if (!current || controller.signal.aborted) return;
-        setSites(rows);
-        const selected = rows.find(row => row.reference === preferredFacility) ?? rows[0];
-        if (selected) {
-          setFacility(selected.reference);
-          onPreferenceChange?.({ facility: selected.reference, days });
+  const [sites, setSites] = useState<CustomerRow[] | null>(null);
+  const [preferredFacility, setPreferredFacility] = useState(initialPreference?.facility ?? '');
+  const [days, setDays] = useState(initialPreference?.days ?? 7);
+  const [siteRefresh, setSiteRefresh] = useState(0);
+  const [siteError, setSiteError] = useState('');
+  const [data, setData] = useState<DailyConsumption | null>(null);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState('');
+  const waitUntil = useRef(0);
+  const [waitingUntil, setWaitingUntil] = useState(0);
+  const facility = sites?.find(row => row.reference === preferredFacility)?.reference ?? sites?.[0]?.reference ?? '';
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let current = true;
+    const timeout = setTimeout(() => controller.abort(), 20_000);
+    async function readSites() {
+      const available = new Map<string, CustomerRow>();
+      const seen = new Set<string>();
+      let cursor: string | null = null;
+      do {
+        const body = await read('sites', cursor ? { cursor } : {}, controller.signal);
+        if (!current) return;
+        if (controller.signal.aborted) throw new Error('Site lookup expired');
+        for (const row of parseCustomerRows('sites', body)) available.set(row.reference, row);
+        const page = (body as { page?: { hasMore?: boolean; nextCursor?: unknown } })?.page;
+        if (!page?.hasMore) break;
+        const next = page.nextCursor;
+        if (typeof next !== 'string' || !next.trim() || next.length > 2048 || seen.has(next) || seen.size >= 19) {
+          throw new Error('Incomplete site list');
         }
+        seen.add(next);
+        cursor = next;
+      } while (cursor);
+      setSites([...available.values()]);
+    }
+    void readSites().catch(reason => {
+      if (!current) return;
+      if (reason instanceof ConsumptionReadError && reason.kind === 'binding_unverified') setSites([]);
+      else setSiteError('Anläggningarna kunde inte hämtas. Försök igen.');
+    }).finally(() => clearTimeout(timeout));
+    return () => { current = false; controller.abort(); clearTimeout(timeout); };
+  }, [read, siteRefresh]);
+
+  useEffect(() => {
+    if (!waitingUntil) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function releaseWait() {
+      const remaining = waitingUntil - Date.now();
+      if (remaining > 0) timer = setTimeout(releaseWait, Math.min(remaining, 2_147_483_647));
+      else { waitUntil.current = 0; setWaitingUntil(0); }
+    }
+    releaseWait();
+    return () => clearTimeout(timer);
+  }, [waitingUntil]);
+
+  useEffect(() => {
+    if (!facility || waitUntil.current > Date.now()) return;
+    const controller = new AbortController();
+    let current = true;
+    const timeout = setTimeout(() => controller.abort(), 20_000);
+    const selection = { facility, ...consumptionPeriod(days) };
+    void (async () => {
+      await Promise.resolve();
+      if (!current) return;
+      setReading(true);
+      setData(null);
+      setError('');
+      const result = parseDailyConsumption(await read('consumption', selection, controller.signal), selection);
+      if (controller.signal.aborted) throw new Error('Consumption lookup expired');
+      if (current) setData(result);
+    })().catch(reason => {
+      if (!current) return;
+      if (reason instanceof ConsumptionReadError) {
+        if (reason.retryAt !== null) {
+          waitUntil.current = reason.retryAt;
+          setWaitingUntil(reason.retryAt);
+        }
+        const message = {
+          rate_limited: 'Kundsystemet begränsar antalet förfrågningar.',
+          temporarily_unavailable: 'Kundsystemet kan inte hämta förbrukningen just nu.',
+          access_unverified: 'Åtkomsten till den valda anläggningen kunde inte bekräftas.',
+          snapshot_unverified: 'Kundsystemet kunde inte bekräfta samma mätunderlag för hela läsningen. Försök igen.',
+          binding_unverified: '',
+        };
+        setError(message[reason.kind]);
         return;
       }
-      const selection={facility,...consumptionPeriod(days)};
-      const result=parseDailyConsumption(await read('consumption',selection,controller.signal),selection);
-      if(current&&!controller.signal.aborted)setData(result);
-    })().catch(()=>{if(current)setError('Förbrukningen kan inte visas just nu. Leveransperioden måste kunna verifieras. Försök igen senare.');}).finally(()=>{clearTimeout(timeout);if(current)setBusy(false);});
-    return ()=>{current=false;controller.abort();clearTimeout(timeout);};
-  },[read,facility,days,tick,preferredFacility,onPreferenceChange]);
+      setError('Förbrukningen kan inte visas just nu. Leveransperioden måste kunna verifieras. Kontrollera vald anläggning eller försök igen.');
+    }).finally(() => { clearTimeout(timeout); if (current) setReading(false); });
+    return () => { current = false; controller.abort(); clearTimeout(timeout); };
+  }, [read, facility, days, siteRefresh]);
+
+  const busy = (sites === null && !siteError) || reading;
+  const waiting = waitingUntil !== 0;
   const daily = data?.days ?? [];
+  const coverageByDate = new Map(data?.coverage?.map(day => [day.date, day]));
+  const datesWithValues = new Set(daily.map(day => day.date));
   const max = Math.max(1, ...daily.map(day => day.kwh));
   const button={minHeight:48,padding:12,borderWidth:1,borderColor:t.muted,borderRadius:10};
   return <View style={{gap:12}}>
     <Text accessibilityRole="header" style={{color:t.text,fontSize:22}}>Din förbrukning</Text>
     <Text style={{color:t.muted}}>Välj anläggning och period. Period och startdygn visas i svensk tid. Saknade mätvärden räknas inte som noll.</Text>
-    {sites.map(site=><Pressable key={site.reference} accessibilityRole="button" accessibilityState={{selected:facility===site.reference}} onPress={()=>{if (site.reference !== facility) { setData(null); setFacility(site.reference); onPreferenceChange?.({ facility: site.reference, days }); }}} style={[button,{borderColor:facility===site.reference?t.accent:t.muted}]}><Text style={{color:t.text}}>{site.address??site.facilityId??site.reference}</Text></Pressable>)}
+    {sites?.map(site=><Pressable key={site.reference} accessibilityRole="button" accessibilityState={{selected:facility===site.reference}} onPress={()=>{if (site.reference !== facility) { setData(null); setPreferredFacility(site.reference); onPreferenceChange?.({ facility: site.reference, days }); }}} style={[button,{borderColor:facility===site.reference?t.accent:t.muted}]}><Text style={{color:t.text}}>{site.address??site.facilityId??site.reference}</Text></Pressable>)}
     <View style={{flexDirection:'row',gap:8}}>{[7,30].map(n=><Pressable key={n} accessibilityRole="button" accessibilityState={{selected:days===n}} onPress={()=>{if (n !== days) { setData(null); setDays(n); onPreferenceChange?.({ facility, days: n }); }}} style={[button,{borderColor:days===n?t.accent:t.muted}]}><Text style={{color:t.text}}>{n} dagar</Text></Pressable>)}</View>
     {busy&&<ActivityIndicator accessibilityLabel="Hämtar förbrukning" color={t.accent}/>}
-    {!busy&&!error&&!sites.length&&<Text style={{color:t.muted}}>Du har inga hämtade anläggningar.</Text>}
-    {error!==''&&<Text accessibilityRole="alert" style={{color:t.text}}>{error}</Text>}
+    {!busy&&!siteError&&!error&&!sites?.length&&<Text style={{color:t.muted}}>Du har inga hämtade anläggningar.</Text>}
+    {(siteError || error) && <Text accessibilityRole="alert" style={{color:t.text}}>{siteError || error}</Text>}
+    {waiting && <Text style={{color:t.muted}}>Försök igen efter {new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Europe/Stockholm', dateStyle: 'short', timeStyle: 'short',
+    }).format(new Date(waitingUntil))}.</Text>}
     {data&&<>
-      <Text style={{color:t.text}}>{daily.length
+      <Text style={{color:t.text}}>{daily.length || data.unallocatedIntervals
         ? `${data.totalKwh.toLocaleString('sv-SE',{maximumFractionDigits:2})} kWh i hämtade mätvärden`
         : 'Mätvärden saknas'}</Text>
       <Text style={{color:t.muted}}>{localDate(new Date(data.from))} – {localDate(new Date(data.to))} (slutgränsen ingår inte). {data.complete?'Alla tillgängliga sidor har hämtats.':'Fler sidor kan finnas.'}</Text>
       <Text style={{color:t.muted}}>Dagar med hämtade mätvärden: {daily.length} av {days}.</Text>
-      {daily.map(({date,kwh})=><View key={date} accessible accessibilityLabel={`${date}: ${kwh.toFixed(2)} kilowattimmar`} style={{gap:4}}><Text style={{color:t.text}}>{date}: {kwh.toFixed(2)} kWh</Text><View style={{height:12,width:`${100*kwh/max}%`,backgroundColor:t.accent,borderRadius:4}}/></View>)}
+      {data.segments && !data.complete && <Text style={{color:t.muted}}>Färdiga delperioder: {data.segments.filter(segment => segment.complete).length} av {data.segments.length}.</Text>}
+      {Boolean(data.unallocatedIntervals) && <Text style={{color:t.muted}}>Vissa intervall passerar midnatt. {data.unallocatedKwh?.toLocaleString('sv-SE', { maximumFractionDigits: 2 })} kWh ingår i periodens summa och visas utan fördelning per dygn.</Text>}
+      {daily.map(({date,kwh})=>{
+        const coverage = coverageByDate.get(date);
+        const label = coverage?.state === 'full' ? 'Full täckning' : coverage?.state === 'partial'
+          ? `Delvis täckt (${Math.floor(100 * coverage.observedMs / coverage.expectedMs)} %)` : null;
+        return <View key={date} accessible accessibilityLabel={[`${date}: ${kwh.toFixed(2)} kilowattimmar`, label].filter(Boolean).join('. ')} style={{gap:4}}>
+          <Text style={{color:t.text}}>{date}: {kwh.toFixed(2)} kWh</Text>
+          {label && <Text style={{color:t.muted}}>{label}</Text>}
+          <View style={{height:12,width:`${100*kwh/max}%`,backgroundColor:t.accent,borderRadius:4}}/>
+        </View>;
+      })}
+      {data.coverage?.filter(day => !datesWithValues.has(day.date)).map(day =>
+        <Text key={day.date} style={{color:t.muted}}>{day.date}: {day.state === 'outside_delivery' ? 'Utanför leveransperioden' :
+          day.state === 'missing' ? 'Mätvärden saknas' : 'Dygnet är ofullständigt'}</Text>)}
     </>}
-    <Pressable accessibilityRole="button" disabled={busy} accessibilityState={{disabled:busy}} onPress={()=>{setData(null);setTick(v=>v+1);}} style={button}><Text style={{color:t.accent}}>Hämta förbrukning igen</Text></Pressable>
+    <Pressable accessibilityRole="button" disabled={busy || waiting} accessibilityState={{disabled:busy || waiting}} onPress={()=>{setData(null);setSites(null);setReading(false);setSiteError('');setError('');setSiteRefresh(v=>v+1);}} style={button}><Text style={{color:t.accent}}>Hämta förbrukning igen</Text></Pressable>
   </View>;
 }

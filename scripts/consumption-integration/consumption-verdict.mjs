@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {sourceDigest} from './consumption-fixtures.mjs';
+import {assertIosTerminal} from '../mobile-integration/ios-terminal.mjs';
 const root=process.env.RUNNER_TEMP;
 const reports=['consumption-http.json','consumption-outage.json','consumption-recovery.json'].map(n=>JSON.parse(readFileSync(root+'/'+n,'utf8')));
 for(const report of reports){assert.equal(report.opsCommit,process.env.GRIDEX_OPS_COMMIT);assert.equal(report.webCommit,process.env.GRIDEX_WEB_COMMIT);assert.ok(report.results.length>0&&report.results.every(r=>r.status==='PASS'));}
@@ -11,7 +12,7 @@ const nativeGate=(kind,directory)=>JSON.parse(execFileSync('python3',[new URL('.
 const android=nativeGate('android',root+'/mobile-android');
 const ios=nativeGate('ios',root+'/consumption-ios-evidence/consumption-ios');
 const terminal=JSON.parse(readFileSync(root+'/consumption-ios-terminal/result.json','utf8'));
-assert.equal(terminal.status,'success');assert.equal(terminal.webCommit,process.env.GRIDEX_WEB_COMMIT);assert.equal(terminal.opsCommit,process.env.GRIDEX_OPS_COMMIT);assert.equal(terminal.cleanupVerified,true);
+assertIosTerminal(terminal,'consumption',{...process.env,QUALIFICATION_WEB_COMMIT:process.env.GRIDEX_WEB_COMMIT});
 const cleanup=JSON.parse(readFileSync(root+'/consumption-ios-evidence/consumption-ios/cleanup.json','utf8'));assert.equal(cleanup.ownedSimulatorDeleted,true);assert.equal(cleanup.readbackVerified,true);
 const build=JSON.parse(readFileSync(root+'/consumption-ios-evidence/gridex-ios-artifacts/build-receipt.json','utf8'));assert.equal(build.source,process.env.GRIDEX_WEB_COMMIT);assert.equal(build.passed,true);
 const observations=JSON.parse(readFileSync(root+'/consumption-native-observations.json','utf8'));

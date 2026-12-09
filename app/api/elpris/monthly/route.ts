@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
-import { fetchMonthlySpotAverageFromElprisetJustNu, SpotPriceCoverageError } from '@/lib/gridex/pricing/elprisetjustnu'
+import { fetchMonthlySpotAverageFromElprisetJustNu, SpotPriceCoverageError, stockholmDateParts } from '@/lib/gridex/pricing/elprisetjustnu'
 import { isPriceArea } from '@/lib/gridex/postalAreas'
 import { prevYearMonth } from '@/lib/gridex/pricing/validators'
+import { readMarketMonth } from '@/lib/gridex/pricing/marketMonthArchive'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,16 +19,29 @@ function invalidField(field: string) {
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url)
-  const fallback = prevYearMonth(new Date())
+  const now = new Date()
+  const fallback = prevYearMonth(now)
+  for (const field of ['area', 'year', 'month']) {
+    if (searchParams.getAll(field).length > 1) return invalidField(field)
+  }
   const area = (searchParams.get('area') ?? 'SE3').toUpperCase()
   if (!isPriceArea(area)) return invalidField('area')
   const year = parsePeriodPart(searchParams.get('year'), fallback.year, 2020, 2100)
   if (year === null) return invalidField('year')
   const month = parsePeriodPart(searchParams.get('month'), fallback.month, 1, 12)
   if (month === null) return invalidField('month')
+  if (searchParams.has('year') !== searchParams.has('month')) return invalidField(searchParams.has('year') ? 'month' : 'year')
+  const current = stockholmDateParts(now)
+  const period = year * 12 + month
+  const currentPeriod = current.year * 12 + current.month
+  if (period > currentPeriod) return invalidField('month')
+  const monthInProgress = period === currentPeriod
 
   try {
-    const average = await fetchMonthlySpotAverageFromElprisetJustNu({ year, month, priceArea: area })
+    const selection = { year, month, priceArea: area }
+    const average = monthInProgress
+      ? current.day === 1 ? null : await fetchMonthlySpotAverageFromElprisetJustNu({ ...selection, throughDay: current.day - 1 })
+      : await readMarketMonth(selection)
     if (!average) {
       return NextResponse.json({
         error: 'Spotpris saknas för vald period och elområde.',
@@ -42,6 +56,9 @@ export async function GET(req: Request) {
       avgSpotOre: average.avgSpotOre,
       samples: average.samples,
       source: average.source,
+      periodStart: average.periodStart,
+      periodEnd: average.periodEnd,
+      coverage: monthInProgress ? 'month_to_date' : 'complete_month',
     })
   } catch (error) {
     if (error instanceof SpotPriceCoverageError) {

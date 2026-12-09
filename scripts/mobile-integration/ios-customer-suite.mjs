@@ -2,10 +2,11 @@
 // Node built-ins: the customer runner does not install the Web dependency tree.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {ANDROID_REFERENCE} from './qualified-android.mjs';
+import {customerContractVersion} from './customer-contract-version.mjs';
 
 export const CASES=['core','support','market','session'];
 const header='appId: se.gridex.el.dev\n---\n';
@@ -73,12 +74,13 @@ function absoluteHelpers(body,root){
   return prefix+JSON.stringify(path);
  });
 }
-export function buildSuite(source,{root,webCommit}){
+export function buildSuite(source,{root,webCommit,opsCommit=ANDROID_REFERENCE.ops,contractVersion}){
  assert.match(webCommit??'',/^[a-f0-9]{40}$/);
+ assert.match(opsCommit??'',/^[a-f0-9]{40}$/);
  const parts=partitionMatrix(source),setup=independentBSetup(parts[0]);
  const files=Object.fromEntries(CASES.map((name,i)=>[name+'.yaml','appId: se.gridex.el.dev\nname: '+name+'\n---\n'+absoluteHelpers((i===0?'':setup)+parts[i],root)]));
  files['config.yaml']='flows:\n'+CASES.map(n=>'  - "'+n+'.yaml"\n').join('')+'executionOrder:\n  continueOnFailure: true\n  flowsOrder:\n'+CASES.map(n=>'    - '+n+'\n').join('');
- const plan={schema:'gridex.ios-customer-suite.v1',webCommit,expectedOpsSource:ANDROID_REFERENCE.ops,
+ const plan={schema:'gridex.ios-customer-suite.v1',webCommit,expectedOpsSource:opsCommit,...(contractVersion?{contractVersion}:{}),
   cases:CASES,canonicalSHA256:sha(source),canonicalPartitionLossless:true,
   originalCrossPhaseSessionCarryoverRetained:false,
   setup:'Core preserves A-to-B and lifecycle; other cases independently reset the owned Simulator and use ordinary verified B login. Network fault controls reset; documents are used only by Core and the owned database is destroyed on cleanup.',
@@ -90,11 +92,12 @@ export function buildSuite(source,{root,webCommit}){
 function attributes(text){
  const result={};for(const match of text.matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/g))result[match[1]]=match[3];return result;
 }
-export function inspectSuiteJUnit(xml,plan,webCommit){
+export function inspectSuiteJUnit(xml,plan,webCommit,opsCommit=ANDROID_REFERENCE.ops,contractVersion){
  let planValid=false;
  try{
   assert.equal(plan?.schema,'gridex.ios-customer-suite.v1');assert.equal(plan.webCommit,webCommit);assert.match(webCommit??'',/^[a-f0-9]{40}$/);
-  assert.deepEqual(plan.cases,CASES);assert.equal(plan.canonicalPartitionLossless,true);assert.equal(plan.expectedOpsSource,ANDROID_REFERENCE.ops);
+  assert.deepEqual(plan.cases,CASES);assert.equal(plan.canonicalPartitionLossless,true);assert.equal(plan.expectedOpsSource,opsCommit);assert.match(opsCommit??'',/^[a-f0-9]{40}$/);
+  if(contractVersion)assert.equal(plan.contractVersion,contractVersion);
   assert.match(plan.canonicalSHA256,/^[a-f0-9]{64}$/);assert.equal(plan.requiresOwnedDisposableSimulator,true);
   assert.equal(plan.originalCrossPhaseSessionCarryoverRetained,false);
   for(const name of CASES){assert.match(plan.phaseSHA256?.[name]??'',/^[a-f0-9]{64}$/);assert.match(plan.generatedSHA256?.[name]??'',/^[a-f0-9]{64}$/);}
@@ -109,7 +112,7 @@ export function inspectSuiteJUnit(xml,plan,webCommit){
  const inOrder=rows.every((r,i)=>Number.isFinite(r.timestamp)&&(i===0||r.timestamp>=rows[i-1].timestamp));
  const declaredFailure=[...xml.matchAll(/<testsuite\b([^>]*)>/g)].some(m=>Number(attributes(m[1]).failures??0)!==0||Number(attributes(m[1]).errors??0)!==0);
  const passed=planValid&&cases.length===4&&rows.every(r=>r.status==='PASS')&&inOrder&&!declaredFailure&&!/<(?:failure|error|skipped)\b/i.test(xml);
- return {schema:'gridex.ios-customer-suite-result.v1',webCommit,expectedOpsSource:ANDROID_REFERENCE.ops,
+ return {schema:'gridex.ios-customer-suite-result.v1',webCommit,expectedOpsSource:opsCommit,...(contractVersion?{contractVersion}:{}),
   status:passed?'PASS':'FAIL',independentCases:true,unbrokenSingleJourney:false,
   uiFailureMarkersScope:'union-across-exported-failure-hierarchies; not a simultaneous foreground snapshot',
   canonicalSHA256:planValid?plan.canonicalSHA256:null,planValid,reportedCases:cases.length,executionOrderVerified:inOrder,
@@ -123,17 +126,20 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const [command,...args]=process.argv.slice(2);
  if(command==='prepare'){
   await (await import('./ios-case-reuse.mjs')).prepare();
+ }else if(command==='select-reuse'){
+  const approved=await (await import('./ios-case-reuse.mjs')).selectReuse();
+  appendFileSync(process.env.GITHUB_OUTPUT,`approved=${approved}\n`);
  }else if(command==='create'){
   const root=dirname(fileURLToPath(import.meta.url)),directory=resolve(args[0]??'');assert.ok(args[0]);
   assert.ok(!existsSync(directory)||readdirSync(directory).length===0,'Refuse stale generated suite');mkdirSync(directory,{recursive:true,mode:0o700});
-  const {files,plan}=buildSuite(readFileSync(join(root,'ios-customer.yaml'),'utf8'),{root,webCommit:process.env.QUALIFICATION_WEB_COMMIT});
+  const {files,plan}=buildSuite(readFileSync(join(root,'ios-customer.yaml'),'utf8'),{root,webCommit:process.env.QUALIFICATION_WEB_COMMIT,opsCommit:process.env.GRIDEX_OPS_COMMIT,contractVersion:customerContractVersion});
   for(const [name,body]of Object.entries(files))writeFileSync(join(directory,name),body,{mode:0o600});
   writeFileSync(join(directory,'suite-plan.json'),JSON.stringify(plan,null,2)+'\n',{mode:0o600});
   if(process.env.GRIDEX_IOS_CASE_REUSE==='true')await (await import('./ios-case-reuse.mjs')).createScoped(directory);
  }else if(command==='report'){
   let plan={};try{plan=JSON.parse(readFileSync(args[1],'utf8'));}catch{}
   const xml=existsSync(args[0])?readFileSync(args[0],'utf8'):'';
-  const result=process.env.GRIDEX_IOS_CASE_REUSE==='true'?(await import('./ios-case-reuse.mjs')).compose(xml,plan,process.env.QUALIFICATION_WEB_COMMIT,JSON.parse(readFileSync(join(process.env.RUNNER_TEMP,'ios-case-reuse.json'),'utf8'))):inspectSuiteJUnit(xml,plan,process.env.QUALIFICATION_WEB_COMMIT);
+  const result=process.env.GRIDEX_IOS_CASE_REUSE==='true'?(await import('./ios-case-reuse.mjs')).compose(xml,plan,process.env.QUALIFICATION_WEB_COMMIT,JSON.parse(readFileSync(join(process.env.RUNNER_TEMP,'ios-case-reuse.json'),'utf8'))):inspectSuiteJUnit(xml,plan,process.env.QUALIFICATION_WEB_COMMIT,process.env.GRIDEX_OPS_COMMIT,customerContractVersion);
   writeFileSync(args[2],JSON.stringify(result,null,2)+'\n');
   if(result.status!=='PASS')process.exitCode=1;
  }else if(command==='stamp'){

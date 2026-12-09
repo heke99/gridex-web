@@ -4,25 +4,75 @@ concurrency:
   cancel-in-progress: true
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/mobile-customer-qualification.yml'
-      - 'scripts/mobile-integration/**'
-      - '!scripts/mobile-integration/ios-*'
+    inputs:
+      ops_commit:
+        description: Exact OPS release candidate commit
+        type: string
+        required: true
+      reuse_ios_evidence:
+        description: Reuse signed-off cases only when their inputs still match
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      ops_commit:
+        type: string
+        required: true
+      reuse_ios_evidence:
+        type: boolean
+        default: true
 permissions:
   contents: read
   actions: read
+env:
+  GRIDEX_OPS_COMMIT: ${{ inputs.ops_commit }}
+  QUALIFICATION_WEB_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
+  ios-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      approved: ${{ steps.reuse.outputs.approved == 'true' && steps.reuse_upload.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.QUALIFICATION_WEB_COMMIT }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate the paired source identifiers
+        run: node -e 'for (const key of ["QUALIFICATION_WEB_COMMIT","GRIDEX_OPS_COMMIT"]) require("node:assert/strict").match(process.env[key] || "", /^[a-f0-9]{40}$/)'
+      - name: Select historical proof or a fresh iOS run
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GRIDEX_IOS_REUSE_REQUESTED: ${{ inputs.reuse_ios_evidence }}
+        run: node scripts/mobile-integration/ios-customer-suite.mjs select-reuse
+      - uses: actions/upload-artifact@v4
+        id: reuse_upload
+        if: steps.reuse.outputs.approved == 'true'
+        continue-on-error: true
+        with:
+          name: ios-approved-case-reuse
+          path: ${{ runner.temp }}/ios-case-reuse.json
+          if-no-files-found: error
+          retention-days: 1
   customer-stack:
+    needs: ios-proof
     runs-on: ubuntu-latest
     timeout-minutes: 105
     env:
-      GRIDEX_OPS_COMMIT: 6819d12d35a8d8ce560889b29c91f330a2655724
-      QUALIFICATION_WEB_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-      GRIDEX_IOS_CASE_REUSE: 'true'
+      GRIDEX_IOS_CASE_REUSE: ${{ needs.ios-proof.outputs.approved }}
       SUPABASE_TELEMETRY_DISABLED: 'true'
       SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
     steps:
+      - uses: actions/download-artifact@v4
+        if: env.GRIDEX_IOS_CASE_REUSE == 'true'
+        with:
+          name: ios-approved-case-reuse
+          path: ${{ runner.temp }}
       - uses: actions/checkout@v4
         with:
           repository: heke99/gridex-ops-platform
@@ -151,7 +201,9 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node gridex-web/scripts/mobile-integration/await-artifact.mjs ios-customer-terminal "$RUNNER_TEMP/ios-terminal"
+        run: |
+          node gridex-web/scripts/mobile-integration/await-artifact.mjs ios-customer-terminal "$RUNNER_TEMP/ios-terminal"
+          node gridex-web/scripts/mobile-integration/ios-terminal.mjs verify customer "$RUNNER_TEMP/ios-terminal/result.json"
       - name: Verify actual native public requests and external browser handoffs
         if: always()
         env:
@@ -195,16 +247,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   ios-customer:
+    needs: ios-proof
     runs-on: macos-26
     timeout-minutes: 90
     env:
       CI: '1'
       MAESTRO_CLI_NO_ANALYTICS: '1'
       EXPO_NO_TELEMETRY: '1'
-      QUALIFICATION_WEB_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-      GRIDEX_IOS_CASE_REUSE: 'true'
+      GRIDEX_IOS_CASE_REUSE: ${{ needs.ios-proof.outputs.approved }}
       GRIDEX_BUILD_ENVIRONMENT: isolated-real-auth-web-ops
     steps:
+      - uses: actions/download-artifact@v4
+        if: env.GRIDEX_IOS_CASE_REUSE == 'true'
+        with:
+          name: ios-approved-case-reuse
+          path: ${{ runner.temp }}
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.QUALIFICATION_WEB_COMMIT }}
@@ -235,6 +292,7 @@ jobs:
           node scripts/mobile-integration/await-artifact.mjs ios-encrypted-customer-fixture "$RUNNER_TEMP/ios-encrypted-fixture"
           node scripts/mobile-integration/device-fixture.mjs decrypt "$RUNNER_TEMP/ios-encrypted-fixture/device-fixture.encrypted.json" "$RUNNER_TEMP/ios-device.env"
       - name: Verify immutable passed iOS cases before compiling
+        if: env.GRIDEX_IOS_CASE_REUSE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/mobile-integration/ios-customer-suite.mjs prepare
@@ -250,7 +308,6 @@ jobs:
           node scripts/mobile-integration/await-artifact.mjs android-customer-terminal "$RUNNER_TEMP/android-terminal"
           node scripts/mobile-integration/qualified-android.mjs verify-terminal "$RUNNER_TEMP/android-terminal/result.json"
           source "$RUNNER_TEMP/ios-device.env"
-          node scripts/mobile-integration/ios-customer-suite.mjs prepare
           GRIDEX_IOS_CUSTOMER_FLOW=true bash scripts/mobile-integration/ios-smoke.sh
           test -s "$RUNNER_TEMP/gridex-ios-artifacts/simulator-receipt.json"
           test -s "$RUNNER_TEMP/gridex-ios-artifacts/ui/results.xml"
@@ -260,12 +317,12 @@ jobs:
           IOS_RESULT: ${{ job.status }}
         run: |
           mkdir -p "$RUNNER_TEMP/ios-terminal"
-          node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP+"/ios-terminal/result.json",JSON.stringify({status:process.env.IOS_RESULT,webCommit:process.env.QUALIFICATION_WEB_COMMIT}))'
           rm -f "$RUNNER_TEMP/ios-fixture.key" "$RUNNER_TEMP/ios-device.env"
           if test -f "$RUNNER_TEMP/gridex-ios-simulator-id"; then
             xcrun simctl shutdown "$(cat "$RUNNER_TEMP/gridex-ios-simulator-id")" || true
             xcrun simctl delete "$(cat "$RUNNER_TEMP/gridex-ios-simulator-id")" || true
           fi
+          node scripts/mobile-integration/ios-terminal.mjs record customer "$RUNNER_TEMP/ios-terminal/result.json"
       - uses: actions/upload-artifact@v4
         id: ios_terminal_upload
         if: always()

@@ -5,6 +5,7 @@ import { fetchOpsWebsiteEnergyArea, getOpsClientStatus, isOpsError } from '@/lib
 import { issueWebsiteEnergyAreaToken, energyAreaTokenConfigured } from '@/lib/website/energyAreaToken'
 import { persistOpsEnergyAreaResolution } from '@/lib/website/energyAreaStore'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 import { readWebJson } from '@/lib/api/webBoundary'
 import { parseRequestedStartSelection, PAST_REQUESTED_START_MESSAGE } from '@/lib/website/requestedStart'
 
@@ -60,9 +61,10 @@ async function handlePost(req: Request) {
   )
   req.signal.throwIfAborted()
   if (!rateLimit.allowed) {
+    const { code, init } = checkoutRateLimitResponse(rateLimit)
     return NextResponse.json(
-      { error: 'För många adresskontroller. Vänta en stund och försök igen.' },
-      { status: 429, headers: { 'Retry-After': String(Math.max(1, Math.ceil((rateLimit.resetAt - Date.now()) / 1000))) } },
+      { error: init.status === 503 ? 'Elområdeskontrollen är tillfälligt otillgänglig.' : 'För många adresskontroller. Vänta en stund och försök igen.', code },
+      init,
     )
   }
   if (!getOpsClientStatus().configured || !energyAreaTokenConfigured()) {

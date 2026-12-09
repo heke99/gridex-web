@@ -12,6 +12,16 @@ import {
 const localOnly = process.argv.includes('--local-only')
 const manifest = JSON.parse(await readFile('docs/openapi/manifest.json', 'utf8'))
 
+// Consumption is published independently of the website/staff manifest. Pin
+// its local schema to the capture used by the runtime compatibility tests.
+const consumptionRaw = await readFile('docs/openapi/customer-consumption-v1.json', 'utf8')
+const consumptionFixture = JSON.parse(await readFile('tests/fixtures/ops-consumption-responses.json', 'utf8'))
+const consumptionVersion = assertOpenApiDocument(JSON.parse(consumptionRaw), 'customer-consumption-v1.json', 'local')
+if (sha(consumptionRaw) !== consumptionFixture.contractSHA256) {
+  throw new Error('customer-consumption-v1.json differs from its verified OPS response fixtures')
+}
+console.log(`customer-consumption-v1.json: local snapshot consistent (${consumptionVersion})`)
+
 const contractSource = await readFile('lib/ops/contract.ts', 'utf8')
 const contractMatch = contractSource.match(/GRIDEX_API_CONTRACT_VERSION = ['"]([^'"]+)['"]/)
 if (!contractMatch) throw new Error('GRIDEX_API_CONTRACT_VERSION is missing from lib/ops/contract.ts')

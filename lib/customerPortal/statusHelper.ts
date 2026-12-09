@@ -53,6 +53,38 @@ export function contractStatusLabel(status?: string | null): string {
   }
 }
 
+export function supplierSwitchStatusLabel(status: string): string | null {
+  switch (status) {
+    case 'pending':
+    case 'ready_for_switch': return 'Leverantörsbytet förbereds'
+    case 'submitted':
+    case 'sent':
+    case 'requested':
+    case 'processing':
+    case 'in_progress':
+    case 'queued':
+    case 'switch_requested': return 'Leverantörsbytet behandlas'
+    case 'blocked':
+    case 'missing_data':
+    case 'awaiting_data':
+    case 'awaiting_customer_action': return 'Vi inväntar komplettering'
+    case 'awaiting_grid_owner_response': return 'Väntar på nätägare'
+    case 'accepted': return 'Bytet är godkänt, inväntar leveransstart'
+    case 'confirmed':
+    case 'switch_confirmed': return 'Leverantörsbytet är bekräftat'
+    case 'complete':
+    case 'completed':
+    case 'switched': return 'Leverantörsbytet är klart'
+    case 'rejected':
+    case 'declined':
+    case 'failed':
+    case 'cancelled':
+    case 'canceled':
+    case 'rejected_or_cancelled': return 'Leverantörsbytet behöver hanteras'
+    default: return null
+  }
+}
+
 export function powerOfAttorneyStatusLabel(status?: string | null): string {
   switch (status) {
     case 'signed': return 'Signerad'

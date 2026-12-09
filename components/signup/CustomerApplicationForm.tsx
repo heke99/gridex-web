@@ -12,6 +12,8 @@ import { invoiceContactErrors } from "@/lib/website/invoiceContact";
 import type { PublicLegalRequirement } from "@/lib/website/publicContractContract";
 import { lockedLegalDocumentLinks } from "@/lib/website/lockedLegalDocumentLinks";
 import type { WebsiteCustomerType } from "@/lib/website/customerType";
+import { websitePriceOptionTermRows } from "@/lib/website/priceOptionTerms";
+import { CUSTOMER_MARKET_SETTLEMENT_NOTICE, CUSTOMER_PRODUCTION_SETTLEMENT_NOTICE, isMarketSettledContract } from "@/lib/website/customerFacingCopy";
 import type { WebsiteConsumptionProfile } from "@/lib/website/consumptionEstimator";
 import {
   signupContractOptionAsOpsContract,
@@ -372,6 +374,11 @@ export default function CustomerApplicationForm({
     pricingPreview?.pricing_token &&
     (pricingPreview.contract.offer_reference ?? pricingPreview.contract.slug) === selectedContract?.offerReference,
   );
+  const monthlyAmounts = [
+    { label: 'Beräknat exkl. moms', amount: pricingPreview?.totalMonthlyCostSek },
+    { label: 'Beräknat inkl. moms', amount: pricingPreview?.totalMonthlyCostInclVatSek },
+  ];
+  if (customerType === 'private') monthlyAmounts.reverse();
 
   function rotateSubmissionAttempt() {
     setSubmissionAttemptId(crypto.randomUUID());
@@ -709,16 +716,30 @@ export default function CustomerApplicationForm({
                 <dl className="mt-4 space-y-3">
                   <ReviewRow label="Avtal" value={selectedContract?.name ?? 'Valt avtal'} />
                   <ReviewRow label="Typ" value={publicContractTypeLabel(selectedContract?.type)} />
-                  {activeDisplay?.rows.map((row) => <ReviewRow key={row.key} label={row.label} value={row.formatted} />)}
+                  {activeDisplay?.rows.filter((row) =>
+                    !['binding_period_months', 'automatic_renewal', 'price_option_terms_notice'].includes(row.key)
+                  ).map((row) => <ReviewRow key={row.key} label={row.label} value={row.formatted} />)}
+                  {pricingPreview?.price_option_terms && websitePriceOptionTermRows(pricingPreview.price_option_terms).map(({ label, value }) => (
+                    <ReviewRow key={label} label={label} value={value} />
+                  ))}
+                  {pricingPreview && !pricingPreview.price_option_terms && (
+                    <ReviewRow label="Bindning och förlängning" value="Se avtalsdokumenten för det sparade prisunderlaget." />
+                  )}
                   <ReviewRow label="Elområde" value={quoteContext.price_area_code} />
                   <ReviewRow label={selectedContract?.energyDirection === "production" ? "Årsproduktion" : "Årsförbrukning"} value={`${(quoteContext.consumption_profile?.annual_kwh ?? quoteContext.estimated_monthly_kwh * 12).toLocaleString('sv-SE', { maximumFractionDigits: 0 })} kWh/år`} />
                   <ReviewRow label={selectedContract?.energyDirection === "production" ? "Produktionsunderlag" : "Förbrukningsunderlag"} value={selectedContract?.energyDirection === "production" ? "Angiven årsproduktion" : consumptionSourceLabel(quoteContext.consumption_profile)} />
                   <ReviewRow label="Beräkningsvärde" value={`${quoteContext.estimated_monthly_kwh.toLocaleString('sv-SE', { maximumFractionDigits: 2 })} kWh/mån`} />
-                  {pricingPreview?.totalMonthlyCostInclVatSek != null ? <ReviewRow label="Beräknat inkl. moms" value={`${pricingPreview.totalMonthlyCostInclVatSek.toLocaleString('sv-SE', { maximumFractionDigits: 0 })} kr/mån`} /> : null}
+                  {monthlyAmounts.map(({ label, amount }) => amount != null && <ReviewRow key={label} label={label}
+                    value={`${amount.toLocaleString('sv-SE', { maximumFractionDigits: 2 })} kr/mån`} />)}
                   {pricingPreview?.is_binding != null ? <ReviewRow label="Prisstatus" value={pricingPreview.is_binding ? 'Bindande pris' : 'Indikativ prisuppgift'} /> : null}
                   {pricingPreview?.source_period ? <ReviewRow label="Prisperiod" value={pricingPreview.source_period} /> : null}
                   {pricingPreview?.market_data_timestamp ? <ReviewRow label="Marknadsdata uppdaterad" value={new Date(pricingPreview.market_data_timestamp).toLocaleString('sv-SE')} /> : null}
                 </dl>
+                {pricingPreview && isMarketSettledContract(pricingPreview.contract.contractType) && (
+                  <p className="mt-4 text-sm leading-6 text-gray-400">
+                    {pricingPreview.energy_direction === 'production' ? CUSTOMER_PRODUCTION_SETTLEMENT_NOTICE : CUSTOMER_MARKET_SETTLEMENT_NOTICE}
+                  </p>
+                )}
               </div>
               <div className="rounded-3xl border border-white/10 bg-white/5 p-5 text-sm text-gray-300">
                 <div className="text-base font-semibold text-white">Kund och start</div>
@@ -731,6 +752,9 @@ export default function CustomerApplicationForm({
                   <ReviewRow label="Adress" value={`${quoteContext.address}, ${quoteContext.postal_code} ${quoteContext.city}`} />
                   {reviewDetails.filter(({ value }) => value).map(({ label, value }) => <ReviewRow key={label} label={label} value={value} />)}
                   <ReviewRow label="Start" value={quoteContext.requested_start_mode === 'specific_date' ? quoteContext.requested_start_date ?? pricingPreview?.start_date ?? '' : 'Så snart som möjligt'} />
+                  {quoteContext.requested_start_mode === 'earliest_possible' && pricingPreview?.start_date && (
+                    <ReviewRow label="Preliminärt startdatum i beräkningen" value={pricingPreview.start_date} />
+                  )}
                 </dl>
               </div>
             </div>

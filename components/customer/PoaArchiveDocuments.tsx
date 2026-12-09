@@ -14,9 +14,11 @@ export async function loadPoaArchiveDocuments(cursor?: string | string[]): Promi
   }
 }
 
-export default async function PoaArchiveDocuments({ data, documentCursor }: { data: Promise<PoaArchiveList | null>; documentCursor?: string }) {
+export default async function PoaArchiveDocuments({ data, initialCursor, documentCursor }: {
+  data: Promise<PoaArchiveList | null>; initialCursor?: string; documentCursor?: string
+}) {
   const result = await data
-  return <PoaArchivePages documentCursor={documentCursor} initialPage={result && {
+  return <PoaArchivePages documentCursor={documentCursor} initialCursor={initialCursor} initialPage={result && {
     data: result.data.map(item => ({ ...item, download_url: poaArchiveDownloadPath(item) })),
     page: result.page,
   }} />

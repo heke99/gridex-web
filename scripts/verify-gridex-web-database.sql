@@ -81,6 +81,10 @@ begin
     ('website_application_submissions', 'ops_status_source_updated_at'),
     ('website_application_results', 'updated_at'),
     ('website_submission_reconciliation_jobs', 'locked_at'),
+    ('ops_webhook_events', 'checkout_readback_state'),
+    ('ops_webhook_events', 'checkout_readback_at'),
+    ('ops_webhook_events', 'checkout_readback_attempts'),
+    ('ops_webhook_events', 'checkout_readback_result'),
     ('portal_onboarding_jobs', 'locked_at'),
     ('auth_profile_sync_jobs', 'locked_at')
   ) required(table_name, column_name)
@@ -101,6 +105,7 @@ begin
     ('customer_contract_portal_links_provider_reference_uidx'),
     ('website_submission_reconciliation_due_idx'),
     ('website_submission_reconciliation_processing_idx'),
+    ('ops_webhook_checkout_readback_due_idx'),
     ('portal_onboarding_jobs_due_idx'),
     ('portal_onboarding_jobs_processing_idx'),
     ('auth_profile_sync_jobs_due_idx'),

@@ -1,17 +1,20 @@
 "use client"
 
-import { useState, type MouseEvent } from 'react'
 import { formatCustomerDate as formatDate } from '@/lib/customerPortal/display'
 import EventLink from '@/components/customer/EventLink'
 import type { CustomerDocument } from '@/lib/customerPortal/types'
+import { useDocumentSectionPage, validDocumentCursor } from './useDocumentSectionPage'
 
 type DocumentPage = { data: CustomerDocument[]; page?: { hasMore: boolean; nextCursor: string | null } }
 
-function pagePath(poaCursor?: string, cursor?: string) {
-  const params = new URLSearchParams()
-  if (poaCursor) params.set('poa_cursor', poaCursor)
-  if (cursor) params.set('document_cursor', cursor)
-  return params.size ? `/dashboard/documents?${params}` : '/dashboard/documents'
+function parsePage(value: unknown): DocumentPage {
+  const page = value as DocumentPage | null
+  if (!Array.isArray(page?.data) || !page.data.every(row => row && typeof row.id === 'string') ||
+    (page.page && (typeof page.page.hasMore !== 'boolean' ||
+      (page.page.hasMore ? !validDocumentCursor(page.page.nextCursor) : page.page.nextCursor !== null)))) {
+    throw new Error('Invalid document page')
+  }
+  return page
 }
 
 function statusLabel(status: string | null | undefined) {
@@ -33,36 +36,16 @@ export default function CustomerDocumentPages({ initialPage, initialCursor, poaC
   initialCursor?: string
   poaCursor?: string
 }) {
-  const [result, setResult] = useState(initialPage)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { page: result, cursor, href, load, busy, failed } = useDocumentSectionPage({
+    key: 'document_cursor', endpoint: '/api/web/customer/documents', initialPage, initialCursor, companionCursor: poaCursor, parsePage,
+  })
   const documents = result?.data ?? []
-  const nextCursor = result?.page?.hasMore ? result.page.nextCursor : null
-
-  async function loadPage(event: MouseEvent<HTMLAnchorElement>, cursor?: string) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    if (pending) return
-    setPending(true)
-    setError(null)
-    try {
-      const query = cursor ? `?${new URLSearchParams({ cursor })}` : ''
-      const response = await fetch(`/api/web/customer/documents${query}`, { cache: 'no-store' })
-      if (!response.ok) throw new Error('Document request failed')
-      const page = await response.json() as DocumentPage
-      if (!Array.isArray(page.data)) throw new Error('Invalid document page')
-      setResult(page)
-    } catch {
-      setError('Dokumentsidan kunde inte hämtas. Försök igen.')
-    } finally {
-      setPending(false)
-    }
-  }
+  const nextCursor = result?.page?.hasMore && result.page.nextCursor !== cursor ? result.page.nextCursor : null
 
   return (
-    <div className="space-y-4" aria-busy={pending}>
+    <div className="space-y-4" aria-busy={busy}>
       {documents.map((doc) => (
-        <article key={doc.id} className="rounded-3xl border border-white/10 bg-black/30 p-6">
+        <article key={JSON.stringify([doc.id, doc.version])} className="rounded-3xl border border-white/10 bg-black/30 p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div>
               <h2 className="text-lg font-semibold">{doc.title || doc.document_type || 'Dokument'}</h2>
@@ -93,23 +76,24 @@ export default function CustomerDocumentPages({ initialPage, initialCursor, poaC
         </article>
       ))}
 
-      {result === null ? (
+      {result === null && busy ? <p role="status">Hämtar dokument…</p> : result === null ? (
         <div className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-6 text-sm text-amber-50/90" role="status">
           <p>Dokumenten kunde inte hämtas just nu.</p>
-          <a href={pagePath(poaCursor, initialCursor)} onClick={event => void loadPage(event, initialCursor)} className="mt-2 inline-block underline">Försök hämta dokumenten igen</a>
+          <a href={href(cursor)} onClick={event => void load(event, cursor)} className="mt-2 inline-block underline">Försök hämta dokumenten igen</a>
         </div>
       ) : documents.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-white/10 bg-black/20 p-6 text-sm text-white/60">
           Inga dokument finns att visa ännu.
         </div>
       ) : null}
-      {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
-      {nextCursor && (
-        <a href={pagePath(poaCursor, nextCursor)} onClick={event => void loadPage(event, nextCursor)}
-          aria-disabled={pending} className="inline-flex rounded-xl border border-white/10 px-4 py-2 text-sm">
-          {pending ? 'Hämtar dokument…' : 'Visa fler dokument'}
-        </a>
-      )}
+      {failed && <p role="alert" className="text-sm text-amber-200">Dokumentsidan kunde inte hämtas. Försök igen.</p>}
+      {(cursor || nextCursor) && <nav aria-label="Dokumentsidor" className="flex flex-wrap gap-4">
+        {cursor && <a href={href(null)} onClick={event => void load(event, null)} className="underline">Första dokumentsidan</a>}
+        {nextCursor && <a href={href(nextCursor)} onClick={event => void load(event, nextCursor)}
+          aria-disabled={busy} className="inline-flex rounded-xl border border-white/10 px-4 py-2 text-sm">
+          {busy ? 'Hämtar dokument…' : 'Visa fler dokument'}
+        </a>}
+      </nav>}
     </div>
   )
 }

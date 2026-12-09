@@ -4,20 +4,24 @@ import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createSupabaseBrowserClient } from '@/lib/supabase/client'
 
-export default function AuthSessionSync() {
+export default function AuthSessionSync({ userId }: { userId: string }) {
   const router = useRouter()
 
   useEffect(() => {
     const supabase = createSupabaseBrowserClient()
-    const { data } = supabase.auth.onAuthStateChange(() => {
-      // Viktigt: App Router + RSC behöver refresh för att SSR-layouts ska revalidera user/role
+    let subject: string | null = userId
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION' && !session) return
+      const current = session?.user.id ?? null
+      if (current === subject && event !== 'USER_UPDATED') return
+      subject = current
       router.refresh()
     })
 
     return () => {
       data.subscription.unsubscribe()
     }
-  }, [router])
+  }, [router, userId])
 
   return null
 }

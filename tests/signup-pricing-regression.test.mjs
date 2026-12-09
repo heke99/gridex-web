@@ -83,6 +83,11 @@ const validateAreaPriceReference = (snapshot, preview = livePreview) => validate
 const areaPriceMismatchReason = 'områdespris i pricing_preview_snapshot matchar inte den signerade offerten'
 
 assert.equal(validateAreaPriceReference(baseSnapshot).ok, true, 'canonical null must match canonical null')
+const optionTerms = { binding_months: 12, auto_renew_enabled: false, renewal_term_months: null }
+const signedPreview = { ...livePreview, price_option_terms: optionTerms }
+assert.equal(validateAreaPriceReference({ ...baseSnapshot, price_option_terms: optionTerms }, signedPreview).ok, true)
+assert.equal(validateAreaPriceReference(baseSnapshot, signedPreview).ok, false)
+assert.equal(validateAreaPriceReference({ ...baseSnapshot, price_option_terms: { ...optionTerms, binding_months: 0 } }, signedPreview).ok, false)
 
 const missingAreaPriceReference = { ...baseSnapshot }
 delete missingAreaPriceReference.area_price_reference

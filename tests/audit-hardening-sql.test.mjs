@@ -48,6 +48,53 @@ await assert.rejects(()=>db.exec(`select gridex_commit_auth_profile_v1('${alice}
 assert.equal((await db.query(`select email from customer_profiles where user_id='${alice}'`)).rows[0].email,'latest@example.invalid')
 assert.equal((await db.query('select status from auth_profile_sync_jobs')).rows[0].status,'processing')
 await db.exec(`reset role;
+ alter table auth.users add column raw_user_meta_data jsonb, add column invited_at timestamptz;
+ create table public.portal_onboarding_jobs(id uuid primary key, auth_user_id uuid, email text, status text, last_error text, next_attempt_at timestamptz, updated_at timestamptz);
+`)
+for (const name of ['20261209212000_web_portal_invitation_recovery.sql', '20261209212500_web_auth_confirmation_profile_sync.sql']) {
+  await db.exec(await readFile(new URL('../supabase/migrations/' + name, import.meta.url), 'utf8'))
+}
+assert.equal((await db.query('select status from auth_profile_sync_jobs where user_id=$1', [bob])).rows[0].status, 'pending')
+const newCustomer = '98d2112b-76f0-4e4e-983f-9dd19ed626bf'
+const staffUser = 'd6220241-31a9-4dbb-99e3-88c9eee60a17'
+await db.query('insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)', [newCustomer, 'new-customer@example.invalid', '{"source":"gridex_web_registration"}'])
+await db.query('insert into auth.users(id,email,email_confirmed_at) values ($1,$2,now())', [staffUser, 'staff@example.invalid'])
+const queueRows = async id => (await db.query('select email, status, otp_type from auth_profile_sync_jobs where user_id=$1', [id])).rows
+assert.deepEqual(await queueRows(staffUser), [])
+assert.deepEqual(await queueRows(newCustomer), [])
+await db.exec(`alter table auth_profile_sync_jobs add constraint synthetic_queue_outage check (user_id <> '${newCustomer}') not valid`)
+await assert.rejects(() => db.query('update auth.users set email_confirmed_at=now() where id=$1', [newCustomer]), /synthetic_queue_outage/)
+assert.equal((await db.query('select email_confirmed_at from auth.users where id=$1', [newCustomer])).rows[0].email_confirmed_at, null)
+await db.exec('alter table auth_profile_sync_jobs drop constraint synthetic_queue_outage')
+await db.query('update auth.users set email_confirmed_at=now() where id=$1', [newCustomer])
+assert.deepEqual(await queueRows(newCustomer), [{ email: 'new-customer@example.invalid', status: 'pending', otp_type: 'email' }])
+await db.query('update auth.users set email=$2 where id=$1', [newCustomer, 'changed-customer@example.invalid'])
+assert.deepEqual(await queueRows(newCustomer), [{ email: 'changed-customer@example.invalid', status: 'pending', otp_type: 'email_change' }])
+await db.query(`update auth_profile_sync_jobs set status='processing',attempt_count=1,locked_at='2026-12-09T21:25:00Z' where user_id=$1`, [newCustomer])
+assert.equal((await db.query(`select gridex_commit_auth_profile_v1($1,1,'2026-12-09T21:25:00Z') as complete`, [newCustomer])).rows[0].complete, true)
+assert.equal((await db.query('select email from customer_profiles where user_id=$1', [newCustomer])).rows[0].email, 'changed-customer@example.invalid')
+await db.query('update auth.users set email=email where id=$1', [newCustomer])
+assert.equal((await queueRows(newCustomer))[0].status, 'completed')
+
+const invitationJob = '18cd3339-fe0c-418e-8a18-188d9632cbb9'
+const invitationNonce = '9b7067d3-76c6-4ac6-8cca-f4a7977c865d'
+const invitedUser = '0ff37b38-b228-4b44-b342-31bd3b61aab3'
+const inviteMetadata = JSON.stringify({ source: 'gridex_website_application', gridex_portal_invitation: invitationNonce })
+await db.query(`insert into portal_onboarding_jobs(id,email,status,last_error,invitation_nonce) values($1,$2,'pending','existing_auth_user_requires_login',$3)`, [invitationJob, 'invited@example.invalid', invitationNonce])
+const invitation = async () => (await db.query('select auth_user_id, invitation_auth_user_id, next_attempt_at from portal_onboarding_jobs where id=$1', [invitationJob])).rows[0]
+await db.query('update auth.users set raw_user_meta_data=$2, invited_at=now() where id=$1', [staffUser, inviteMetadata])
+assert.equal((await invitation()).invitation_auth_user_id, null)
+await db.query('insert into auth.users (id,email,raw_user_meta_data) values ($1,$2,$3)', [invitedUser, 'invited@example.invalid', inviteMetadata])
+assert.deepEqual(await invitation(), { auth_user_id: null, invitation_auth_user_id: null, next_attempt_at: null })
+await db.query('update auth.users set invited_at=now() where id=$1', [invitedUser])
+assert.equal((await invitation()).invitation_auth_user_id, invitedUser)
+assert.ok((await invitation()).next_attempt_at)
+await assert.rejects(() => db.query('update portal_onboarding_jobs set auth_user_id=$2 where id=$1', [invitationJob, staffUser]), /portal_onboarding_invitation_binding_check/)
+await db.query('update auth.users set email_confirmed_at=now(), raw_user_meta_data=null where id=$1', [invitedUser])
+assert.equal((await queueRows(invitedUser))[0].status, 'pending')
+await db.query('update portal_onboarding_jobs set auth_user_id=$2 where id=$1', [invitationJob, invitedUser])
+
+await db.exec(`
  create table public.admin_users(user_id uuid,role text,is_active boolean);
  create table contract_pricing_versions(id uuid primary key,contract_id uuid,version_number int,valid_from date,status text,is_published boolean,published_at timestamptz);
  create unique index contract_pricing_versions_one_published_per_contract on contract_pricing_versions(contract_id) where is_published;

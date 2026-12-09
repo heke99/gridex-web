@@ -1,9 +1,13 @@
 import Link from 'next/link'
+import { Suspense } from 'react'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { requirePermissionServer } from '@/lib/auth/requirePermissionServer'
 import { logPermissionAudit } from '@/lib/auth/audit'
-import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { requireAdminAccess, requireAdminPageAccess } from '@/lib/admin/guards'
+import { previousMonth } from '@/lib/integrations/spotMarket'
+import { supabaseService } from '@/lib/supabase/service'
+import { loadWebsitePublicContractFeed } from '@/lib/website/publicContractFeed'
 
 type PriceArea = 'SE1' | 'SE2' | 'SE3' | 'SE4'
 const AREAS: PriceArea[] = ['SE1', 'SE2', 'SE3', 'SE4']
@@ -19,6 +23,7 @@ type SpotRow = {
 type SpotBasisCfgRow = {
   active_year: number
   active_month: number
+  active_revision: number | null
 }
 
 type PublishLogRow = {
@@ -29,11 +34,24 @@ type PublishLogRow = {
   reason: string | null
   created_at: string
   created_by: string | null
+  revision: number | null
 }
+
+type SpotRevision = { revision: number; year: number; month: number; source: string }
 
 type SearchParams = {
   year?: string
   month?: string
+}
+
+function canPublishSpotBasis(context: { roles: string[]; permissions: string[] }) {
+  return context.roles.includes('admin') || context.permissions.includes('spot.publish')
+}
+
+async function getSpotPublishActor() {
+  const context = await requireAdminAccess()
+  if (!canPublishSpotBasis(context)) throw new Error('Publicering kräver behörigheten spot.publish.')
+  return context.userId
 }
 
 function ymLabel(year: number, month: number) {
@@ -41,13 +59,7 @@ function ymLabel(year: number, month: number) {
 }
 
 function isValidYM(year: number, month: number) {
-  return Number.isFinite(year) && Number.isFinite(month) && month >= 1 && month <= 12
-}
-
-function prevYearMonth(now: Date): { year: number; month: number } {
-  const month = now.getMonth() + 1
-  if (month === 1) return { year: now.getFullYear() - 1, month: 12 }
-  return { year: now.getFullYear(), month: month - 1 }
+  return Number.isInteger(year) && year >= 2000 && year <= 2100 && Number.isInteger(month) && month >= 1 && month <= 12
 }
 
 function shiftMonth(
@@ -62,8 +74,7 @@ function shiftMonth(
 function parseNumber(value: FormDataEntryValue | null): number {
   if (value == null) return Number.NaN
   const cleaned = String(value).trim().replace(/\s+/g, '').replace(',', '.')
-  const n = Number(cleaned)
-  return Number.isFinite(n) ? n : Number.NaN
+  return /^[-+]?\d{1,8}(?:\.\d{1,6})?$/.test(cleaned) ? Number(cleaned) : Number.NaN
 }
 
 function buildYearList(
@@ -92,6 +103,15 @@ function buildYearList(
 
 export const dynamic = 'force-dynamic'
 
+async function PublicCatalogStatus() {
+  const feed = await loadWebsitePublicContractFeed({ context: 'admin_monthly_spot', customerType: 'private' }).catch(() => null)
+  return <p className="text-sm text-gray-300">
+    {feed && !feed.snapshot.stale
+      ? `Privatkatalog · OPS-revision ${feed.snapshot.publication_revision} · ${feed.cards.filter(card => card.display.onlineReady).length} teckningsbara erbjudanden`
+      : 'Privatkatalog · aktuell OPS-revision kunde inte verifieras'}
+  </p>
+}
+
 export default async function AdminMonthlySpotPage({
   searchParams,
 }: {
@@ -103,7 +123,7 @@ export default async function AdminMonthlySpotPage({
 
   const supabase = ctx.supabase
   const now = new Date()
-  const fallback = prevYearMonth(now)
+  const fallback = previousMonth(now)
 
   const isAdmin =
     ctx.isAdmin ||
@@ -115,13 +135,11 @@ export default async function AdminMonthlySpotPage({
     ctx.permissions.includes('spot.write') ||
     ctx.permissions.includes('pricing.write')
 
-  const canPublish =
-    isAdmin ||
-    ctx.permissions.includes('spot.publish')
+  const canPublish = canPublishSpotBasis(ctx)
 
   const { data: cfg, error: cfgError } = await supabase
     .from('gridex_spot_basis_config')
-    .select('active_year,active_month')
+    .select('active_year,active_month,active_revision')
     .eq('id', 1)
     .maybeSingle<SpotBasisCfgRow>()
 
@@ -149,8 +167,6 @@ export default async function AdminMonthlySpotPage({
   const publicExpectedLabel = ymLabel(publicExpected.year, publicExpected.month)
   const isSelectedActive =
     selected.year === active.year && selected.month === active.month
-  const activeMatchesPublicExpected =
-    active.year === publicExpected.year && active.month === publicExpected.month
 
   const { data: rows, error: rowsError } = await supabase
     .from('gridex_monthly_spot_prices')
@@ -179,20 +195,21 @@ export default async function AdminMonthlySpotPage({
   ;(publicExpectedRows ?? []).forEach((row: { price_area: string; avg_spot_ore: number }) => {
     const area = row.price_area as PriceArea
     const value = Number(row.avg_spot_ore)
-    if (AREAS.includes(area) && Number.isFinite(value) && value > 0) {
+    if (AREAS.includes(area) && row.avg_spot_ore != null && Number.isFinite(value)) {
       publicExpectedByArea.set(area, value)
     }
   })
   const missingPublicExpectedAreas = AREAS.filter((area) => !publicExpectedByArea.has(area))
-  const publicPricingReady = missingPublicExpectedAreas.length === 0
+  const localCandidateComplete = missingPublicExpectedAreas.length === 0
 
   const byArea = new Map<PriceArea, number>()
   const updatedAtByArea = new Map<PriceArea, string | null>()
 
   ;(rows ?? []).forEach((row) => {
     const area = row.price_area as PriceArea
-    if (AREAS.includes(area)) {
-      byArea.set(area, Number(row.avg_spot_ore))
+    const value = Number(row.avg_spot_ore)
+    if (AREAS.includes(area) && row.avg_spot_ore != null && Number.isFinite(value)) {
+      byArea.set(area, value)
       updatedAtByArea.set(area, row.updated_at ?? null)
     }
   })
@@ -218,8 +235,9 @@ export default async function AdminMonthlySpotPage({
   const prevByArea = new Map<PriceArea, number>()
   ;(prevRows ?? []).forEach((row: { price_area: string; avg_spot_ore: number }) => {
     const area = row.price_area as PriceArea
-    if (AREAS.includes(area)) {
-      prevByArea.set(area, Number(row.avg_spot_ore))
+    const value = Number(row.avg_spot_ore)
+    if (AREAS.includes(area) && row.avg_spot_ore != null && Number.isFinite(value)) {
+      prevByArea.set(area, value)
     }
   })
 
@@ -251,7 +269,7 @@ export default async function AdminMonthlySpotPage({
 
   const { data: publishLog, error: publishLogError } = await supabase
     .from('gridex_spot_basis_publish_log')
-    .select('id,action,active_year,active_month,reason,created_at,created_by')
+    .select('id,action,active_year,active_month,reason,created_at,created_by,revision')
     .order('created_at', { ascending: false })
     .limit(10)
     .returns<PublishLogRow[]>()
@@ -259,6 +277,10 @@ export default async function AdminMonthlySpotPage({
   if (publishLogError) {
     throw new Error(publishLogError.message)
   }
+  const { data: revisions, error: revisionError } = await supabaseService.from('gridex_spot_basis_revisions')
+    .select('revision,year,month,source').order('revision', { ascending: false }).limit(30).returns<SpotRevision[]>()
+  if (revisionError) throw new Error(revisionError.message)
+  const restorable = (revisions ?? []).filter(row => row.revision !== cfg?.active_revision)
 
   async function navigateAction(formData: FormData) {
     'use server'
@@ -309,6 +331,8 @@ export default async function AdminMonthlySpotPage({
       year: number
       month: number
       avg_spot_ore: number
+      source: 'manual'
+      source_payload: { unit: 'ore_per_kwh' }
     }> = []
 
     for (const area of AREAS) {
@@ -322,6 +346,8 @@ export default async function AdminMonthlySpotPage({
         year,
         month,
         avg_spot_ore: value,
+        source: 'manual',
+        source_payload: { unit: 'ore_per_kwh' },
       })
     }
 
@@ -366,11 +392,7 @@ export default async function AdminMonthlySpotPage({
   async function publishActiveAction(formData: FormData) {
     'use server'
 
-    const { supabase: serverSupabase, user } = await requirePermissionServer(
-      'spot.publish'
-    ).catch(async () => {
-      return await requirePermissionServer('admin.access')
-    })
+    const actor = await getSpotPublishActor()
 
     const year = Number(formData.get('year'))
     const month = Number(formData.get('month'))
@@ -380,10 +402,11 @@ export default async function AdminMonthlySpotPage({
       throw new Error('Ogiltigt year/month')
     }
 
-    const { error } = await serverSupabase.rpc('gridex_spot_publish_active_basis', {
+    const { data: revision, error } = await supabaseService.rpc('gridex_spot_publish_basis_v2', {
       p_year: year,
       p_month: month,
       p_reason: reason,
+      p_actor: actor,
     })
 
     if (error) {
@@ -391,9 +414,9 @@ export default async function AdminMonthlySpotPage({
     }
 
     await logPermissionAudit({
-      actorId: user.id,
+      actorId: actor,
       action: 'spot.basis.publish_active',
-      metadata: { year, month, reason },
+      metadata: { year, month, reason, revision },
     }).catch(() => null)
 
     revalidatePath('/admin')
@@ -414,16 +437,16 @@ export default async function AdminMonthlySpotPage({
   async function rollbackAction(formData: FormData) {
     'use server'
 
-    const { supabase: serverSupabase, user } = await requirePermissionServer(
-      'spot.publish'
-    ).catch(async () => {
-      return await requirePermissionServer('admin.access')
-    })
+    const actor = await getSpotPublishActor()
 
     const reason = String(formData.get('reason') ?? '').trim() || null
+    const revision = String(formData.get('revision') ?? '')
+    if (!/^[1-9]\d{0,17}$/.test(revision)) throw new Error('Välj en giltig revision')
 
-    const { error } = await serverSupabase.rpc('gridex_spot_rollback_last_publish', {
+    const { error } = await supabaseService.rpc('gridex_spot_restore_basis_v2', {
+      p_revision: revision,
       p_reason: reason,
+      p_actor: actor,
     })
 
     if (error) {
@@ -431,9 +454,9 @@ export default async function AdminMonthlySpotPage({
     }
 
     await logPermissionAudit({
-      actorId: user.id,
+      actorId: actor,
       action: 'spot.basis.rollback',
-      metadata: { reason },
+      metadata: { reason, revision },
     }).catch(() => null)
 
     revalidatePath('/admin')
@@ -467,12 +490,12 @@ export default async function AdminMonthlySpotPage({
         <div className="space-y-2">
           <h1 className="text-3xl font-bold">Spot-basis (månadsgenomsnitt)</h1>
           <p className="max-w-3xl text-gray-400">
-            Detta är kärndata för spot/tim-avtal. Publik kalkylator använder alltid föregående kalendermånad i Europe/Stockholm. Aktiv period används för
-            admin/publish/snapshot och historik, men styr inte publik prisberäkning.
+            Hantera lokala månadsunderlag per elområde. Publik kalkylator använder alltid föregående kalendermånad för marknadssnittet. Kundens offert hämtas från OPS.
           </p>
           <div className="text-sm text-gray-400">
             Aktiv period:{' '}
             <span className="font-semibold text-gray-200">{activeLabel}</span>
+            {cfg?.active_revision ? ` · revision ${cfg.active_revision}` : ' · ingen verifierad revision'}
             <span className="mx-2 text-gray-600">•</span>
             Förväntad publik period:{' '}
             <span className="font-semibold text-gray-200">{publicExpectedLabel}</span>
@@ -497,22 +520,20 @@ export default async function AdminMonthlySpotPage({
 
       <div
         className={`rounded-2xl border p-5 ${
-          publicPricingReady
+          localCandidateComplete
             ? 'border-emerald-500/20 bg-emerald-500/10'
             : 'border-amber-500/30 bg-amber-500/10'
         }`}
       >
         <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
-            <div className="text-lg font-semibold text-gray-100">Publik kalkylator-readiness</div>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-gray-300">
-              Publik teckningskalkylator ska använda {publicExpectedLabel}. Om SE1–SE4 saknas
-              för den perioden ska webben visa ett tydligt fel och aldrig falla tillbaka till
-              en äldre månad som {activeLabel}.
-            </p>
+            <div className="text-lg font-semibold text-gray-100">Lokalt månadsunderlag</div>
+            <Suspense fallback={<p className="text-sm text-gray-300">Hämtar status för privatkatalogen …</p>}>
+              <PublicCatalogStatus />
+            </Suspense>
           </div>
           <div className="rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm text-gray-200">
-            {publicPricingReady ? 'Klar för publik prisberäkning' : 'Saknar publik prisgrund'}
+            {localCandidateComplete ? 'Komplett lokal kandidat' : 'Lokal kandidat saknar elområden'}
           </div>
         </div>
         <div className="mt-4 grid gap-3 md:grid-cols-3">
@@ -525,16 +546,14 @@ export default async function AdminMonthlySpotPage({
             <div className="mt-1 text-xl font-semibold text-white">
               {AREAS.length - missingPublicExpectedAreas.length}/{AREAS.length} kompletta
             </div>
-            {!publicPricingReady ? (
+            {!localCandidateComplete ? (
               <div className="mt-1 text-xs text-amber-100">Saknas: {missingPublicExpectedAreas.join(', ')}</div>
             ) : null}
           </div>
           <div className="rounded-xl border border-white/10 bg-black/20 p-4">
             <div className="text-xs uppercase tracking-[0.22em] text-gray-500">Aktiv admin-period</div>
             <div className="mt-1 text-xl font-semibold text-white">{activeLabel}</div>
-            {!activeMatchesPublicExpected ? (
-              <div className="mt-1 text-xs text-amber-100">Mismatch är okej i admin, men används inte publikt.</div>
-            ) : null}
+            {cfg?.active_revision && <div className="mt-1 text-xs text-gray-400">Revision {cfg.active_revision}</div>}
           </div>
         </div>
       </div>
@@ -571,7 +590,7 @@ export default async function AdminMonthlySpotPage({
             </div>
 
             <div className="text-xs text-gray-500">
-              Ange värden i öre/kWh. Du kan skriva 92,5 eller 92.5.
+              Redigera kandidaten i öre/kWh. Du kan skriva 92,5 eller 92.5.
             </div>
           </div>
 
@@ -696,7 +715,7 @@ export default async function AdminMonthlySpotPage({
             </form>
 
             <div className="text-xs text-gray-500">
-              Spara = write. Publish aktiv = adminhistorik + snapshot + rollback.
+              Sparade värden ingår i kandidaten tills du publicerar den.
             </div>
           </div>
 
@@ -704,21 +723,22 @@ export default async function AdminMonthlySpotPage({
             <form action={publishActiveAction} className="space-y-2">
               <input type="hidden" name="year" value={selected.year} />
               <input type="hidden" name="month" value={selected.month} />
-              <label className="text-sm text-gray-400">Publish reason (audit)</label>
+              <label className="text-sm text-gray-400" htmlFor="spot-publish-reason">Skäl till publicering</label>
               <input
+                id="spot-publish-reason"
                 name="reason"
                 className="w-full rounded-lg border border-gray-800 bg-black/40 p-2 text-gray-100"
                 placeholder="t.ex: Nord Pool final snitt, verifierad av ekonomi"
               />
               <button
                 className="w-full rounded-xl border border-gray-800 bg-black/40 px-4 py-2 text-gray-200 hover:border-cyan-500/40 disabled:opacity-60"
-                disabled={!canPublish}
+                disabled={!canPublish || completeness !== AREAS.length}
                 title={!canPublish ? 'Saknar spot.publish' : 'Sätt vald period som aktiv'}
               >
-                Publish: sätt {selectedLabel} som aktiv admin-period
+                Publicera {selectedLabel} som ny revision
               </button>
               <div className="text-xs text-gray-500">
-                Publish validerar att alla 4 områden finns, skapar snapshot och uppdaterar aktiv admin-period. Publik kalkylator använder ändå föregående kalendermånad.
+                Publiceringen sparar aktuella värden för alla fyra elområden i en ny, låst revision.
               </div>
             </form>
           </div>
@@ -814,26 +834,34 @@ export default async function AdminMonthlySpotPage({
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             <div>
               <div className="text-lg font-semibold text-gray-100">
-                Rollback & Publish log
+                Publiceringshistorik och återställning
               </div>
               <div className="text-sm text-gray-400">
-                Snapshot tas vid publish. Rollback sätter aktiv admin-period till föregående logg-entry. Publik kalkylator påverkas inte av rollback.
+                Välj en tidigare revision för att återställa de värden som publicerades då.
               </div>
             </div>
 
             <form action={rollbackAction} className="w-full space-y-2 md:w-[420px]">
-              <label className="text-sm text-gray-400">Rollback reason (audit)</label>
+              <label className="text-sm text-gray-400" htmlFor="spot-restore-revision">Revision att återställa</label>
+              <select id="spot-restore-revision" name="revision" defaultValue="" required
+                className="w-full rounded-lg border border-gray-800 bg-black/40 p-2 text-gray-100">
+                <option value="" disabled>Välj revision</option>
+                {restorable.map(row => <option key={row.revision} value={row.revision}>
+                  {ymLabel(row.year, row.month)} · revision {row.revision}{row.source === 'migrated_baseline' ? ' · migrerad baslinje' : ''}
+                </option>)}
+              </select>
+              <label className="text-sm text-gray-400" htmlFor="spot-restore-reason">Skäl till återställning</label>
               <input
+                id="spot-restore-reason"
                 name="reason"
                 className="w-full rounded-lg border border-gray-800 bg-black/40 p-2 text-gray-100"
                 placeholder="t.ex: felimport, korrigerar"
               />
               <button
                 className="w-full rounded-xl border border-gray-800 bg-black/40 px-4 py-2 text-gray-200 hover:border-amber-500/40 disabled:opacity-60"
-                disabled={!canPublish}
-                title={!canPublish ? 'Saknar spot.publish' : 'Rollback till föregående publish-entry'}
+                disabled={!canPublish || restorable.length === 0}
               >
-                Rollback (till föregående)
+                Återställ vald revision
               </button>
             </form>
           </div>
@@ -874,6 +902,7 @@ export default async function AdminMonthlySpotPage({
 
                   <div className="col-span-2 font-semibold text-gray-200">
                     {ymLabel(row.active_year, row.active_month)}
+                    {row.revision && <div className="text-xs font-normal text-gray-400">Revision {row.revision}</div>}
                   </div>
 
                   <div className="col-span-6 text-gray-300">

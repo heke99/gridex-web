@@ -3,8 +3,9 @@ import { NextResponse } from 'next/server'
 import { fetchOpsPublicContractsSnapshot } from '@/lib/ops/client'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from '@/lib/website/customerType'
-import { createWebsiteCheckoutContext } from '@/lib/website/checkoutContextStore'
-import { MAX_WEBSITE_PRICING_TOKEN_LENGTH, quoteToWebsitePricingPreview } from '@/lib/website/pricingQuote'
+import { createWebsiteCheckoutContext, prepareWebsiteCheckoutHandoff, readWebsiteCheckoutHandoff, type WebsiteCheckoutIntent } from '@/lib/website/checkoutContextStore'
+import { checkoutHandoffContext } from '@/lib/website/checkoutHandoffContext'
+import { MAX_WEBSITE_PRICING_TOKEN_LENGTH } from '@/lib/website/pricingQuote'
 import { validateCanonicalWebsiteQuote } from '@/lib/website/canonicalQuoteValidation'
 import { buildPublicContractDisplay } from '@/lib/website/publicContractDisplay'
 import { parseRequestedStartSelection, PAST_REQUESTED_START_MESSAGE } from '@/lib/website/requestedStart'
@@ -14,6 +15,7 @@ import {
 } from '@/lib/website/consumptionEstimator'
 import { readWebJson } from '@/lib/api/webBoundary'
 import { matchesGridexWebsiteCheckoutPolicy } from '@/lib/website/checkoutPolicy'
+import { observeApiOperation, observeCheckoutStep } from '@/lib/observability/apiPerformance'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -23,7 +25,7 @@ function text(value: unknown, max = 180): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const rateLimit = await checkRateLimit(
     `website-checkout-context:${clientIpFromHeaders(new Headers(req.headers))}`,
     { limit: 12, windowMs: 10 * 60_000 },
@@ -92,8 +94,23 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Prisberäkningen är ofullständig.' }, { status: 400 })
   }
 
+  const location = { postalCode, city, address }
+  const intent: WebsiteCheckoutIntent = {
+    customerType, selectedOffer: offerReference, quoteAttemptId, consumptionProfile, location, resolutionToken,
+    requestedStartMode: requestedStart.value.mode, requestedStartDate: requestedStart.value.requestedDate ?? null,
+  }
+  const reply = (token: string) => NextResponse.json({ checkout_token: token }, { headers: { 'Cache-Control': 'private, no-store' } })
+  const timeout = AbortSignal.timeout(15_000)
+  const signal = AbortSignal.any([req.signal, timeout])
   try {
-    const { contracts } = await fetchOpsPublicContractsSnapshot(customerType, { allowStaleFallback: false, signal: req.signal })
+    const stored = await observeCheckoutStep('handoff_lookup', () => readWebsiteCheckoutHandoff(intent, signal))
+    const storedPreview = stored?.context.pricingPreview
+    if (stored && storedPreview?.pricing_token === quoteToken &&
+      (!pricingSnapshotReference || storedPreview.pricing_snapshot_reference === pricingSnapshotReference) &&
+      Math.abs(storedPreview.kwh - estimatedMonthlyKwh) <= 0.001) return reply(stored.token)
+
+    const { contracts } = await observeCheckoutStep('checkout_catalogue', () =>
+      fetchOpsPublicContractsSnapshot(customerType, { allowStaleFallback: false, signal }))
     const contract = contracts.find((item) => item.offer_reference === offerReference)
     if (
       !contract ||
@@ -102,7 +119,7 @@ export async function POST(req: Request) {
     ) {
       return NextResponse.json({ error: 'Det valda avtalet är inte tillgängligt för kundtypen.' }, { status: 409 })
     }
-    const verified = await validateCanonicalWebsiteQuote({
+    const verified = await observeCheckoutStep('checkout_quote_validation', () => validateCanonicalWebsiteQuote({
       pricingToken: quoteToken,
       pricingSnapshotReference,
       resolutionToken,
@@ -112,8 +129,8 @@ export async function POST(req: Request) {
       annualConsumptionKwh,
       requestedStartMode: requestedStart.value.mode,
       requestedStartDate: requestedStart.value.requestedDate,
-      location: { postalCode, city, address },
-    }, { signal: req.signal, audit: 'checkout-context' })
+      location,
+    }, { signal, audit: 'checkout-context' }))
     if (!verified.ok) {
       return NextResponse.json({ error: 'Prisunderlaget kunde inte kontrolleras automatiskt. Försök igen.' }, { status: 409 })
     }
@@ -133,37 +150,23 @@ export async function POST(req: Request) {
       )
     }
 
-    req.signal.throwIfAborted()
-    const token = await createWebsiteCheckoutContext({
-      customerType,
-      selectedOffer: offerReference,
-      pricingPreview: quoteToWebsitePricingPreview(verified.value.quote, verified.value.pricingToken),
-      quoteContext: {
-        postal_code: postalCode,
-        city,
-        address,
-        resolution_token: verified.value.resolutionToken,
-        current_resolution_token: verified.value.currentResolutionToken,
-        resolution_id: verified.value.area.resolutionId,
-        price_area_code: verified.value.area.priceAreaCode,
-        grid_area_code: verified.value.area.gridAreaCode,
-        grid_owner_name: verified.value.area.gridOwnerName,
-        estimated_monthly_kwh: estimatedMonthlyKwh,
-        annual_consumption_kwh: annualConsumptionKwh,
-        consumption_profile: consumptionProfile,
-        price_option_reference: verified.value.quote.price_option_reference,
-        invoice_delivery_method: verified.value.quote.invoice_delivery_method,
-        selected_component_references: verified.value.quote.selected_component_references,
-        site_count: verified.value.quote.site_count,
-        requested_start_mode: verified.value.quote.requested_start_mode,
-        requested_start_date: verified.value.quote.requested_start_mode === 'specific_date' ? verified.value.quote.start_date : null,
-        quote_attempt_id: verified.value.quote.quote_attempt_id ?? quoteAttemptId,
-      },
-    }, verified.value.verification)
-    return NextResponse.json({ checkout_token: token })
+    signal.throwIfAborted()
+    const context = checkoutHandoffContext({ ...intent, resolutionToken: verified.value.resolutionToken }, verified.value.quote, verified.value.pricingToken,
+      verified.value.area, verified.value.currentResolutionToken)
+    const prepared = await observeCheckoutStep('handoff_storage', () =>
+      prepareWebsiteCheckoutHandoff(intent, context, verified.value.verification, signal))
+    if (prepared && prepared.context.pricingPreview.pricing_token !== verified.value.pricingToken) {
+      return NextResponse.json({ error: 'Prisförsöket är kopplat till ett annat underlag. Räkna om priset.', code: 'quote_attempt_mismatch' }, { status: 409 })
+    }
+    return reply(prepared?.token ?? await createWebsiteCheckoutContext(context, verified.value.verification))
   } catch (error) {
     if (req.signal.aborted) return new Response(null, { status: 499 })
+    if (timeout.aborted) return NextResponse.json({ error: 'Teckningslänken kunde inte bekräftas i tid. Försök igen med samma prisunderlag.', code: 'checkout_handoff_timeout' }, { status: 503 })
     console.error('[website checkout context] failed', error)
     return NextResponse.json({ error: 'Vi kunde inte spara prisberäkningen just nu.' }, { status: 503 })
   }
+}
+
+export function POST(request: Request) {
+  return observeApiOperation('checkout_context', () => handlePost(request))
 }

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isStrictCalendarDate } from '@/lib/website/businessDate'
+import { isStrictCalendarDate, stockholmCalendarDate } from '@/lib/website/businessDate'
 
 type JsonRecord = Record<string, unknown>
 
@@ -61,11 +61,11 @@ function requiredString(value: unknown, name: string): string {
 }
 
 function asNumber(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string') {
-    const parsed = Number(value.replace(/\s+/g, '').replace(',', '.'))
-    if (value.trim() && Number.isFinite(parsed)) return parsed
-  }
+  const text = typeof value === 'string' ? value.trim() : ''
+  const decimal = /^[+-]?(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[,.]\d{1,2})?$/
+  const parsed = typeof value === 'number' ? value : decimal.test(text)
+    ? Number(text.replace(/[ \u00a0\u202f]/g, '').replace(',', '.')) : NaN
+  if (Number.isFinite(parsed) && Math.abs(parsed) < 1_000_000_000_000 && Number(parsed.toFixed(2)) === parsed) return parsed
   throw Object.assign(new Error('Invalid invoice amount'), { status: 400 })
 }
 
@@ -86,8 +86,12 @@ function asIso(value: unknown): string | null {
 }
 
 function asDate(value: unknown): string | null {
+  if (isStrictCalendarDate(value)) return value
+  if (typeof value === 'string' && value.trim() && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value.trim())) {
+    throw Object.assign(new Error('Invoice period requires a calendar date or an explicit timezone'), { status: 400 })
+  }
   const iso = asIso(value)
-  return iso ? iso.slice(0, 10) : null
+  return iso ? stockholmCalendarDate(new Date(iso)) : null
 }
 
 function asLineItems(value: unknown): JsonRecord[] {
@@ -133,15 +137,9 @@ export async function importExternalInvoice(
   )
   const customer = payload.customer ?? {}
   const contract = payload.contract ?? {}
-  const firstName = asString(customer.firstName)
-  const lastName = asString(customer.lastName)
   const normalizedCustomer = {
     user_id: optionalUuid(customer.userId),
     email: optionalText(customer.email)?.toLowerCase(),
-    first_name: firstName ?? undefined,
-    last_name: lastName ?? undefined,
-    full_name: asString(customer.fullName) ?? ([firstName, lastName].filter(Boolean).join(' ') || undefined),
-    phone: optionalText(customer.phone),
     billing_customer_ref: optionalText(customer.billingCustomerRef),
     contract_customer_ref: optionalText(customer.contractCustomerRef),
     external_identity_ref: optionalText(customer.externalIdentityRef),
@@ -182,15 +180,10 @@ export async function importExternalInvoice(
   if (!error && data) return data as ImportedInvoiceResult
   if (error?.code === 'P0002') {
     const message = 'Invoice could not be matched to an existing customer profile'
-    const { error: queueError } = await supabase.from('integration_sync_jobs').insert({
-      provider_key: providerKey,
-      entity_type: 'invoice',
-      entity_id: externalInvoiceRef,
-      direction: 'inbound',
-      status: 'dead_letter',
-      payload,
-      last_error: message,
-      idempotency_key: `${providerKey}:invoice:${externalInvoiceRef}`,
+    const { error: queueError } = await supabase.rpc('gridex_record_invoice_lookup_failure', {
+      p_provider: providerKey,
+      p_reference: externalInvoiceRef,
+      p_payload: payload,
     })
     if (queueError) {
       console.error('[invoice import] dead-letter write failed', queueError.code)

@@ -631,6 +631,7 @@ export type OpsWebsitePricingPreview = {
   totalMonthlyCostSek: number;
   totalMonthlyCostInclVatSek?: number;
   totalYearlyCostSek?: number;
+  yearlyVatIncluded?: boolean;
   customerNotice?: string;
   legalText?: string;
   specification?: Record<string, unknown>;

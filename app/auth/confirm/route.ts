@@ -65,12 +65,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL(passwordRecoveryPath('/login/reset-password', recoveryDestination), origin))
   }
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  let portalLinkPending = false
-  if (user?.id) {
+  // verifyOtp already returns the Auth-verified identity for this specific link.
+  const user = data.user ?? data.session?.user
+  const confirmed = Boolean(user?.id && (user.email_confirmed_at || user.confirmed_at))
+  let portalLinkPending = !confirmed
+  if (user && confirmed) {
     const email = user.email?.trim().toLowerCase() ?? null
     const profileSync = await syncConfirmedUserProfileDurably({
       userId: user.id,
@@ -93,5 +92,8 @@ export async function GET(request: NextRequest) {
 
   const target = new URL(next, origin)
   if (portalLinkPending) target.searchParams.set('portal_link', 'pending')
+  if (type === 'email_change' && !confirmed && target.searchParams.get('status') === 'email-updated') {
+    target.searchParams.set('status', 'email-confirmation-pending')
+  }
   return NextResponse.redirect(target)
 }

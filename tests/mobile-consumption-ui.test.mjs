@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import React from '../apps/mobile/node_modules/react/index.js';
 import Renderer from '../apps/mobile/node_modules/react-test-renderer/index.js';
 import {gridexBrand} from '../apps/mobile/brands/gridex.mjs';
+import {consumptionReadError} from '../apps/mobile/src/customerData.ts';
 const {ConsumptionPanel,parseConsumption,parseDailyConsumption,consumptionPeriod}=await import('../apps/mobile/src/ConsumptionPanel.tsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;const {act}=Renderer;
 const sites={data:{sites:['one','two'].map(reference=>({reference,address:reference,postalCode:null,city:null,facilityId:null,priceArea:null,status:null}))}};
@@ -20,6 +21,23 @@ test('native failed provider exposes retry, never raw body; empty sites no meter
  let view,calls=0;const read=async kind=>{calls++;if(kind==='sites')return {data:{sites:[]}};throw new Error('secret');};
  await act(async()=>{view=Renderer.create(React.createElement(ConsumptionPanel,{theme:gridexBrand.theme,read}));});assert.equal(calls,1);assert.ok(JSON.stringify(view.toJSON()).includes('inga hämtade anläggningar'));await act(async()=>view.unmount());
  await act(async()=>{view=Renderer.create(React.createElement(ConsumptionPanel,{theme:gridexBrand.theme,read:async kind=>kind==='sites'?sites:Promise.reject(new Error('private secret'))}));});const text=JSON.stringify(view.toJSON());assert.ok(text.includes('Leveransperioden måste kunna verifieras'));assert.ok(!text.includes('private secret'));await act(async()=>view.unmount());
+});
+test('the app shows a provider wait and leaves meter requests unchanged when the selection changes',async()=>{
+ let reads=0,view;
+ const read=async kind=>{
+  if(kind==='sites')return sites;
+  reads++;
+  throw consumptionReadError(429,'consumption_rate_limited','120');
+ };
+ await act(async()=>{view=Renderer.create(React.createElement(ConsumptionPanel,{theme:gridexBrand.theme,read}));});
+ const tree=JSON.stringify(view.toJSON());
+ assert.match(tree,/Kundsystemet begränsar antalet förfrågningar/);
+ assert.match(tree,/Försök igen efter/);
+ assert.doesNotMatch(tree,/Leveransperioden måste kunna verifieras/);
+ assert.equal(view.root.findAllByType('Pressable').at(-1).props.disabled,true);
+ await act(async()=>view.root.findAllByType('Pressable')[1].props.onPress());
+ assert.equal(reads,1);
+ await act(async()=>view.unmount());
 });
 test('native rejects wrong selection, totals, overlapping revisions and foreign periods',()=>{
  const s={facility:'one',from:'2026-11-01T00:00:00.000Z',to:'2026-11-08T00:00:00.000Z'};const valid=result(s);assert.equal(parseConsumption(valid,s).totalKwh,3);
@@ -149,7 +167,7 @@ test('native chart accepts compact days, preserves measured zero and rejects mal
  const selection = { facility: 'one', ...consumptionPeriod(7, new Date('2026-03-29T12:00:00Z')) };
  const valid = await read('consumption', selection);
  assert.equal(parseDailyConsumption(valid, selection).days[0].intervals, 23);
- for (const patch of [{ intervals: 0 }, { intervals: 6401 }, { date: '2026-02-30' }, { kwh: 4 }]) {
+ for (const patch of [{ intervals: 0 }, { intervals: 12801 }, { date: '2026-02-30' }, { kwh: 4 }]) {
   const invalid = structuredClone(valid);
   Object.assign(invalid.data.consumption.days[0], patch);
   assert.throws(() => parseDailyConsumption(invalid, selection));

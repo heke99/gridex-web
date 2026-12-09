@@ -7,8 +7,11 @@ export function readInvoiceCursor(values: readonly string[]): string | null {
   return cursor
 }
 
-export function customerListPage(payload: unknown, cursor?: string | null) {
-  const page = (payload as { page?: { has_more?: unknown; next_cursor?: unknown } } | null)?.page
+type PageMetadata = { has_more?: unknown; next_cursor?: unknown }
+
+export function customerListPage(payload: unknown, cursor?: string | null, resource?: string) {
+  const envelope = (payload as { page?: PageMetadata & Record<string, PageMetadata> } | null)?.page
+  const page = (resource ? envelope?.[resource] : undefined) ?? envelope
   if (page === undefined && !cursor) return { hasMore: false, nextCursor: null }
   if (page?.has_more === false) return { hasMore: false, nextCursor: null }
   if (page?.has_more !== true || typeof page.next_cursor !== 'string') {

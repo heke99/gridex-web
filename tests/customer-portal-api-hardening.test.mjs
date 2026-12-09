@@ -36,7 +36,7 @@ assert.deepEqual(
 const ops = readOpsClientImplementation()
 assert.ok(ops.includes('fetchOpsCustomerResource'))
 assert.ok(ops.includes('`${basePath}/${encodeURIComponent(id)}`'))
-assert.ok(ops.includes('opsCustomerFetch(detailPath + query, identity)'))
+assert.ok(ops.includes('opsCustomerFetch(detailPath + query, identity, init)'))
 assert.ok(ops.includes('notification-read:${identity.userId}:${input.operationId}'))
 assert.ok(!ops.includes('GRIDEX_ENABLE_LEGACY_PORTAL_BUNDLE_COMPATIBILITY'))
 
@@ -47,7 +47,7 @@ assert.ok(portalConsistency.includes("code: 'customer_portal_link_out_of_sync'")
 assert.ok(portalConsistency.includes("onboarding_state: 'not_linked'"))
 assert.ok(portalConsistency.includes("customer_link_state: 'not_linked'"))
 assert.ok(portalConsistency.includes('fetchRawOpsCustomerPortalBundle(identity, view)'))
-assert.ok(portalConsistency.includes('fetchRawOpsCustomerResource(identity, resource, opaqueId, listQuery)'))
+assert.ok(portalConsistency.includes('fetchRawOpsCustomerResource(identity, resource, opaqueId, listQuery, signal)'))
 assert.ok(portalConsistency.includes('if (hasStableCustomerReference(identity)) throw outOfSyncError(identity)'))
 assert.ok(portalConsistency.includes('OPS is always queried first with the verified auth user id.'))
 

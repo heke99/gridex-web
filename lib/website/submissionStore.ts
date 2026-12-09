@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
+import { fetchWithin } from '@/lib/ops/httpSafety'
 
 type SubmissionRequestContext = {
   ipAddress: string | null
@@ -27,11 +28,14 @@ function env(name: string): string | null {
   return value || null
 }
 
-function serviceClient() {
+function serviceClient(signal?: AbortSignal) {
   const url = env('NEXT_PUBLIC_SUPABASE_URL')
   const key = env('SUPABASE_SERVICE_ROLE_KEY')
   if (!url || !key) throw new Error('Website submission storage is not configured.')
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    ...(signal ? { global: { fetch: fetchWithin(signal) } } : {}),
+  })
 }
 
 export function submissionPayloadHash(value: unknown): string {
@@ -49,8 +53,8 @@ function normalizeContext(value: SubmissionRequestContext | null | undefined): S
   }
 }
 
-async function readSubmission<Row extends Record<string, unknown>>(submissionAttemptId: string, columns: string): Promise<Row | null> {
-  const supabase = serviceClient()
+async function readSubmission<Row extends Record<string, unknown>>(submissionAttemptId: string, columns: string, signal?: AbortSignal): Promise<Row | null> {
+  const supabase = serviceClient(signal)
   const { data, error } = await supabase
     .from('website_application_submissions')
     .select(columns)
@@ -223,8 +227,8 @@ export type WebsiteSubmissionUpdateInput = {
   errorMessage?: string | null
 }
 
-export async function updateWebsiteSubmission(input: WebsiteSubmissionUpdateInput): Promise<void> {
-  const existing = await readSubmission<{ status: string }>(input.submissionAttemptId, 'status')
+export async function updateWebsiteSubmission(input: WebsiteSubmissionUpdateInput, signal?: AbortSignal): Promise<void> {
+  const existing = await readSubmission<{ status: string }>(input.submissionAttemptId, 'status', signal)
   if (!existing) throw new Error('Submission storage update failed: submission row not found.')
 
   // Once OPS has been durably recorded as accepted, a browser retry or a late
@@ -275,12 +279,12 @@ export async function updateWebsiteSubmission(input: WebsiteSubmissionUpdateInpu
     input.errorMessage === undefined ? undefined : input.errorMessage?.slice(0, 1000) ?? null,
   )
 
-  if (input.status === 'submitting' || input.status === 'accepted') {
+  if ((input.status === 'submitting' || input.status === 'accepted') && input.errorCode === undefined) {
     patch.last_error_code = null
     patch.last_error_message = null
   }
 
-  const supabase = serviceClient()
+  const supabase = serviceClient(signal)
   let query = supabase
     .from('website_application_submissions')
     .update(patch)
@@ -298,7 +302,7 @@ export async function updateWebsiteSubmission(input: WebsiteSubmissionUpdateInpu
   if (data) return
 
   if (input.status !== 'accepted') {
-    const raced = await readSubmission<{ status: string }>(input.submissionAttemptId, 'status')
+    const raced = await readSubmission<{ status: string }>(input.submissionAttemptId, 'status', signal)
     if (raced?.status === 'accepted') return
   }
   throw new Error('Submission storage update failed: submission row not found.')
@@ -313,15 +317,15 @@ export async function syncWebsiteSubmissionStatus(input: {
   contractStatus?: string | null
   supplierSwitchStatus?: string | null
   snapshot: Record<string, unknown>
-}): Promise<void> {
+}, signal?: AbortSignal): Promise<boolean | null> {
   const applicationNumber = input.opsApplicationNumber.trim()
   if (!applicationNumber) throw new Error('OPS application number is required for status sync.')
   const sourceUpdatedAt = input.sourceUpdatedAt?.trim()
   // Keep the OPS timestamp's fractional precision for the PostgreSQL comparison.
   if (!sourceUpdatedAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(sourceUpdatedAt)
-    || !Number.isFinite(Date.parse(sourceUpdatedAt))) return
+    || !Number.isFinite(Date.parse(sourceUpdatedAt))) return null
 
-  const { error } = await serviceClient().rpc('gridex_sync_website_submission_status', {
+  const { data, error } = await serviceClient(signal).rpc('gridex_sync_website_submission_status', {
     p_application_number: applicationNumber,
     p_source_updated_at: sourceUpdatedAt,
     p_status: input.opsStatus,
@@ -332,6 +336,7 @@ export async function syncWebsiteSubmissionStatus(input: {
     p_snapshot: input.snapshot,
   })
   if (error) throw new Error(`Submission status sync failed: ${error.message}`)
+  return data === true
 }
 
 export async function recordWebsiteSubmissionFailure(input: {
@@ -364,11 +369,12 @@ type WebsiteSubmissionReconciliationJob = {
   payload: WebsiteSubmissionUpdateInput
   attempt_count: number
   max_attempts: number
+  next_attempt_at: string | null
 }
 
-async function recoverStaleWebsiteSubmissionReconciliationJobs(): Promise<void> {
+async function recoverStaleWebsiteSubmissionReconciliationJobs(signal?: AbortSignal): Promise<void> {
   const cutoff = new Date(Date.now() - 15 * 60_000).toISOString()
-  const { error } = await serviceClient()
+  const { error } = await serviceClient(signal)
     .from('website_submission_reconciliation_jobs')
     .update({
       status: 'retryable_failure',
@@ -396,9 +402,10 @@ export async function queueWebsiteSubmissionReconciliation(
 
 async function claimWebsiteSubmissionReconciliationJob(
   job: WebsiteSubmissionReconciliationJob,
+  signal?: AbortSignal,
 ): Promise<{ attempt: number; payload: WebsiteSubmissionUpdateInput } | null> {
   const attempt = job.attempt_count + 1
-  const { data, error } = await serviceClient()
+  const { data, error } = await serviceClient(signal)
     .from('website_submission_reconciliation_jobs')
     .update({
       status: 'processing',
@@ -409,6 +416,7 @@ async function claimWebsiteSubmissionReconciliationJob(
     .eq('id', job.id)
     .eq('attempt_count', job.attempt_count)
     .in('status', ['pending', 'retryable_failure'])
+    .lte('next_attempt_at', new Date().toISOString())
     .select('payload')
     .maybeSingle<{ payload: WebsiteSubmissionUpdateInput }>()
   if (error) throw new Error(`Submission reconciliation claim failed: ${error.message}`)
@@ -419,15 +427,17 @@ export async function processWebsiteSubmissionReconciliationJobs(limit = 25, sig
   processed: number
   completed: number
   failed: number
+  oldestRunnableAgeMs: number | null
 }> {
   signal?.throwIfAborted()
-  const supabase = serviceClient()
-  await recoverStaleWebsiteSubmissionReconciliationJobs()
+  const supabase = serviceClient(signal)
+  await recoverStaleWebsiteSubmissionReconciliationJobs(signal)
+  const selectedAt = Date.now()
   const { data, error } = await supabase
     .from('website_submission_reconciliation_jobs')
-    .select('id,submission_attempt_id,status,payload,attempt_count,max_attempts')
+    .select('id,submission_attempt_id,status,payload,attempt_count,max_attempts,next_attempt_at')
     .in('status', ['pending', 'retryable_failure'])
-    .lte('next_attempt_at', new Date().toISOString())
+    .lte('next_attempt_at', new Date(selectedAt).toISOString())
     .order('next_attempt_at', { ascending: true })
     .limit(Math.max(1, Math.min(limit, 100)))
     .returns<WebsiteSubmissionReconciliationJob[]>()
@@ -437,11 +447,16 @@ export async function processWebsiteSubmissionReconciliationJobs(limit = 25, sig
   let failed = 0
   for (const job of data ?? []) {
     signal?.throwIfAborted()
-    const claim = await claimWebsiteSubmissionReconciliationJob(job)
+    const claim = await claimWebsiteSubmissionReconciliationJob(job, signal).catch(error => {
+      signal?.throwIfAborted()
+      console.error('[submission reconciliation] unable to claim job', { id: job.id, error })
+      failed += 1
+      return null
+    })
     if (!claim) continue
     const { attempt } = claim
     try {
-      await updateWebsiteSubmission(claim.payload)
+      await updateWebsiteSubmission(claim.payload, signal)
       const { data: completedJob, error: completeError } = await supabase
         .from('website_submission_reconciliation_jobs')
         .update({
@@ -455,12 +470,14 @@ export async function processWebsiteSubmissionReconciliationJobs(limit = 25, sig
         .eq('id', job.id)
         .eq('status', 'processing')
         .eq('attempt_count', attempt)
+        .eq('payload->>status', claim.payload.status)
         .select('id')
         .maybeSingle<{ id: string }>()
       if (completeError) throw new Error(completeError.message)
       if (!completedJob) throw new Error('Submission reconciliation completion lost its processing claim.')
       completed += 1
     } catch (jobError) {
+      signal?.throwIfAborted()
       const message = jobError instanceof Error ? jobError.message : String(jobError)
       const exhausted = attempt >= job.max_attempts
       const delayMinutes = Math.min(12 * 60, Math.max(5, 2 ** Math.min(attempt, 8)))
@@ -478,9 +495,13 @@ export async function processWebsiteSubmissionReconciliationJobs(limit = 25, sig
         .eq('id', job.id)
         .eq('status', 'processing')
         .eq('attempt_count', attempt)
+        .eq('payload->>status', claim.payload.status)
       if (retryError) console.error('[submission reconciliation] failed to persist retry state', retryError)
       failed += 1
     }
   }
-  return { processed: (data ?? []).length, completed, failed }
+  signal?.throwIfAborted()
+  const earliest = Date.parse(data?.[0]?.next_attempt_at ?? '')
+  const oldestRunnableAgeMs = Number.isFinite(earliest) ? Math.max(0, selectedAt - earliest) : null
+  return { processed: (data ?? []).length, completed, failed, oldestRunnableAgeMs }
 }

@@ -3,6 +3,7 @@ import { websiteServerSigningKeyring } from "@/lib/website/serverTokenSecret";
 import type { OpsPublicContract } from "@/lib/ops/client";
 import type { PublicEnergyDirection, PublicProductionPricing } from "@/lib/website/publicContractContract";
 import { isStrictCalendarDate } from "@/lib/website/businessDate";
+import { isWebsitePriceOptionTerms, type WebsitePriceOptionTerms } from "@/lib/website/priceOptionTerms";
 import type { WebsiteCustomerType } from "@/lib/website/customerType";
 import type { RequestedStartMode } from "@/lib/website/requestedStart";
 import type {
@@ -56,6 +57,7 @@ export type WebsitePricingQuote = {
   estimated_monthly_kwh: number;
   annual_consumption_kwh: number;
   price_option_reference: string;
+  price_option_terms?: WebsitePriceOptionTerms;
   area_price_reference: string | null;
   invoice_delivery_method: WebsiteInvoiceDeliveryMethod;
   selected_component_references: string[];
@@ -66,6 +68,7 @@ export type WebsitePricingQuote = {
   total_monthly_cost_sek: number;
   total_monthly_cost_incl_vat_sek: number;
   total_yearly_cost_sek: number | null;
+  yearly_vat_included?: boolean;
   pricing_interval: string;
   estimate_method: string;
   source_period: string | null;
@@ -80,6 +83,7 @@ export type WebsitePricingQuote = {
   specification: {
     basis?: QuoteBasis;
     fees?: QuoteFees;
+    canonicalLines?: NonNullable<WebsitePricingPreview["specification"]>["canonicalLines"];
   };
 };
 
@@ -155,7 +159,8 @@ function isQuote(value: unknown): value is WebsitePricingQuote {
     (q.energy_direction === "consumption" || q.energy_direction === "production") && isStrictCalendarDate(q.start_date) &&
     Boolean(c && text(c.offer_reference) && text(c.name) && text(c.contract_type)) &&
     validArea(q.price_area_code) && finite(q.estimated_monthly_kwh) && finite(q.annual_consumption_kwh) &&
-    text(q.price_option_reference) && (q.area_price_reference === null || text(q.area_price_reference)) &&
+    text(q.price_option_reference) && (q.price_option_terms === undefined || isWebsitePriceOptionTerms(q.price_option_terms)) &&
+    (q.area_price_reference === null || text(q.area_price_reference)) &&
     validInvoiceDeliveryMethod(q.invoice_delivery_method) &&
     validReferences(q.selected_component_references) && validReferences(q.mandatory_component_references) &&
     validReferences(q.conditional_component_references) && typeof q.site_count === "number" &&
@@ -224,6 +229,7 @@ export function issueWebsitePricingQuote(input: {
     estimated_monthly_kwh: input.preview.kwh,
     annual_consumption_kwh: input.preview.annual_consumption_kwh,
     price_option_reference: input.preview.price_option_reference,
+    price_option_terms: input.preview.price_option_terms,
     area_price_reference: input.preview.area_price_reference,
     invoice_delivery_method: input.preview.invoice_delivery_method,
     selected_component_references: [...new Set(input.preview.selected_component_references ?? [])],
@@ -234,6 +240,7 @@ export function issueWebsitePricingQuote(input: {
     total_monthly_cost_sek: input.preview.totalMonthlyCostSek,
     total_monthly_cost_incl_vat_sek: input.preview.totalMonthlyCostInclVatSek,
     total_yearly_cost_sek: finite(input.preview.totalYearlyCostSek) ? input.preview.totalYearlyCostSek : null,
+    yearly_vat_included: typeof input.preview.yearlyVatIncluded === 'boolean' ? input.preview.yearlyVatIncluded : undefined,
     pricing_interval: input.preview.pricing_interval as string,
     estimate_method: input.preview.estimate_method as string,
     source_period: input.preview.source_period ?? null,
@@ -245,7 +252,14 @@ export function issueWebsitePricingQuote(input: {
     market_sources: input.preview.market_sources ?? [],
     market_reference: input.preview.market_reference ?? null,
     pricing_snapshot_schema_version: input.preview.pricing_snapshot_schema_version as string,
-    specification: { basis: cloneBasis(input.preview.specification?.basis), fees: publicQuoteFees(input.preview.specification?.fees) },
+    specification: {
+      basis: cloneBasis(input.preview.specification?.basis),
+      fees: publicQuoteFees(input.preview.specification?.fees),
+      canonicalLines: input.preview.specification?.canonicalLines?.map((line) => ({
+        code: line.code, name: line.name, quantity: line.quantity, unit: line.unit,
+        unitPriceExVat: line.unitPriceExVat, amountExVat: line.amountExVat, amountIncVat: line.amountIncVat,
+      })),
+    },
   };
   const encoded = base64url(JSON.stringify(quote));
   const unsigned = `${CURRENT_TOKEN_VERSION}.${keyring!.active.kid}.${encoded}`;
@@ -298,6 +312,7 @@ export function quoteToWebsitePricingPreview(quote: WebsitePricingQuote, token?:
     kwh: quote.estimated_monthly_kwh,
     annual_consumption_kwh: quote.annual_consumption_kwh,
     price_option_reference: quote.price_option_reference,
+    price_option_terms: quote.price_option_terms,
     area_price_reference: quote.area_price_reference,
     invoice_delivery_method: quote.invoice_delivery_method,
     selected_component_references: quote.selected_component_references,
@@ -308,6 +323,7 @@ export function quoteToWebsitePricingPreview(quote: WebsitePricingQuote, token?:
     totalMonthlyCostSek: quote.total_monthly_cost_sek,
     totalMonthlyCostInclVatSek: quote.total_monthly_cost_incl_vat_sek,
     totalYearlyCostSek: quote.total_yearly_cost_sek ?? undefined,
+    yearlyVatIncluded: quote.yearly_vat_included,
     specification: quote.specification,
     pricing_snapshot_reference: quote.pricing_snapshot_reference,
     ops_quote_reference: quote.ops_quote_reference,

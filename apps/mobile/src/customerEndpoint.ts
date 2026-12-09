@@ -8,7 +8,18 @@ export function customerEndpoint(origin: string | undefined, suffix: string, cur
  if(cursor!==undefined){if(!cursor||cursor.length>2048)throw new Error('Invalid cursor');url.searchParams.set('cursor',cursor);}
  return url.href;
 }
-export function contractWebUrl(origin: string, action: 'signup' | 'contracts' | 'support'): string {
- const base=new URL(customerEndpoint(origin,'contracts'));
- return new URL(action==='signup'?'/teckna':action==='support'?'/dashboard/support':'/dashboard/contracts',base.origin).href;
+export function contractWebUrl(origin: string, action: 'signup' | 'contracts' | 'support' | 'documents', contractReference?: string): string {
+ const paths = { signup: '/teckna', contracts: '/dashboard/contracts', support: '/dashboard/support', documents: '/dashboard/documents' };
+ const url = new URL(paths[action], customerEndpoint(origin, 'contracts'));
+ if (contractReference !== undefined) {
+  if (action === 'signup' || !/^[A-Za-z0-9_-]{1,240}$/.test(contractReference)) throw new Error('Invalid contract reference');
+  url.searchParams.set('contract', contractReference);
+ }
+ return url.href;
+}
+
+export function moveOutWebUrl(origin: string | undefined, facilityReference: string): string {
+  const url = new URL('/dashboard#flyttanmalan', customerEndpoint(origin, 'sites'))
+  url.searchParams.set('flytt', facilityReference)
+  return url.href
 }

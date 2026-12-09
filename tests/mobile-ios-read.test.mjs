@@ -86,7 +86,10 @@ test('iOS read refresh retries only a bounded idempotent read after viewport rel
 test('iOS production reuse requires unchanged runtime and the exact reviewed production recipe',()=>{
  const gateway='scripts/mobile-integration/device-gateway.mjs',workflow='.github/workflows/mobile-customer-qualification.yml';
  const input={paths:['scripts/mobile-integration/ios-customer.yaml','scripts/mobile-integration/ios-customer-refresh.yaml','.github/workflows/mobile-ios-qualification.yml'],referenceGateway:execFileSync('git',['show',ref.source+':'+gateway],{encoding:'utf8'}),currentGateway:read(gateway),referenceWorkflow:execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow:read(workflow),referenceIosSmoke:execFileSync('git',['show',ref.source+':scripts/mobile-integration/ios-smoke.sh'],{encoding:'utf8'}),currentIosSmoke:read('scripts/mobile-integration/ios-smoke.sh'),ops:ref.ops};
- const production=read('.github/workflows/mobile-ios-qualification.yml');assert.equal(canReuseIosProduction(input,production),true);
+ const production=read('.github/workflows/mobile-ios-qualification.yml');
+ const reviewedWorkflow=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+workflow],{encoding:'utf8'});
+ assert.equal(canReuseIosProduction({...input,currentWorkflow:reviewedWorkflow},production),true);
+ assert.equal(canReuseIosProduction(input,production),false);
  for(const path of ['apps/mobile/App.tsx','scripts/mobile-integration/ios-build.sh','scripts/mobile-integration/ios-smoke.yaml'])assert.equal(canReuseIosProduction({...input,paths:[path]},production),false);
  assert.equal(canReuseIosProduction(input,production.replace('https://gridex.se','https://unapproved.invalid')),false);
 });
@@ -153,8 +156,13 @@ test('iOS read refresh suite acceptance requires all four actual successful case
 
 test('iOS read refresh suite preserves the complete production guest recipe and Android waiter branches',()=>{
  const reference=execFileSync('git',['show',ref.source+':scripts/mobile-integration/ios-smoke.sh'],{encoding:'utf8'}),current=read('scripts/mobile-integration/ios-smoke.sh');assert.equal(normalizedCustomerSmoke(current),reference);assert.throws(()=>normalizedCustomerSmoke(current.replace(SUITE_CUSTOMER_DIAGNOSTIC,'')));
- const oldWaiter=execFileSync('git',['show',ref.source+':scripts/mobile-integration/await-artifact.mjs'],{encoding:'utf8'});assert.equal(read('scripts/mobile-integration/await-artifact.mjs'),oldWaiter.replace("name==='ios-customer-terminal'?60:","name==='ios-customer-terminal'?90:"));
- const workflow='.github/workflows/mobile-customer-qualification.yml',gateway='scripts/mobile-integration/device-gateway.mjs';const jobConfig=yaml.load(read(workflow)).jobs;assert.equal(jobConfig['ios-customer']['timeout-minutes'],90);assert.equal(jobConfig['customer-stack']['timeout-minutes'],105);const input={paths:['scripts/mobile-integration/ios-smoke.sh','scripts/mobile-integration/ios-customer-suite.mjs','scripts/mobile-integration/await-artifact.mjs'],ops:ref.ops,referenceGateway:execFileSync('git',['show',ref.source+':'+gateway],{encoding:'utf8'}),currentGateway:read(gateway),referenceWorkflow:execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow:read(workflow),referenceIosSmoke:reference,currentIosSmoke:current};const prod=read('.github/workflows/mobile-ios-qualification.yml');assert.equal(canReuseIosProduction(input,prod),true);
+ const workflow='.github/workflows/mobile-customer-qualification.yml',gateway='scripts/mobile-integration/device-gateway.mjs';
+ const jobConfig=yaml.load(read(workflow)).jobs;
+ assert.equal(jobConfig['ios-customer']['timeout-minutes'],90);assert.equal(jobConfig['customer-stack']['timeout-minutes'],105);
+ assert.equal(jobConfig['ios-customer'].needs,'ios-proof');assert.equal(jobConfig['customer-stack'].needs,'ios-proof');
+ const reviewedWorkflow=execFileSync('git',['show','e287054b801de3607717d245edf0a99b5dac50ed:'+workflow],{encoding:'utf8'});
+ const input={paths:['scripts/mobile-integration/ios-smoke.sh','scripts/mobile-integration/ios-customer-suite.mjs','scripts/mobile-integration/await-artifact.mjs'],ops:ref.ops,referenceGateway:execFileSync('git',['show',ref.source+':'+gateway],{encoding:'utf8'}),currentGateway:read(gateway),referenceWorkflow:execFileSync('git',['show',ref.source+':'+workflow],{encoding:'utf8'}),currentWorkflow:reviewedWorkflow,referenceIosSmoke:reference,currentIosSmoke:current};
+ const prod=read('.github/workflows/mobile-ios-qualification.yml');assert.equal(canReuseIosProduction(input,prod),true);
  assert.equal(canReuseIosProduction({...input,currentIosSmoke:current.replace('--format junit','--format broken')},prod),false);
 });
 
