@@ -14,6 +14,19 @@ const commands=text=>{const docs=[];yaml.loadAll(text,value=>docs.push(value));r
 
 test('iOS read refresh preserves original writes, full fresh readback and isolation while requiring stable native success',()=>{
  const path='scripts/mobile-integration/ios-customer.yaml',old=commands(execFileSync('git',['show',ref.source+':'+path],{encoding:'utf8'})),current=commands(read(path));
+ const oldHelp=old.findIndex(c=>c?.scrollUntilVisible?.element==='Få hjälp att byta avtal.*');
+ const selectedHelp=current.findIndex(c=>c?.scrollUntilVisible?.element==='Få hjälp att byta avtalet');
+ assert.ok(oldHelp>0&&selectedHelp>0);
+ assert.equal(current[selectedHelp-1].scrollUntilVisible.element,'${CONTRACT_B}');
+ assert.deepEqual(current.slice(selectedHelp,selectedHelp+7),[
+  {scrollUntilVisible:{element:'Få hjälp att byta avtalet',direction:'DOWN',centerElement:true}},
+  {runScript:{file:'ios-control.js',env:{ACTION:'snapshot-handoff-support'}}},
+  {waitForAnimationToEnd:{timeout:5000}},
+  {tapOn:{text:'Få hjälp att byta avtalet',retryTapIfNoChange:false}},
+  {runScript:{file:'ios-control.js',env:{ACTION:'assert-handoff-support'}}},
+  {runFlow:'ios-resume-app.yaml'},
+  {takeScreenshot:'selected-contract-help-web-return'},
+ ]);
  function normalize(input){const out=[];for(let i=0;i<input.length;i++){
   const c=input[i];if(typeof c!=='object'||c===null){out.push(c);continue;}
   if(c.extendedWaitUntil?.visible?.id==='customer-contracts-idle'&&input[i+1]?.scrollUntilVisible?.element==='E-post'){assert.equal(c.extendedWaitUntil.timeout,60000);continue;}
@@ -58,7 +71,7 @@ test('iOS read refresh preserves original writes, full fresh readback and isolat
   }
   out.push(c);
  }return out;}
- assert.deepEqual(normalize(current),normalize(old));
+ assert.deepEqual(normalize(current.toSpliced(selectedHelp,7)),normalize(old.toSpliced(oldHelp,6)));
  assert.equal(current.filter(c=>c?.extendedWaitUntil?.visible?.id==='customer-contracts-idle').length,2);assert.equal(current.filter(c=>c?.extendedWaitUntil?.visible?.text==='Logga in').length,2);assert.equal(current.filter(c=>c?.scrollUntilVisible?.element==='Lösenord').length,2);
  assert.deepEqual(current.filter((c,i)=>c?.runFlow?.file==='ios-customer-refresh.yaml'||c?.runFlow?.file==='ios-customer-resource.yaml'&&current[i-1]?.runScript?.env?.ACTION==='snapshot').map(c=>c.runFlow.env.CUSTOMER_RESOURCE),['invoiceDetail','invoiceDetail','profile','notifications','documents','supportDetail','support']);
 });

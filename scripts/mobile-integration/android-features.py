@@ -143,6 +143,9 @@ try:
    tap('Logga ut');wait_for('Logga in på Mina sidor');login(b)
   top();enter('Sök avtal',other['number']);checkpoint(user['label']+'-contract-search-empty','Inga hämtade poster matchar ditt val.')
   tap('Rensa sökning och filter');checkpoint(user['label']+'-contract-search-clear',user['display']['contracts'],other['number'])
+  if user is b:
+   previous=handoff_count('/dashboard/support');tap('Få hjälp att byta avtalet');await_handoff('/dashboard/support',previous)
+   launch();seek_checkpoint('B-selected-contract-help-web-return',user['display']['contracts'],other['number'])
   top();tap('Fakturor');tap('Visa fakturadetaljer');seek_checkpoint(user['label']+'-invoice-lines',user['extra']['invoiceLineTitle'],other['number'])
   open_pdf(user['extra']['invoiceDocument'],user['display']['invoices'],other['number'],user['label']+'-invoice-pdf-external-return')
   for resource,label,expected in [('profile','Profil',user['number']),('notifications','Meddelanden',user['extra']['notificationTitle']),('documents','Dokument',user['extra']['documentTitle']),('powers','Fullmakter',user['extra']['power_of_attorney']),('acceptances','Godkännanden',user['extra']['acceptance']),('support','Support',user['extra']['supportTitle'])]:
@@ -219,7 +222,7 @@ try:
  previous=handoff_count('/login/forgot-password');tap('Glömt lösenord? Återställ på hemsidan');await_handoff('/login/forgot-password',previous);launch()
  top();tap('E-post');adb('shell','input','keyevent','123');adb('shell','input','keyevent',*(['67']*120));adb('shell','input','keyevent','4')
  checkpoint('recovery-external-return','Logga in på Mina sidor',b['display']['contracts'])
- for label,path in [('Teckna nytt elavtal ↗','/teckna'),('Visa befintliga avtal ↗','/dashboard/contracts'),('Få hjälp att byta avtal ↗','/dashboard/support')]:
+ for label,path in [('Teckna nytt elavtal ↗','/teckna'),('Visa befintliga avtal ↗','/dashboard/contracts')]:
   top();tap('Hem');previous=handoff_count(path);tap(label);await_handoff(path,previous);launch();checkpoint('contract-web-handoff-'+path.split('/')[-1],'Teckna och hantera elavtal')
  (out/'expanded-acceptance.json').write_text(json.dumps({'opsCommit':os.environ['GRIDEX_OPS_COMMIT'],'webCommit':os.environ['GRIDEX_WEB_COMMIT'],'results':scope['results'],'consumptionHappyPath':'BLOCKED_MISSING_OPS_DELIVERY_ACCESS','documentProvider':'synthetic-disposable-PDF; production-provider-expiry-not-verified'},indent=2)+'\n')
  print('PASS Android extra account views, phone writes and authenticated restart',flush=True)

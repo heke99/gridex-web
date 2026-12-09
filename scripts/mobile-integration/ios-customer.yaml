@@ -231,6 +231,25 @@ appId: se.gridex.el.dev
 - scrollUntilVisible:
     element: ${CONTRACT_B}
     direction: DOWN
+- scrollUntilVisible:
+    element: "Få hjälp att byta avtalet"
+    direction: DOWN
+    centerElement: true
+- runScript:
+    file: ios-control.js
+    env:
+      ACTION: snapshot-handoff-support
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    text: "Få hjälp att byta avtalet"
+    retryTapIfNoChange: false
+- runScript:
+    file: ios-control.js
+    env:
+      ACTION: assert-handoff-support
+- runFlow: ios-resume-app.yaml
+- takeScreenshot: "selected-contract-help-web-return"
 - runFlow:
     file: ios-customer-resource.yaml
     env:
@@ -1326,23 +1345,5 @@ appId: se.gridex.el.dev
     file: ios-control.js
     env:
       ACTION: assert-handoff-contracts
-- runFlow: ios-resume-app.yaml
-- scrollUntilVisible:
-    element: "Få hjälp att byta avtal.*"
-    direction: DOWN
-    centerElement: true
-- runScript:
-    file: ios-control.js
-    env:
-      ACTION: snapshot-handoff-support
-- waitForAnimationToEnd:
-    timeout: 5000
-- tapOn:
-    text: "Få hjälp att byta avtal.*"
-    retryTapIfNoChange: false
-- runScript:
-    file: ios-control.js
-    env:
-      ACTION: assert-handoff-support
 - runFlow: ios-resume-app.yaml
 - takeScreenshot: "contract-web-return"

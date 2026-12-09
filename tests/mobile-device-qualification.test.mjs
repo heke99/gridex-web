@@ -497,15 +497,17 @@ test('future publication probe uses the same phase date and cannot supply native
  assert.equal(output.futureEntries,0);assert.deepEqual(calls,[{url:'https://synthetic.invalid/api/elpris/day?area=SE4&date=2027-01-01',options:{headers:{'user-agent':'GridexQualificationDateProbe/1'}}}]);
  assert.throws(()=>run({get:()=>{throw Error('Unexpected network');}},'https://synthetic.invalid',{},JSON.parse),/Missing canonical future market date/);
 });
-test('staging support handoff accepts an opaque case while rejecting credentials and other queries', async () => {
+test('staging support handoff accepts a single opaque case or contract reference', async () => {
  const {validHandoffRequest}=await import('../scripts/mobile-integration/browser-observations.mjs');
  const origin='https://qualification.example.invalid';
  const reference='support_case_'+'A'.repeat(32);
  const path=`/dashboard/support?case=${reference}`;
+ const contractPath='/dashboard/support?contract=contract_'+'B'.repeat(32);
  assert.equal(validHandoffRequest(new URL(path,origin)),true);
+ assert.equal(validHandoffRequest(new URL(contractPath,origin)),true);
  assert.equal(validHandoffRequest(new URL('/dashboard/support',origin)),true);
  assert.equal(validHandoffRequest(new URL(path,origin),'Bearer synthetic-test-token'),false);
- for(const candidate of [path+'&case='+reference,path+'&access_token=secret','/dashboard/contracts?case='+reference,'/dashboard/support?case=internal-id']){
+ for(const candidate of [path+'&case='+reference,contractPath+'&case='+reference,path+'&access_token=secret','/dashboard/contracts?case='+reference,'/dashboard/support?case=internal-id','/dashboard/support?contract=internal-id']){
   assert.equal(validHandoffRequest(new URL(candidate,origin)),false);
  }
 });
