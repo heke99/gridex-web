@@ -151,7 +151,7 @@ export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest
   };
   const directPath = (month, accountId) => `${periodsPath}/${month}?${new URLSearchParams({ account:accountId })}`;
   const visit = (page, path) => page.goto(new URL(path, page.url()).href);
-  const exportLink = page => page.getByRole('link', { name:'Öppna CSV-export i laddportalen' });
+  const exportLink = page => page.getByRole('link', { name:'Öppna hela periodens CSV-export i laddportalen' });
   const verifyExportLink = async (page, month) => {
     const entry = exportLink(page);
     if (!fleetExportEnabled) {

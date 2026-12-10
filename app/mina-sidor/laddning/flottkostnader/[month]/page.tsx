@@ -67,7 +67,7 @@ export default async function ChargingFleetVehicleCostsPage({ params, searchPara
             {exportUrl && <a
               href={exportUrl} referrerPolicy="no-referrer"
               className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
-            >Öppna CSV-export i laddportalen</a>}
+            >Öppna hela periodens CSV-export i laddportalen</a>}
             <section aria-labelledby="unassigned-costs" className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-4">
               <h2 id="unassigned-costs" className="mb-3 text-lg font-semibold">Utan fordonskoppling i perioden</h2>
               <VehicleCostAmounts totals={result.unassigned} />
