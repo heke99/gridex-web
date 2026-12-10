@@ -111,6 +111,7 @@ export type ChargingFleetVehicleCosts = {
   items: ({vehicleId: string; plate: string | null} & ChargingFleetVehicleCost)[]
   unassigned: ChargingFleetVehicleCost
   nextCursor: string | null
+  portalExportAvailable?: boolean
 }
 
 type ChargingHomeSettlementPeriod = {
@@ -403,7 +404,10 @@ export function parseChargingFleetVehicleCosts(payload: unknown, requestedAccoun
     (nextCursor !== null && (!isChargingCursor(nextCursor) || items.length !== 25))) {
     throw new Error('Invalid charging fleet vehicle page')
   }
-  return {accountId,month,items,unassigned:parseFleetVehicleCost(record(result.unassigned)),nextCursor}
+  return {
+    accountId,month,items,unassigned:parseFleetVehicleCost(record(result.unassigned)),nextCursor,
+    ...(result.portalExportAvailable === undefined ? {} : {portalExportAvailable:boolean(result.portalExportAvailable)}),
+  }
 }
 
 export function parseChargingOrders(payload: unknown, requestedAccount: string): ChargingOrders {

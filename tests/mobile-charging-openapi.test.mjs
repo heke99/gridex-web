@@ -328,6 +328,13 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     };
     assert.deepEqual((await reply(await route(),200,'FleetVehicleCostsResponse')).data.charging,page);
 
+    signedResponse = () => Response.json({
+      ...page,portalExportAvailable:true,portalUrl:'https://fixture.invalid/untrusted',
+    });
+    assert.deepEqual((await reply(await route(),200,'FleetVehicleCostsResponse')).data.charging,{
+      ...page,portalExportAvailable:true,
+    });
+
     const before = calls.length;
     await reply(await route('2026-13'),400,'Error');
     await reply(await route(month,mobileRequest(query+'&account='+foreignAccount)),400,'Error');
@@ -337,6 +344,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
       {...page,accountId:foreignAccount},
       {...page,month:'2026-09'},
       {...page,nextCursor:'too_short_page'},
+      {...page,portalExportAvailable:'true'},
       {...page,items:[item,item]},
       {...page,items:[{...item,weightedPublicCostExcludingVatMinorPerKwh:null}]},
     ]) {

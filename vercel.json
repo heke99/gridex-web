@@ -18,7 +18,8 @@
       "codex/gridex-web-charging-order-agreement": false,
       "codex/gridex-web-charging-contract-lifecycle": false,
       "codex/gridex-web-charging-fleet-management": false,
-      "codex/gridex-web-charging-home-settlement": false
+      "codex/gridex-web-charging-home-settlement": false,
+      "codex/gridex-web-charging-fleet-export-handoff": false
     }
   },
   "crons": [

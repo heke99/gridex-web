@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gridex kundapp – Laddning",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
   },
   "security": [{ "gridexSession": [] }],
@@ -382,7 +382,8 @@
           "month": { "$ref": "#/components/schemas/FleetMonth" },
           "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetVehicleCost" } },
           "unassigned": { "type": "object", "$ref": "#/components/schemas/FleetCostTotal", "unevaluatedProperties": false },
-          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] }
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] },
+          "portalExportAvailable": { "type": "boolean", "description": "When true, the charging portal supports a separate authenticated CSV export for this closed month." }
         }
       },
       "HomeSettlementPeriod": {

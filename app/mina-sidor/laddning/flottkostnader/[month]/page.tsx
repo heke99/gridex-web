@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { loadChargingFleetVehicleCosts } from '@/lib/charging/accountLink'
+import { chargingHttpsOrigin, loadChargingFleetVehicleCosts } from '@/lib/charging/accountLink'
 import { formatChargingFleetAmount, formatChargingFleetEnergy, isChargingFleetMonth, type ChargingFleetVehicleCosts } from '@/packages/mobile-foundation/src/chargingOverview'
 import { ChargingAccountList, type ChargingListSearchParams } from '../../ChargingAccountList'
 
@@ -9,6 +9,17 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
   title: 'Flottkostnader per fordon – Mina sidor',
   robots: { index: false, follow: false },
+}
+
+function portalExportUrl(result: ChargingFleetVehicleCosts) {
+  if (result.portalExportAvailable !== true) return null
+  try {
+    const url = new URL('/foretag/ekonomi', chargingHttpsOrigin(process.env.GRIDEX_CHARGING_PORTAL_ORIGIN))
+    url.search = new URLSearchParams({account:result.accountId,month:result.month}).toString()
+    return url.href
+  } catch {
+    return null
+  }
 }
 
 function VehicleCostAmounts({ totals }: { totals: ChargingFleetVehicleCosts['unassigned'] }) {
@@ -50,12 +61,19 @@ export default async function ChargingFleetVehicleCostsPage({ params, searchPara
         notFoundMessage="Kostnadsperioden eller dess fordonsfördelning är inte tillgänglig."
         emptyMessage="Inga fordonskopplade kostnader i perioden."
         nextLabel="Visa fler fordon"
-        renderSummary={({ unassigned }) => (
-          <section aria-labelledby="unassigned-costs" className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-4">
-            <h2 id="unassigned-costs" className="mb-3 text-lg font-semibold">Utan fordonskoppling i perioden</h2>
-            <VehicleCostAmounts totals={unassigned} />
-          </section>
-        )}
+        renderSummary={result => {
+          const exportUrl = portalExportUrl(result)
+          return <>
+            {exportUrl && <a
+              href={exportUrl} referrerPolicy="no-referrer"
+              className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+            >Öppna CSV-export i laddportalen</a>}
+            <section aria-labelledby="unassigned-costs" className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-4">
+              <h2 id="unassigned-costs" className="mb-3 text-lg font-semibold">Utan fordonskoppling i perioden</h2>
+              <VehicleCostAmounts totals={result.unassigned} />
+            </section>
+          </>
+        }}
         renderItems={items => (
           <ul aria-label="Kostnader per fordon" className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-[var(--gx-surface)] px-4">
             {items.map(item => (
