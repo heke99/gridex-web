@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+
+const spec = JSON.parse(await readFile(new URL('../docs/charging/mobile-v1.openapi.json', import.meta.url), 'utf8'));
+const schemas = JSON.parse(JSON.stringify(spec.components.schemas).replaceAll('#/components/schemas/', '#/$defs/'));
+const ajv = new Ajv2020({ allowUnionTypes:true });
+addFormats(ajv);
+const validation = name => ajv.compile({ $defs:schemas, $ref:'#/$defs/' + name });
+const assertSchema = (name, value) => {
+  const validate = validation(name);
+  assert.ok(validate(value), JSON.stringify(validate.errors));
+};
+
+const path = '/api/mobile/customer/charging';
+const apiPath = '/v1/gridex/charging';
+const authOrigin = 'https://auth.charging.fixture.invalid';
+const apiOrigin = 'https://api.charging.fixture.invalid';
+const subject = '11111111-1111-4111-8111-111111111111';
+const account = '22222222-2222-4222-8222-222222222222';
+const foreignAccount = 'abcdefab-3333-4333-8333-333333333333';
+const reference = '44444444-4444-4444-8444-444444444444';
+const vehicle = '55555555-5555-4555-8555-555555555555';
+const installation = 'ios/preview/se.gridex.fixture/1.2.3/4/18.0';
+const token = 'isolated_customer_token_0123456';
+const secret = Buffer.alloc(32,7);
+const createdAt = '2026-12-01T10:00:00.000Z';
+const order = { accountId:account,id:reference,vehicleId:null,plate:null,status:'paid',createdAt };
+const session = { id:reference,vehicleId:vehicle,status:'completed',createdAt,energyWh:4000 };
+const overview = {
+  accountId:account,accounts:[{id:account,kind:'personal',name:'Testkund'}],
+  vehicles:[{id:vehicle,plate:'TEST123',verified:true}],
+  subscriptions:[{id:reference,vehicleId:vehicle,contract:'active',billing:'paid',endsAt:createdAt}],
+  sessions:[session],page:{hasMore:false,nextCursor:null},
+};
+const orders = { accountId:account,orders:[order],page:{hasMore:true,nextCursor:'fixture_next_page'} };
+
+function mobileRequest(route, headers = {authorization:'Bearer ' + token,'X-Gridex-App':installation}) {
+  return new Request('https://web.charging.fixture.invalid' + path + route,{headers});
+}
+
+test('charging OpenAPI documents four private read operations and validates the order example', () => {
+  assert.deepEqual(Object.keys(spec.paths),[path+'/overview',path+'/orders',path+'/orders/{reference}',path+'/sessions/{reference}']);
+  assert.deepEqual(spec.security,[{gridexSession:[]}]);
+  for (const route of Object.values(spec.paths)) {
+    assert.deepEqual(Object.keys(route),['get']);
+    assert.deepEqual(Object.keys(route.get.responses),['200','400','401','403','404','409','426','503']);
+  }
+  assert.equal(spec.components.parameters.RequiredAccount.required,true);
+  assertSchema('OrdersResponse',spec.paths[path+'/orders'].get.responses['200'].content['application/json'].example);
+});
+
+test('mobile charging routes revalidate Auth and use the exact signed order account on every read', async t => {
+  const environment = {
+    NEXT_PUBLIC_SUPABASE_URL: authOrigin,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-publishable-key',
+    GRIDEX_CHARGING_LINK_ENABLED: 'true',
+    GRIDEX_MOBILE_CHARGING_ENABLED: 'true',
+    GRIDEX_MOBILE_CHARGING_BUILDS: 'ios/preview/se.gridex.fixture/1.2.3/4',
+    GRIDEX_MOBILE_CONFIG_ENABLED: 'false',
+    GRIDEX_CHARGING_API_ORIGIN: apiOrigin,
+    GRIDEX_CHARGING_SERVICE_KEY: secret.toString('base64url'),
+    GRIDEX_CHARGING_SERVICE_KEY_ID: 'fixture-key',
+  };
+  const prior = Object.fromEntries(Object.keys(environment).map(key => [key,process.env[key]]));
+  const priorFetch = globalThis.fetch;
+  Object.assign(process.env,environment);
+  t.after(() => {
+    globalThis.fetch = priorFetch;
+    for (const [key,value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const calls = [];
+  let signedResponse;
+  let authUser = { id:subject,email_confirmed_at:createdAt };
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input,init);
+    const url = new URL(request.url);
+    calls.push(url.origin+url.pathname);
+    if (url.href === authOrigin+'/auth/v1/user') {
+      assert.equal(request.headers.get('authorization'),'Bearer '+token);
+      return authUser ? Response.json(authUser) : Response.json({message:'Session missing'},{status:401});
+    }
+    assert.equal(url.origin,apiOrigin,'the fixture forbids all other network destinations');
+    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
+    const [header,payload,signature] = request.headers.get('authorization').slice(7).split('.');
+    assert.equal(signature,createHmac('sha256',secret).update(header+'.'+payload).digest('base64url'));
+    const assertion = JSON.parse(Buffer.from(payload,'base64url').toString());
+    assert.equal(assertion.sub,subject);
+    assert.equal(assertion.op,'charging.read');
+    assert.equal(assertion.target,url.pathname+url.search);
+    assert.equal(request.headers.get('origin'),null);
+    return signedResponse(url);
+  };
+  const orderRoute = (await import('../app/api/mobile/customer/charging/orders/route.ts')).GET;
+  const overviewRoute = (await import('../app/api/mobile/customer/charging/overview/route.ts')).GET;
+  const detailRoute = (await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts')).GET;
+  const reply = async (response, status, schema) => {
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+    const body = await response.json();
+    assertSchema(schema,body);
+    return body;
+  };
+
+  await t.test('rejects invalid input and unsupported clients before making an upstream request', async () => {
+    for (const query of ['',`?account=${account}&account=${account}`,`?account=${account}&cursor=invalid%20cursor`,`?account=${account}&user=${subject}`]) {
+      await reply(await orderRoute(mobileRequest('/orders'+query)),400,'Error');
+    }
+    await reply(await orderRoute(mobileRequest('/orders?account='+account,{'X-Gridex-App':installation})),401,'Error');
+    await reply(await orderRoute(mobileRequest('/orders?account='+account,{authorization:'Bearer '+token})),404,'Error');
+    assert.deepEqual(calls,[]);
+
+    authUser = null;
+    await reply(await orderRoute(mobileRequest('/orders?account='+account)),401,'Error');
+    assert.deepEqual(calls,[authOrigin+'/auth/v1/user']);
+    authUser = { id:subject,email_confirmed_at:createdAt };
+  });
+
+  await t.test('projects a private, ordered page and preserves the exact cursor and account', async () => {
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+'/orders?account='+account+'&cursor=previous_page');
+      return Response.json({ ...orders, orders:[{...order,checkoutUrl:'https://private.fixture.invalid',purchaseSnapshot:{email:'test@example.invalid'}}] });
+    };
+    const body = await reply(await orderRoute(mobileRequest('/orders?account='+account+'&cursor=previous_page')),200,'OrdersResponse');
+    assert.deepEqual(body.data.charging,orders);
+  });
+
+  await t.test('denial, missing link, invalid cursor and cross-account responses expose no order data', async () => {
+    const query = '/orders?account='+account;
+    for (const [status,upstream,code] of [
+      [403,'charging_access_denied','charging_access_denied'],
+      [409,'charging_link_required','charging_link_required'],
+      [400,'INVALID_CURSOR','charging_cursor_invalid'],
+      [500,'INTERNAL_ERROR','charging_unavailable'],
+    ]) {
+      signedResponse = () => Response.json({error:upstream,private:'provider detail'},{status});
+      const body = await reply(await orderRoute(mobileRequest(query)),status === 500 ? 503 : status,'Error');
+      assert.deepEqual(body,{code});
+    }
+    for (const payload of [
+      {...orders,accountId:foreignAccount},
+      {...orders,orders:[{...order,accountId:foreignAccount}]},
+      {...orders,orders:[order,order]},
+      {...orders,page:{hasMore:true,nextCursor:null}},
+    ]) {
+      signedResponse = () => Response.json(payload);
+      assert.deepEqual(await reply(await orderRoute(mobileRequest(query)),503,'Error'),{code:'charging_unavailable'});
+    }
+  });
+
+  await t.test('overview and existing detail routes match their published response contracts', async () => {
+    signedResponse = () => Response.json(overview);
+    assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,overview);
+    signedResponse = url => url.pathname.includes('/orders/') ? Response.json(order)
+      : Response.json({...session,accountId:account,plate:'TEST123'});
+    const detail = (kind) => detailRoute(mobileRequest('/'+kind+'/'+reference),{params:Promise.resolve({kind,reference})});
+    assert.deepEqual((await reply(await detail('orders'),200,'OrderDetailResponse')).data.charging,{...order,energyWh:null});
+    await reply(await detail('sessions'),200,'SessionDetailResponse');
+  });
+});

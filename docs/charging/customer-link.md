@@ -6,6 +6,8 @@ Webbvyn är `/mina-sidor/laddning`. Den visar bil, abonnemang och laddhistorik, 
 
 Appfliken **Laddning** hämtar samma privata uppgifter från `/api/mobile/customer/charging/overview` på appens befintliga kund-API-värd. Koppling och hantering av länken öppnas i Mina sidor på webben. Laddning behöver ingen verifierad elidentitet. En otillgänglig laddplattform, saknad länk och återkallad behörighet har egna kundbesked. Den etablerade inloggningshanteringen används vid ogiltig session.
 
+**Visa beställningar** hämtar högst 25 laddordrar åt gången för det valda laddkontot. Ägare och ekonomibehöriga kan öppna den befintliga orderdetaljen från datumet i listan. Sidmarkören hör till samma konto och orderhistorik. Kontolänk, medlemsroll och produktåtkomst verifieras på nytt vid varje sida och när en order öppnas. [Kundappens laddkontrakt](mobile-v1.openapi.json) · [Laddplattformens orderhistorik](https://github.com/heke99/charging-subscription/pull/126)
+
 ## Isolerad pilot
 
 1. Använd en separat kundwebb, laddportal och ladddatabas i sandbox. Kör laddplattformens migration `166-gridex-customer-link.sql` före API och underhållsjobb. Ge ladd-API:t Gridex Auth-utfärdaren och ett nyckel-ID med en separat slumpad 256-bitars tjänstenyckel för miljön. Nyckeln hanteras server-till-server. Ange Gridex webb-origin i laddportalens `VITE_GRIDEX_CHARGING_RETURN_ORIGIN`.

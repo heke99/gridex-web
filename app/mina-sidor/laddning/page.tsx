@@ -103,6 +103,11 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         </li>)}</ul> : <p>Inga laddningar ännu.</p>}
         {overview.page.hasMore && <Link className="inline-flex min-h-11 items-center underline" href={path + '?' + next.toString()}>Visa äldre laddningar</Link>}
       </section>
+      <Link
+        href={`${path}/bestallningar?${new URLSearchParams({account:overview.accountId})}`}
+        prefetch={false}
+        className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+      >Visa beställningar</Link>
       <details>
         <summary className="cursor-pointer">Hantera kontokoppling</summary>
         <p className="my-2">Om du tar bort kopplingen kan du fortfarande logga in via laddportalen.</p>

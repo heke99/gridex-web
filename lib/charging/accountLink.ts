@@ -1,9 +1,10 @@
 import type { ChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 import { createHash, createHmac } from 'node:crypto'
-import { isChargingCursor, isChargingOverviewId, parseChargingOverview, chargingDetailResource, parseChargingDetail, type ChargingOverview } from '@/packages/mobile-foundation/src/chargingOverview'
+import { isChargingCursor, isChargingOverviewId, parseChargingOverview, chargingDetailResource, parseChargingDetail, parseChargingOrders, type ChargingOverview, type ChargingOrders } from '@/packages/mobile-foundation/src/chargingOverview'
 
 export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 export const chargingOverviewPath = '/v1/gridex/charging/overview'
+const chargingOrdersPath = '/v1/gridex/charging/orders'
 export const chargingLinkCookie = '__Secure-gridex-charging-attempt'
 
 const isChargingId = isChargingOverviewId
@@ -74,6 +75,10 @@ export async function callChargingService(subject: string, op: Operation, target
       ...(body ? {body:bytes} : {}),
     })
     if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
+    if (response.status === 400 && target.startsWith(chargingOrdersPath + '?')) {
+      const body = await response.json().catch(() => null)
+      if (body?.error === 'INVALID_CURSOR') throw new ChargingServiceError(400, 'charging_cursor_invalid')
+    }
     if (response.status === 409) {
       const code = op === 'charging.read' ? 'charging_link_required' : 'charging_link_attempt_unavailable'
       throw new ChargingServiceError(409, code)
@@ -105,6 +110,17 @@ export async function loadChargingOverview(subject: string, options: NonNullable
   const payload = await callChargingService(subject,'charging.read',target,undefined,signal)
   try {
     return parseChargingOverview(payload,options.account)
+  } catch {
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
+
+export async function loadChargingOrders(subject: string, options: {account: string; cursor: string | null}, signal?: AbortSignal): Promise<ChargingOrders> {
+  const query = new URLSearchParams({account:options.account})
+  if (options.cursor) query.set('cursor', options.cursor)
+  const payload = await callChargingService(subject, 'charging.read', chargingOrdersPath + '?' + query.toString(), undefined, signal)
+  try {
+    return parseChargingOrders(payload, options.account)
   } catch {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }
