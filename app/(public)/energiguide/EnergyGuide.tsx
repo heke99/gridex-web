@@ -246,7 +246,7 @@ export default function EnergyGuide() {
         <p className={`text-sm leading-6 ${muted}`}>
           Dina svar stannar i webbläsaren. Du kan återuppta kartläggningen i samma flik i 30 minuter.
         </p>
-        <a className={`${textLink} text-sm`} href="/integritetspolicy">Så hanterar Gridex uppgifter</a>
+        <a className={`${textLink} text-sm`} href="/cookies#energiguide-lagring">Så sparas utkastet</a>
       </aside>
 
       <form className={`${panel} min-w-0`} method="post" onSubmit={submit}>
