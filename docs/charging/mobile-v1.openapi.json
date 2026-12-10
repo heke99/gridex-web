@@ -315,8 +315,23 @@
           "currency": { "const": "SEK" },
           "termsVersion": { "type": "string", "pattern": "\\S" },
           "acceptedAt": { "$ref": "#/components/schemas/Date" },
-          "confirmedAt": { "$ref": "#/components/schemas/Date" }
+          "confirmedAt": { "$ref": "#/components/schemas/Date" },
+          "termsDocument": { "$ref": "#/components/schemas/ChargingTermsDocumentEvidence" }
         }
+      },
+      "ChargingTermsDocumentEvidence": {
+        "type": "object", "required": ["path", "sha256", "issuerName", "issuerOrganizationNumber"], "additionalProperties": false,
+        "description": "Optional evidence of the immutable v5 PDF sealed at acceptance. The path and digest correspond to the accepted agreement version.",
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string" },
+          "issuerName": { "const": "Trafexa Nordic AB" },
+          "issuerOrganizationNumber": { "const": "556855-4884" }
+        },
+        "oneOf": [
+          { "properties": { "path": { "const": "/terms/privat-2026-11-13-v5.pdf" }, "sha256": { "const": "1e0bc599341136f264ce5accd590253e48309e6f1365807f4111f5f0b4fa8f39" } } },
+          { "properties": { "path": { "const": "/terms/sandbox-private-2026-11-13-v5.pdf" }, "sha256": { "const": "53b07e7a2a4c0e62455149bebd3b6755210da62f59faf5fc8d46810aa087e6df" } } }
+        ]
       },
       "SessionDetail": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,

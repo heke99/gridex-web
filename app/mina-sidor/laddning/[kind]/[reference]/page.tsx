@@ -27,7 +27,7 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
   const order = target.section === 'laddorder' && detail && !(detail instanceof ChargingServiceError) ? detail : null
   const agreement = order?.agreement
   const withdrawal = order?.withdrawal
-  const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion) : null
+  const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion,agreement.termsDocument) : null
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
@@ -66,8 +66,12 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
               <dt className="text-[var(--gx-text-muted)]">Avtalspart</dt>
               <dd>{termsDocument.issuerName} ({termsDocument.registrationNumber})</dd>
             </div>}
+            {termsDocument?.sha256 && <div>
+              <dt className="text-[var(--gx-text-muted)]">Dokumentets SHA-256</dt>
+              <dd>{termsDocument.sha256}</dd>
+            </div>}
           </dl>
-          {termsDocument && <a href={termsDocument.url} className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline">
+          {termsDocument?.url && <a href={termsDocument.url} className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline">
             Läs godkända villkor (PDF)
           </a>}
         </section>

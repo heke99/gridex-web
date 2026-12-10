@@ -295,6 +295,14 @@ type ChargingOrderAgreement = {
   termsVersion: string
   acceptedAt: string
   confirmedAt?: string
+  termsDocument?: ChargingTermsDocumentEvidence
+}
+
+type ChargingTermsDocumentEvidence = {
+  path: string
+  sha256: string
+  issuerName: string
+  issuerOrganizationNumber: string
 }
 
 export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement' | 'withdrawal'>
@@ -430,6 +438,25 @@ export function parseChargingOrders(payload: unknown, requestedAccount: string):
   return {accountId,orders,page:parsePage(result.page)}
 }
 
+const productionV5Terms = 'privat-2026-11-13-v5'
+const sandboxV5Terms = 'sandbox-private-2026-11-13-v5'
+const chargingTermsIssuer = 'Trafexa Nordic AB'
+const chargingTermsOrganizationNumber = '556855-4884'
+const sealedChargingTermsDigests = new Map([
+  [productionV5Terms, '1e0bc599341136f264ce5accd590253e48309e6f1365807f4111f5f0b4fa8f39'],
+  [sandboxV5Terms, '53b07e7a2a4c0e62455149bebd3b6755210da62f59faf5fc8d46810aa087e6df'],
+])
+
+function parseChargingTermsDocument(value: unknown, termsVersion: string): ChargingTermsDocumentEvidence | undefined {
+  const sha256 = sealedChargingTermsDigests.get(termsVersion)
+  if (!sha256 || !value || typeof value !== 'object' || Array.isArray(value)) return
+  const document = record(value)
+  const path = `/terms/${termsVersion}.pdf`
+  if (document.path !== path || document.sha256 !== sha256 ||
+    document.issuerName !== chargingTermsIssuer || document.issuerOrganizationNumber !== chargingTermsOrganizationNumber) return
+  return {path,sha256,issuerName:chargingTermsIssuer,issuerOrganizationNumber:chargingTermsOrganizationNumber}
+}
+
 function parseChargingOrderAgreement(value: unknown): ChargingOrderAgreement {
   const agreement = record(value)
   const amountMinor = decimalInteger(agreement.amountMinor)
@@ -438,10 +465,12 @@ function parseChargingOrderAgreement(value: unknown): ChargingOrderAgreement {
     typeof agreement.termsVersion !== 'string' || !agreement.termsVersion.trim()) {
     throw new Error('Invalid accepted charging agreement')
   }
+  const termsDocument = parseChargingTermsDocument(agreement.termsDocument,agreement.termsVersion)
   return {
     name:agreement.name,amountMinor,currency:agreement.currency,
     termsVersion:agreement.termsVersion,acceptedAt:date(agreement.acceptedAt),
     ...(agreement.confirmedAt === undefined ? {} : {confirmedAt:date(agreement.confirmedAt)}),
+    ...(termsDocument ? {termsDocument} : {}),
   }
 }
 
@@ -470,14 +499,18 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
 const publishedPrivateChargingTerms = new Set([
   'privat-2026-11-11-v3',
   'privat-2026-11-12-v4',
-  'privat-2026-11-13-v5',
+  productionV5Terms,
 ])
 
-export function chargingOrderTermsDocument(termsVersion: string) {
-  if (!publishedPrivateChargingTerms.has(termsVersion)) return null
+export function chargingOrderTermsDocument(termsVersion: string, evidence?: ChargingTermsDocumentEvidence) {
+  const hasPublicPdf = publishedPrivateChargingTerms.has(termsVersion)
+  const verified = parseChargingTermsDocument(evidence,termsVersion)
+  if (!hasPublicPdf && !verified) return null
   return {
-    url:`https://ladda.flexexa.com/terms/${termsVersion}.pdf`,
-    issuerName:'Trafexa Nordic AB',registrationNumber:'556855-4884',
+    ...(hasPublicPdf ? {url:`https://ladda.flexexa.com/terms/${termsVersion}.pdf`} : {}),
+    issuerName:verified?.issuerName ?? chargingTermsIssuer,
+    registrationNumber:verified?.issuerOrganizationNumber ?? chargingTermsOrganizationNumber,
+    ...(verified ? {sha256:verified.sha256} : {}),
   }
 }
 

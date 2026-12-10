@@ -4,6 +4,7 @@ import React from '../apps/mobile/node_modules/react/index.js';
 import Renderer from '../apps/mobile/node_modules/react-test-renderer/index.js';
 import { invoiceDetail, supportDetail } from '../lib/mobile/customerDetails.ts';
 import { invoiceId, caseId, invoicePayload, supportPayload, messagesPayload } from './mobile-detail-fixtures.mjs';
+import {productionTermsEvidence,sandboxTermsEvidence} from './fixtures/charging-terms-evidence.mjs';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { act } = Renderer;
@@ -159,6 +160,57 @@ test('a cold charging link waits for login and keeps its bound session away from
   assert.doesNotMatch(content(), new RegExp(plate));
   assert.deepEqual(detailReads().map(({ auth }) => auth), ['Bearer session-for-customer-a']);
   assert.equal(JSON.parse(storage.get(key)).account, 'customer-a');
+});
+
+test('the native charging order shows only verified document evidence and the allowlisted production PDF', async t => {
+  const accountId = '11111111-1111-4111-8111-111111111111';
+  const productionId = '44444444-4444-4444-8444-444444444444';
+  const sandboxId = '55555555-5555-4555-8555-555555555555';
+  const invalidId = '66666666-6666-4666-8666-666666666666';
+  const malformedId = '77777777-7777-4777-8777-777777777777';
+  const orderLink = id => `${chargingOrigin}/app-lank/laddorder/${id}`;
+  const productionVersion = 'privat-2026-11-13-v5';
+  const documents = new Map([
+    [productionId,{termsVersion:productionVersion,termsDocument:productionTermsEvidence}],
+    [sandboxId,{termsVersion:'sandbox-private-2026-11-13-v5',termsDocument:sandboxTermsEvidence}],
+    [invalidId,{termsVersion:productionVersion,termsDocument:{...productionTermsEvidence,sha256:'f'.repeat(64)}}],
+    [malformedId,{termsVersion:productionVersion,termsDocument:{...productionTermsEvidence,path:'//outside.fixture.invalid/terms.pdf',sha256:'bad'}}],
+  ]);
+  const opened = [];
+  const fixture = globalThis.__customerAppLinkFixture;
+  await setup(t,orderLink(productionId),'customer-a');
+  fixture.open = async url => { opened.push(url); };
+  t.after(() => { delete fixture.open; });
+  const at = '2026-12-10T12:00:00.000Z';
+  stub = async url => {
+    const path = new URL(url).pathname;
+    const id = path.split('/').at(-1);
+    if (path === '/api/mobile/customer/contracts') return contracts();
+    assert.equal(path,`/api/mobile/customer/charging/orders/${id}`);
+    assert.ok(documents.has(id));
+    return Response.json({data:{charging:{accountId,id,vehicleId:null,plate:null,status:'paid',createdAt:at,
+      agreement:{name:'Laddabonnemang',amountMinor:'37500',currency:'SEK',acceptedAt:at,...documents.get(id)},
+    }}});
+  };
+  const text = () => JSON.stringify(view.toJSON());
+  const pdfButton = () => view.root.findAllByType('Pressable').find(node =>
+    node.props.accessibilityRole === 'link' && node.findAllByType('Text').some(item=>item.props.children === 'Läs godkända villkor (PDF)'));
+  await mountApp(t);
+  assert.match(text(),/Avtalsuppgifter.*Dokumentets SHA-256/);
+  assert.ok(text().includes(productionTermsEvidence.sha256));
+  await act(async () => pdfButton().props.onPress());
+  assert.deepEqual(opened,['https://ladda.flexexa.com'+productionTermsEvidence.path]);
+
+  await act(async () => send(orderLink(sandboxId)));
+  assert.ok(text().includes(sandboxTermsEvidence.sha256));
+  assert.equal(pdfButton(),undefined);
+  for (const id of [invalidId,malformedId]) {
+    await act(async () => send(orderLink(id)));
+    assert.match(text(),/Avtalsuppgifter.*Laddabonnemang.*Accepterat av kunden/);
+    assert.doesNotMatch(text(),/Dokumentets SHA-256|outside\.fixture\.invalid/);
+    assert.ok(pdfButton());
+  }
+  assert.deepEqual(opened,['https://ladda.flexexa.com'+productionTermsEvidence.path]);
 });
 
 function setupChargingFallback(t, mobileConfig, open) {
