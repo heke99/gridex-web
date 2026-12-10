@@ -1,9 +1,10 @@
-import { chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
+import { chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { ChargingServiceError, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
+import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 const path = '/mina-sidor/laddning'
 const portal = 'https://ladda.flexexa.com/'
@@ -101,9 +102,33 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         </section>
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Abonnemang</h2>
-          {overview.subscriptions.length ? <ul className="space-y-2">{overview.subscriptions.map(subscription => <li key={subscription.id}>
-            {plate.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)} · till {date.format(new Date(subscription.endsAt))}
-          </li>)}</ul> : <p>Inga abonnemang på kontot.</p>}
+          {overview.subscriptions.length ? <ul className="space-y-2">{overview.subscriptions.map(subscription => {
+            const cancellation = subscription.cancellation
+            return <li key={subscription.id}>
+              {plate.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)}
+              {!cancellation?.confirmedEndAt && <> · till {date.format(new Date(subscription.endsAt))}</>}
+              {cancellation && (
+                <div className="mt-2 border-l border-white/20 pl-3">
+                  <h3 className="text-sm font-semibold">Uppsägning</h3>
+                  <dl className="mt-1 grid gap-2 text-sm">
+                    <div><dt className="text-[var(--gx-text-muted)]">Status</dt><dd>{chargingCancellationLabel(cancellation.status)}</dd></div>
+                    {cancellation.requestedAt && <div>
+                      <dt className="text-[var(--gx-text-muted)]">Begäran registrerad</dt>
+                      <dd><time dateTime={cancellation.requestedAt}>{formatCustomerDateTime(cancellation.requestedAt)}</time></dd>
+                    </div>}
+                    {cancellation.requestedEndAt && <div>
+                      <dt className="text-[var(--gx-text-muted)]">Begärt slutdatum</dt>
+                      <dd><time dateTime={cancellation.requestedEndAt}>{formatCustomerDate(cancellation.requestedEndAt)}</time></dd>
+                    </div>}
+                    {cancellation.confirmedEndAt && <div>
+                      <dt className="text-[var(--gx-text-muted)]">Bekräftat slutdatum</dt>
+                      <dd><time dateTime={cancellation.confirmedEndAt}>{formatCustomerDate(cancellation.confirmedEndAt)}</time></dd>
+                    </div>}
+                  </dl>
+                </div>
+              )}
+            </li>
+          })}</ul> : <p>Inga abonnemang på kontot.</p>}
         </section>
       </div>
       {activeSessions && activeSessions.items.length > 0 && <section>

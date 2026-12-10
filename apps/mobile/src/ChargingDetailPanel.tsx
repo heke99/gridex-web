@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import type { ChargingAppTarget } from '../../../packages/mobile-foundation/src/customerAppLink';
-import { chargingDetailLabel, chargingOrderTermsDocument, formatChargingFleetAmount, type ChargingDetail } from '../../../packages/mobile-foundation/src/chargingOverview';
+import {
+  chargingDetailLabel, chargingOrderTermsDocument, chargingWithdrawalLabel, formatChargingFleetAmount, type ChargingDetail,
+} from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
 import { chargingWebUrl } from './customerEndpoint';
@@ -37,7 +39,9 @@ export function ChargingDetailPanel({target, theme, read, back}: {
   const action = {minHeight:48,justifyContent:'center' as const};
   const text = {color:theme.text};
   const value = result?.revision === revision ? result.value : null;
-  const agreement = target.section === 'laddorder' && value && 'data' in value ? value.data.agreement : undefined;
+  const order = target.section === 'laddorder' && value && 'data' in value ? value.data : undefined;
+  const agreement = order?.agreement;
+  const withdrawal = order?.withdrawal;
   const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion) : null;
   const openWeb = async () => {
     setWebError(false);
@@ -86,6 +90,30 @@ export function ChargingDetailPanel({target, theme, read, back}: {
           </Pressable>
           {termsError && <Text accessibilityRole="alert" style={text}>Villkoren kunde inte öppnas.</Text>}
         </>}
+      </View>}
+      {withdrawal && <View style={{gap:10}}>
+        <Text accessibilityRole="header" style={[text,{fontSize:18}]}>Ångerärende</Text>
+        <Text style={text}>{chargingWithdrawalLabel(withdrawal.status)}</Text>
+        <View>
+          <Text style={text}>Mottaget</Text>
+          <Text style={text}>{formatCustomerDateTime(withdrawal.receivedAt)}</Text>
+        </View>
+        {withdrawal.decidedAt && <View>
+          <Text style={text}>Beslut registrerat</Text>
+          <Text style={text}>{formatCustomerDateTime(withdrawal.decidedAt)}</Text>
+        </View>}
+        {withdrawal.cancellationConfirmedAt && <View>
+          <Text style={text}>Avslut bekräftat</Text>
+          <Text style={text}>{formatCustomerDateTime(withdrawal.cancellationConfirmedAt)}</Text>
+        </View>}
+        {withdrawal.closedAt && <View>
+          <Text style={text}>Ärendet avslutat</Text>
+          <Text style={text}>{formatCustomerDateTime(withdrawal.closedAt)}</Text>
+        </View>}
+        {withdrawal.status === 'closed' && withdrawal.closedAt && withdrawal.refundedAmountMinor && <View>
+          <Text style={text}>Återbetalt belopp</Text>
+          <Text style={text}>{formatChargingFleetAmount(withdrawal.refundedAmountMinor)}</Text>
+        </View>}
       </View>}
     </> : <>
       <Text accessibilityRole="alert" style={text}>{value.error === 'link' ? 'Koppla ditt laddkonto för att se uppgifterna.'

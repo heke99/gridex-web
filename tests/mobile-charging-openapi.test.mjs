@@ -217,6 +217,49 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     }
   });
 
+  await t.test('projects customer lifecycle evidence with distinct end dates and closed refunds', async () => {
+    const subscription = overview.subscriptions[0];
+    const cancellation = {
+      status:'review_required',requestedAt:createdAt,requestedEndAt:'2027-01-02T00:00:00.000Z',
+      confirmedEndAt:'2027-01-01T00:00:00.000Z',
+    };
+    const overviewQuery = '/overview?account='+account;
+    signedResponse = () => Response.json({
+      ...overview,subscriptions:[{...subscription,cancellation:{...cancellation,paymentReference:'fixture-private'}}],
+    });
+    const withCancellation = await reply(await overviewRoute(mobileRequest(overviewQuery)),200,'OverviewResponse');
+    assert.deepEqual(withCancellation.data.charging,{...overview,subscriptions:[{...subscription,cancellation}]});
+
+    for (const invalid of [{status:'confirmed',requestedAt:createdAt},{status:'pending',requestedEndAt:createdAt}]) {
+      signedResponse = () => Response.json({...overview,subscriptions:[{...subscription,cancellation:invalid}]});
+      assert.deepEqual(await reply(await overviewRoute(mobileRequest(overviewQuery)),503,'Error'),{code:'charging_unavailable'});
+    }
+
+    const withdrawal = {
+      status:'closed',receivedAt:createdAt,decidedAt:createdAt,cancellationConfirmedAt:createdAt,
+      closedAt:createdAt,refundedAmountMinor:'5001',
+    };
+    const detail = (kind) => detailRoute(mobileRequest('/'+kind+'/'+reference),{params:Promise.resolve({kind,reference})});
+    signedResponse = () => Response.json({
+      ...order,withdrawal:{...withdrawal,refundId:'fixture-private',consumerName:'fixture-private'},
+    });
+    assert.deepEqual((await reply(await detail('orders'),200,'OrderDetailResponse')).data.charging,{
+      ...order,energyWh:null,withdrawal,
+    });
+
+    const pending = {status:'refund_pending',receivedAt:createdAt,cancellationConfirmedAt:createdAt};
+    signedResponse = () => Response.json({...order,withdrawal:pending});
+    assert.deepEqual((await reply(await detail('orders'),200,'OrderDetailResponse')).data.charging,{
+      ...order,energyWh:null,withdrawal:pending,
+    });
+    signedResponse = () => Response.json({...order,withdrawal:{...pending,refundedAmountMinor:'5001'}});
+    assert.deepEqual(await reply(await detail('orders'),503,'Error'),{code:'charging_unavailable'});
+    signedResponse = () => Response.json({...session,accountId:account,plate:null,withdrawal});
+    assert.deepEqual((await reply(await detail('sessions'),200,'SessionDetailResponse')).data.charging,{
+      ...session,accountId:account,plate:null,
+    });
+  });
+
   await t.test('reads scoped vehicles and projects only public vehicle fields', async () => {
     const vehiclePage = {accountId:account,items:[{id:vehicle,plate:'TEST123',verified:true}],nextCursor:null};
     signedResponse = url => {

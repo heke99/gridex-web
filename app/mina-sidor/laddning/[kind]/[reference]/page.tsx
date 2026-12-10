@@ -3,7 +3,7 @@ import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { ChargingServiceError, chargingLinkEnabled, loadChargingDetail } from '@/lib/charging/accountLink'
-import { chargingDetailLabel, chargingOrderTermsDocument, formatChargingFleetAmount } from '@/packages/mobile-foundation/src/chargingOverview'
+import { chargingDetailLabel, chargingOrderTermsDocument, chargingWithdrawalLabel, formatChargingFleetAmount } from '@/packages/mobile-foundation/src/chargingOverview'
 import { customerAppTarget, customerAppWebPath, isChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
@@ -24,7 +24,9 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
   })
   const detail = subject && chargingLinkEnabled() ? await loadChargingDetail(subject,target).catch(error =>
     error instanceof ChargingServiceError ? error : null) : null
-  const agreement = target.section === 'laddorder' && detail && !(detail instanceof ChargingServiceError) ? detail.agreement : undefined
+  const order = target.section === 'laddorder' && detail && !(detail instanceof ChargingServiceError) ? detail : null
+  const agreement = order?.agreement
+  const withdrawal = order?.withdrawal
   const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion) : null
 
   return (
@@ -68,6 +70,34 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
           {termsDocument && <a href={termsDocument.url} className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline">
             Läs godkända villkor (PDF)
           </a>}
+        </section>
+      )}
+      {withdrawal && (
+        <section aria-labelledby="charging-withdrawal-title" className="mt-5 space-y-3 rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
+          <h2 id="charging-withdrawal-title" className="text-xl font-semibold">Ångerärende</h2>
+          <dl className="grid gap-3">
+            <div><dt className="text-[var(--gx-text-muted)]">Status</dt><dd>{chargingWithdrawalLabel(withdrawal.status)}</dd></div>
+            <div>
+              <dt className="text-[var(--gx-text-muted)]">Mottaget</dt>
+              <dd><time dateTime={withdrawal.receivedAt}>{formatCustomerDateTime(withdrawal.receivedAt)}</time></dd>
+            </div>
+            {withdrawal.decidedAt && <div>
+              <dt className="text-[var(--gx-text-muted)]">Beslut registrerat</dt>
+              <dd><time dateTime={withdrawal.decidedAt}>{formatCustomerDateTime(withdrawal.decidedAt)}</time></dd>
+            </div>}
+            {withdrawal.cancellationConfirmedAt && <div>
+              <dt className="text-[var(--gx-text-muted)]">Avtalsavslut bekräftat</dt>
+              <dd><time dateTime={withdrawal.cancellationConfirmedAt}>{formatCustomerDateTime(withdrawal.cancellationConfirmedAt)}</time></dd>
+            </div>}
+            {withdrawal.closedAt && <div>
+              <dt className="text-[var(--gx-text-muted)]">Ärendet avslutat</dt>
+              <dd><time dateTime={withdrawal.closedAt}>{formatCustomerDateTime(withdrawal.closedAt)}</time></dd>
+            </div>}
+            {withdrawal.refundedAmountMinor !== undefined && <div>
+              <dt className="text-[var(--gx-text-muted)]">Återbetalt belopp</dt>
+              <dd>{formatChargingFleetAmount(withdrawal.refundedAmountMinor)}</dd>
+            </div>}
+          </dl>
         </section>
       )}
     </main>

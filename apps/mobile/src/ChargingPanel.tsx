@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
-import { chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession, type ChargingOverview } from '../../../packages/mobile-foundation/src/chargingOverview';
-import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
+import {
+  chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession, type ChargingOverview,
+} from '../../../packages/mobile-foundation/src/chargingOverview';
+import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
 import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPanel';
 import { ChargingFleetCostsPanel, ChargingVehiclesPanel, type ChargingFleetCostsRead, type ChargingFleetVehicleCostsRead,
@@ -90,9 +92,22 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
       hasMore={overview.vehiclesHasMore} read={readVehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>
-    {overview.subscriptions.length ? overview.subscriptions.map(subscription => <Text style={text} key={subscription.id}>
-      {plates.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)} · till {formatCustomerDate(subscription.endsAt)}
-    </Text>) : <Text style={text}>Inga abonnemang på kontot.</Text>}
+    {overview.subscriptions.length ? overview.subscriptions.map(subscription => {
+      const { cancellation } = subscription;
+      return <View style={{gap:6}} key={subscription.id}>
+        <Text style={text}>
+          {plates.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)}
+          {!cancellation?.confirmedEndAt && ` · till ${formatCustomerDate(subscription.endsAt)}`}
+        </Text>
+        {cancellation && <View style={{gap:4}}>
+          <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Uppsägning</Text>
+          <Text style={text}>{chargingCancellationLabel(cancellation.status)}</Text>
+          {cancellation.requestedAt && <Text style={text}>Begäran registrerad {formatCustomerDateTime(cancellation.requestedAt)}</Text>}
+          {cancellation.requestedEndAt && <Text style={text}>Begärt slutdatum {formatCustomerDate(cancellation.requestedEndAt)}</Text>}
+          {cancellation.confirmedEndAt && <Text style={text}>Bekräftat slutdatum {formatCustomerDate(cancellation.confirmedEndAt)}</Text>}
+        </View>}
+      </View>;
+    }) : <Text style={text}>Inga abonnemang på kontot.</Text>}
     {active && active.items.length > 0 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Aktuell laddning</Text>
       {active.items.map(session => sessionRow(session, session.plate))}

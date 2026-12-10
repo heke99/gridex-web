@@ -102,6 +102,62 @@ test('an app restart preserves the bound account and keeps a different account f
   assert.equal(storage.has(key), false);
 });
 
+test('a cold charging link waits for login and keeps its bound session away from a different account on restart', async t => {
+  const chargingOrigin = 'https://charging-links.fixture.invalid';
+  const chargingSession = '33333333-3333-4333-8333-333333333333';
+  const address = `${chargingOrigin}/app-lank/laddsession/${chargingSession}`;
+  const detailPath = `/api/mobile/customer/charging/sessions/${chargingSession}`;
+  const plate = 'OWN123';
+  for (const [name, value] of Object.entries({ EXPO_PUBLIC_APP_LINK_ORIGIN:origin, EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN:chargingOrigin })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  await setup(t, address);
+  stub = async (input, options) => {
+    const url = new URL(input);
+    assert.equal(url.origin, 'https://tenant.test');
+    if (url.pathname === detailPath) {
+      assert.equal(new Headers(options.headers).get('authorization'), 'Bearer session-for-customer-a');
+      return Response.json({ data:{ charging:{ id:chargingSession, accountId:'11111111-1111-4111-8111-111111111111',
+        vehicleId:'22222222-2222-4222-8222-222222222222', plate, status:'completed', createdAt:'2026-12-10T12:00:00.000Z', energyWh:2400 } } });
+    }
+    if (url.pathname === '/api/mobile/customer/contracts') return contracts();
+    assert.fail(`Unexpected synthetic customer path: ${url.pathname}`);
+  };
+
+  const { default: App } = await import('../apps/mobile/App.tsx');
+  const mountApp = () => act(async () => { view = Renderer.create(React.createElement(App)); });
+  const content = () => JSON.stringify(view.toJSON());
+  const detailReads = () => requests.filter(({ path }) => path === detailPath);
+  await mountApp();
+  assert.match(content(), /Logga in för att öppna länken/);
+  assert.doesNotMatch(content(), new RegExp(plate));
+  assert.equal(detailReads().length, 0);
+  assert.equal(storage.has(key), false);
+
+  await act(async () => {
+    const inputs = view.root.findAllByType('TextInput');
+    inputs[0].props.onChangeText('customer@example.invalid');
+    inputs[1].props.onChangeText('synthetic-password');
+  });
+  await act(async () => view.root.findAllByType('Pressable').find(node => node.props.testID === 'customer-login-submit').props.onPress());
+  assert.match(content(), /Laddsession.*OWN123/);
+  assert.deepEqual(detailReads().map(({ auth }) => auth), ['Bearer session-for-customer-a']);
+  const savedLink = JSON.parse(storage.get(key));
+  assert.equal(savedLink.account, 'customer-a');
+  assert.equal(savedLink.url, address);
+
+  await act(async () => view.unmount());
+  view = null;
+  session = customer('customer-b');
+  await mountApp();
+  assert.match(content(), /Länken kunde inte öppnas för det aktuella kundkontot/);
+  assert.doesNotMatch(content(), new RegExp(plate));
+  assert.deepEqual(detailReads().map(({ auth }) => auth), ['Bearer session-for-customer-a']);
+  assert.equal(JSON.parse(storage.get(key)).account, 'customer-a');
+});
+
 test('an exact matching agreement opens through a restored session, and expiry or a missing case opens inbox', async t => {
   await setup(t, null, 'customer-a');
   restored('customer-a', linkTo('avtal', 'contract-selected'));
