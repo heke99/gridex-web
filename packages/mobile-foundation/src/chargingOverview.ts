@@ -21,12 +21,50 @@ type ActiveChargingSession = {
   createdAt: string
 }
 
+const cancellationLabels = {
+  pending:'Uppsägningen är mottagen',
+  confirmed:'Uppsägningen är bekräftad',
+  review_required:'Uppsägningen stäms av',
+}
+const withdrawalLabels = {
+  received:'Mottaget, inväntar handläggning',
+  approved:'Godkänt, handläggning pågår',
+  rejected:'Avslaget',
+  refund_pending:'Återbetalning behandlas',
+  closed:'Avslutat',
+  reconciliation_required:'Ärendet stäms av',
+}
+
+type ChargingCancellation = {
+  status: keyof typeof cancellationLabels
+  requestedAt?: string
+  requestedEndAt?: string
+  confirmedEndAt?: string
+}
+
+type ChargingWithdrawal = {
+  status: keyof typeof withdrawalLabels
+  receivedAt: string
+  decidedAt?: string
+  closedAt?: string
+  cancellationConfirmedAt?: string
+  refundedAmountMinor?: string
+}
+
+export function chargingCancellationLabel(status: ChargingCancellation['status']) {
+  return cancellationLabels[status]
+}
+
+export function chargingWithdrawalLabel(status: ChargingWithdrawal['status']) {
+  return withdrawalLabels[status]
+}
+
 export type ChargingOverview = {
   accounts: {id:string; kind:string; name:string; canReadRoamingCostPeriods?:boolean}[]
   accountId: string
   vehicles: ChargingVehicle[]
   vehiclesHasMore?: boolean
-  subscriptions: {id:string; vehicleId:string; contract:string; billing:string; endsAt:string}[]
+  subscriptions: {id:string; vehicleId:string; contract:string; billing:string; endsAt:string; cancellation?:ChargingCancellation}[]
   sessions: {id:string; vehicleId:string; status:string; createdAt:string; energyWh:number|null}[]
   activeSessions?: {items:ActiveChargingSession[]; hasMore:boolean}
   page: { hasMore:boolean; nextCursor:string|null }
@@ -101,6 +139,40 @@ function date(value: unknown) {
   return text
 }
 
+function parseChargingCancellation(value: unknown): ChargingCancellation {
+  const row = record(value)
+  const status = member(row.status,Object.keys(cancellationLabels)) as ChargingCancellation['status']
+  const requestedAt = row.requestedAt === undefined ? undefined : date(row.requestedAt)
+  const requestedEndAt = row.requestedEndAt === undefined ? undefined : date(row.requestedEndAt)
+  const confirmedEndAt = row.confirmedEndAt === undefined ? undefined : date(row.confirmedEndAt)
+  if ((status === 'confirmed' && !confirmedEndAt) || (status !== 'confirmed' && !requestedAt) || (requestedEndAt && !requestedAt)) {
+    throw new Error('Invalid charging cancellation evidence')
+  }
+  return {
+    status,
+    ...(requestedAt ? {requestedAt} : {}),
+    ...(requestedEndAt ? {requestedEndAt} : {}),
+    ...(confirmedEndAt ? {confirmedEndAt} : {}),
+  }
+}
+
+function parseChargingWithdrawal(value: unknown): ChargingWithdrawal {
+  const row = record(value)
+  const status = member(row.status,Object.keys(withdrawalLabels)) as ChargingWithdrawal['status']
+  const closedAt = row.closedAt === undefined ? undefined : date(row.closedAt)
+  const refundedAmountMinor = row.refundedAmountMinor === undefined ? undefined : decimalInteger(row.refundedAmountMinor)
+  if (refundedAmountMinor && (refundedAmountMinor === '0' || status !== 'closed' || !closedAt)) {
+    throw new Error('Invalid charging refund evidence')
+  }
+  return {
+    status,receivedAt:date(row.receivedAt),
+    ...(row.decidedAt === undefined ? {} : {decidedAt:date(row.decidedAt)}),
+    ...(closedAt ? {closedAt} : {}),
+    ...(row.cancellationConfirmedAt === undefined ? {} : {cancellationConfirmedAt:date(row.cancellationConfirmedAt)}),
+    ...(refundedAmountMinor ? {refundedAmountMinor} : {}),
+  }
+}
+
 function parseVehicle(row: Record<string,unknown>): ChargingVehicle {
   return {id:id(row.id),plate:string(row.plate),verified:boolean(row.verified)}
 }
@@ -171,6 +243,7 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
     ...(result.vehiclesHasMore === undefined ? {} : {vehiclesHasMore:boolean(result.vehiclesHasMore)}),
     subscriptions: rows(result.subscriptions,row => ({
       id:id(row.id),vehicleId:id(row.vehicleId),contract:member(row.contract,['pending','active','ended']),billing:member(row.billing,['pending','paid','past_due','blocked']),endsAt:date(row.endsAt),
+      ...(row.cancellation === undefined ? {} : {cancellation:parseChargingCancellation(row.cancellation)}),
     })),
     sessions: rows(result.sessions,row => ({
       id:id(row.id),vehicleId:id(row.vehicleId),status:member(row.status,chargingSessionStatuses),createdAt:date(row.createdAt),
@@ -190,6 +263,7 @@ export type ChargingDetail = {
   createdAt: string
   energyWh: number | null
   agreement?: ChargingOrderAgreement
+  withdrawal?: ChargingWithdrawal
 }
 
 type ChargingOrderAgreement = {
@@ -201,7 +275,7 @@ type ChargingOrderAgreement = {
   confirmedAt?: string
 }
 
-export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement'>
+export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement' | 'withdrawal'>
 
 export type ChargingOrders = {
   accountId: string
@@ -326,6 +400,7 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     energyWh,
     ...(!session && (row.status === 'paid' || row.status === 'refunded') && row.agreement !== undefined
       ? {agreement:parseChargingOrderAgreement(row.agreement)} : {}),
+    ...(!session && row.withdrawal !== undefined ? {withdrawal:parseChargingWithdrawal(row.withdrawal)} : {}),
   }
 }
 

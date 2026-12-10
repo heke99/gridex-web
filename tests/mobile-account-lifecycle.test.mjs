@@ -28,6 +28,7 @@ const { useCustomerAccount } = await import('../apps/mobile/src/useCustomerAccou
 const { ConsumptionPanel, consumptionPeriod } = await import('../apps/mobile/src/ConsumptionPanel.tsx');
 const { ChargingOrdersPanel } = await import('../apps/mobile/src/ChargingOrdersPanel.tsx');
 const { ChargingPanel } = await import('../apps/mobile/src/ChargingPanel.tsx');
+const { ChargingDetailPanel } = await import('../apps/mobile/src/ChargingDetailPanel.tsx');
 const { useChargingLinkExpired } = await import('../apps/mobile/src/useChargingLinkExpired.ts');
 function Probe({ consumption = false } = {}) { current = useCustomerAccount('test-brand', consumption); return null; }
 async function mount(saved = false, consumption = false) {
@@ -1475,6 +1476,70 @@ test('native fleet vehicle breakdown is opened on demand, rechecks the period li
     assert.match(rendered(), /Fleet 1.*Visa flottkostnader/);
     assert.doesNotMatch(rendered(), /Fordonsfördelning|Oallokerat|OWN123/);
     assert.equal(periods.length, 3);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test('native subscriptions label requested and confirmed cancellation dates separately', async () => {
+  const subscriptions = [
+    { status:'pending',requestedAt:'2026-12-10T23:15:00.000Z',requestedEndAt:'2027-01-31T23:00:00.000Z' },
+    { status:'confirmed',confirmedEndAt:'2027-02-02T00:00:00.000Z' },
+    { status:'review_required',requestedAt:'2026-12-12T10:00:00.000Z' },
+    undefined,
+  ].map((cancellation,index) => ({
+    id:activeChargeId(index),vehicleId:activeChargeVehicle,contract:'active',billing:'paid',
+    endsAt:`2027-01-${20 + index}T00:00:00.000Z`,...(cancellation ? {cancellation} : {}),
+  }));
+  const read = async () => ({ data: { ...activeChargeOverview, subscriptions } });
+  let view;
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
+      theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+      readFleetVehicleCosts:noFleetRead,
+    })); });
+    const text = view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
+    assert.match(text, /Uppsägningen är mottagen.*Begäran registrerad 2026-12-11 00:15.*Begärt slutdatum 2027-02-01/);
+    assert.match(text, /Uppsägningen är bekräftad.*Bekräftat slutdatum 2027-02-02/);
+    assert.doesNotMatch(text, /till 2027-01-21/);
+    assert.match(text, /Uppsägningen stäms av.*Begäran registrerad 2026-12-12/);
+    assert.match(text, /Aktivt · till 2027-01-23/);
+    assert.equal(text.match(/Bekräftat slutdatum/g)?.length, 1);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test('native withdrawal shows recorded progress and a closed refund only in the order detail', async () => {
+  const agreement = { name:'Laddabonnemang v5',amountMinor:'37500',currency:'SEK',termsVersion:'privat-2026-11-13-v5',
+    acceptedAt:'2026-11-13T10:00:00.000Z',confirmedAt:'2026-11-14T10:00:00.000Z' };
+  const withdrawal = { status:'closed',receivedAt:'2026-12-10T23:15:00.000Z',decidedAt:'2026-12-12T10:00:00.000Z',
+    cancellationConfirmedAt:'2026-12-13T10:00:00.000Z',closedAt:'2026-12-14T10:00:00.000Z',refundedAmountMinor:'9007199254740993' };
+  const reference = activeChargeId(32);
+  const detail = (section,variant) => React.createElement(ChargingDetailPanel, {
+    key:`${section}:${variant}`,theme:gridexBrand.theme,target:{section,reference},back:() => {},
+    read:async () => ({ data:{
+      accountId:activeChargeAccount,id:reference,vehicleId:activeChargeVehicle,plate:'HIST123',energyWh:null,
+      status:section === 'laddorder' ? 'paid' : 'completed',createdAt:'2026-11-13T10:00:00.000Z',agreement,
+      ...(variant === 'closed' ? {withdrawal} : variant === 'pending' ? {withdrawal:{status:'refund_pending',receivedAt:withdrawal.receivedAt}} : {}),
+    } }),
+  });
+  let view;
+  const rendered = () => view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
+  try {
+    await act(async () => { view = Renderer.create(detail('laddorder','pending')); });
+    assert.match(rendered(), /Ångerärende Återbetalning behandlas Mottaget 2026-12-11 00:15/);
+    assert.doesNotMatch(rendered(), /Återbetalt belopp|Beslut registrerat|Ärendet avslutat/);
+    await act(async () => view.update(detail('laddorder','closed')));
+    assert.match(rendered(), /Ångerärende Avslutat.*Beslut registrerat 2026-12-12.*Avslut bekräftat 2026-12-13.*Ärendet avslutat 2026-12-14/);
+    assert.match(rendered(), /Återbetalt belopp 90\s071\s992\s547\s409,93\skr/);
+    assert.match(rendered(), /Avtalsuppgifter Laddabonnemang v5.*Läs godkända villkor \(PDF\)/);
+    await act(async () => view.update(detail('laddorder','legacy')));
+    assert.match(rendered(), /Avtalsuppgifter Laddabonnemang v5.*Läs godkända villkor \(PDF\)/);
+    assert.doesNotMatch(rendered(), /Ångerärende|Återbetalt belopp/);
+    await act(async () => view.update(detail('laddsession','closed')));
+    assert.match(rendered(), /Laddsession Slutförd/);
+    assert.doesNotMatch(rendered(), /Ångerärende|Återbetalt belopp|Avtalsuppgifter/);
   } finally {
     if (view) await act(async () => view.unmount());
   }
