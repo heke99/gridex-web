@@ -23,7 +23,8 @@ const portalCookie = 'fixture-portal-session';
 const install = 'ios/preview/se.gridex.fixture/1.2.3/4/18.0';
 const createdAt = '2026-12-10T12:00:00.000Z';
 const localFetch = globalThis.fetch;
-const breakdownEnabled = process.env.CHARGING_FIXTURE_FLEET_BREAKDOWN === 'true';
+const fleetExportEnabled = process.env.CHARGING_FIXTURE_FLEET_EXPORT === 'true';
+const breakdownEnabled = fleetExportEnabled || process.env.CHARGING_FIXTURE_FLEET_BREAKDOWN === 'true';
 const fleetEnabled = breakdownEnabled || process.env.CHARGING_FIXTURE_FLEET === 'true';
 const vehicleTotalsPath = /^roaming-cost-periods\/([^/]+)\/vehicle-totals$/;
 const fleetPagePath = /^\/mina-sidor\/laddning\/flottkostnader(?:\/([^/]+))?$/;
@@ -402,7 +403,7 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
       await approve(page, 204);
       return { page, webSession:customer.webSession };
     };
-    await verifyFleetBrowserFixture(fleet, { connect, browserRequest });
+    await verifyFleetBrowserFixture(fleet, { connect, browserRequest, fleetExportEnabled, fleetExportOrigin:sites.portalOrigin });
   });
 
   const revoked = first.page.waitForResponse(response => response.url() === sites.webOrigin + link + 'revoke');
