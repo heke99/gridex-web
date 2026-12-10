@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
+import {productionTermsEvidence,sandboxTermsEvidence} from './fixtures/charging-terms-evidence.mjs';
 
 const spec = JSON.parse(await readFile(new URL('../docs/charging/mobile-v1.openapi.json', import.meta.url), 'utf8'));
 const schemas = JSON.parse(JSON.stringify(spec.components.schemas).replaceAll('#/components/schemas/', '#/$defs/'));
@@ -215,6 +216,34 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     for (const invalid of [{...agreement,acceptedAt:null},{...agreement,amountMinor:166000},{...agreement,termsVersion:' '}]) {
       signedResponse = () => Response.json({...order,agreement:invalid});
       assert.deepEqual(await reply(await loadOrder(),503,'Error'),{code:'charging_unavailable'});
+    }
+  });
+
+  await t.test('returns immutable v5 terms evidence and drops incompatible evidence only', async () => {
+    const agreement = {name:'Laddabonnemang v5',amountMinor:'37500',currency:'SEK',acceptedAt:createdAt};
+    const readOrder = () => detailRoute(mobileRequest('/orders/'+reference),{params:Promise.resolve({kind:'orders',reference})});
+    for (const [termsVersion,termsDocument] of [
+      ['privat-2026-11-13-v5',productionTermsEvidence],
+      ['sandbox-private-2026-11-13-v5',sandboxTermsEvidence],
+    ]) {
+      signedResponse = () => Response.json({...order,agreement:{
+        ...agreement,termsVersion,termsDocument:{...termsDocument,providerReference:'fixture-private'},
+      }});
+      const body = await reply(await readOrder(),200,'OrderDetailResponse');
+      assert.deepEqual(body.data.charging.agreement,{...agreement,termsVersion,termsDocument});
+    }
+
+    for (const [termsVersion,termsDocument] of [
+      ['privat-2026-11-13-v5',{...productionTermsEvidence,path:'/terms/../private.pdf'}],
+      ['privat-2026-11-13-v5',{...productionTermsEvidence,sha256:'malformed'}],
+      ['privat-2026-11-13-v5',{...productionTermsEvidence,sha256:sandboxTermsEvidence.sha256}],
+      ['privat-2026-11-13-v5',{...productionTermsEvidence,issuerOrganizationNumber:'556855-0000'}],
+      ['privat-2026-11-12-v4',productionTermsEvidence],
+      ['future-version',sandboxTermsEvidence],
+    ]) {
+      signedResponse = () => Response.json({...order,agreement:{...agreement,termsVersion,termsDocument}});
+      const body = await reply(await readOrder(),200,'OrderDetailResponse');
+      assert.deepEqual(body.data.charging.agreement,{...agreement,termsVersion});
     }
   });
 

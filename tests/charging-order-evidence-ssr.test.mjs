@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {fixtureSessionCookie,withBrowserSession} from './fixtures/gridex-link-browser-session.mjs';
+import {productionTermsEvidence,sandboxTermsEvidence} from './fixtures/charging-terms-evidence.mjs';
+
+test('the private web order renders verified terms evidence with only the published production PDF link', async t => {
+  const subject = '11111111-1111-4111-8111-111111111111';
+  const reference = '44444444-4444-4444-8444-444444444444';
+  const accountId = '55555555-5555-4555-8555-555555555555';
+  const api = 'https://charging.fixture.invalid';
+  const environment = {
+    GRIDEX_CHARGING_LINK_ENABLED:'true',GRIDEX_CHARGING_API_ORIGIN:api,
+    NEXT_PUBLIC_SUPABASE_URL:'https://auth.fixture.invalid',
+    GRIDEX_CHARGING_SERVICE_KEY:Buffer.alloc(32,7).toString('base64url'),GRIDEX_CHARGING_SERVICE_KEY_ID:'fixture-key',
+  };
+  const previous = Object.fromEntries(Object.keys(environment).map(key=>[key,process.env[key]]));
+  const originalFetch = globalThis.fetch;
+  Object.assign(process.env,environment);
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    for (const [key,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  const at = '2026-12-10T12:00:00.000Z';
+  const sessions = new Map([['verified',{user:{id:subject,email_confirmed_at:at}}]]);
+  const target = new Request(`https://web.fixture.invalid/mina-sidor/laddning/ordrar/${reference}`,{
+    headers:{cookie:fixtureSessionCookie+'=verified'},
+  });
+  const {default:Page} = await import('../app/mina-sidor/laddning/[kind]/[reference]/page.tsx');
+  const render = async (termsVersion,termsDocument) => {
+    globalThis.fetch = async (url,options) => {
+      assert.equal(url,`${api}/v1/gridex/charging/orders/${reference}`);
+      assert.equal(options.cache,'no-store');
+      return Response.json({id:reference,accountId,vehicleId:null,plate:null,status:'paid',createdAt:at,
+        agreement:{name:'Laddabonnemang',termsVersion,amountMinor:'37500',currency:'SEK',acceptedAt:at,termsDocument},
+      });
+    };
+    return renderToStaticMarkup(await withBrowserSession(target,sessions,()=>Page({params:Promise.resolve({kind:'ordrar',reference})})));
+  };
+  const productionVersion = 'privat-2026-11-13-v5';
+  const sandboxVersion = 'sandbox-private-2026-11-13-v5';
+  const productionUrl = 'https://ladda.flexexa.com'+productionTermsEvidence.path;
+  const production = await render(productionVersion,productionTermsEvidence);
+  assert.ok(production.includes(productionTermsEvidence.sha256));
+  assert.ok(production.includes('href="'+productionUrl+'"'));
+  const sandbox = await render(sandboxVersion,sandboxTermsEvidence);
+  assert.ok(sandbox.includes(sandboxTermsEvidence.sha256));
+  assert.match(sandbox,/Trafexa Nordic AB \(556855-4884\)/);
+  assert.doesNotMatch(sandbox,/Läs godkända villkor|href="https:\/\/ladda\.flexexa\.com/);
+  for (const invalid of [
+    {...productionTermsEvidence,path:'https://outside.fixture.invalid'+productionTermsEvidence.path},
+    {...productionTermsEvidence,sha256:'f'.repeat(64)},
+    {...productionTermsEvidence,sha256:'not-a-sha256'},
+    sandboxTermsEvidence,
+  ]) {
+    const markup = await render(productionVersion,invalid);
+    assert.match(markup,/Avtalsuppgifter.*Laddabonnemang.*Accepterat av kunden/);
+    assert.doesNotMatch(markup,/Dokumentets SHA-256|outside\.fixture\.invalid/);
+    assert.ok(markup.includes('href="'+productionUrl+'"'));
+  }
+});

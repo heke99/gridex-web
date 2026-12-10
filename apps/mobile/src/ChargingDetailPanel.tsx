@@ -43,7 +43,8 @@ export function ChargingDetailPanel({target, theme, read, back}: {
   const order = target.section === 'laddorder' && value && 'data' in value ? value.data : undefined;
   const agreement = order?.agreement;
   const withdrawal = order?.withdrawal;
-  const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion) : null;
+  const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion,agreement.termsDocument) : null;
+  const termsPdfUrl = termsDocument?.url;
   const openWeb = async () => {
     setWebError(false);
     try { await Linking.openURL(chargingWebUrl(customerWebOrigin ?? 'https://gridex.se', target)); }
@@ -83,12 +84,16 @@ export function ChargingDetailPanel({target, theme, read, back}: {
           <Text style={text}>Bekräftat</Text>
           <Text style={text}>{formatCustomerDateTime(agreement.confirmedAt)}</Text>
         </View>}
-        {termsDocument && <>
-          <View>
-            <Text style={text}>Avtalspart</Text>
-            <Text style={text}>{termsDocument.issuerName} ({termsDocument.registrationNumber})</Text>
-          </View>
-          <Pressable accessibilityRole="link" style={action} onPress={() => void openTerms(termsDocument.url)}>
+        {termsDocument && <View>
+          <Text style={text}>Avtalspart</Text>
+          <Text style={text}>{termsDocument.issuerName} ({termsDocument.registrationNumber})</Text>
+        </View>}
+        {termsDocument?.sha256 && <View>
+          <Text style={text}>Dokumentets SHA-256</Text>
+          <Text selectable style={text}>{termsDocument.sha256}</Text>
+        </View>}
+        {termsPdfUrl && <>
+          <Pressable accessibilityRole="link" style={action} onPress={() => void openTerms(termsPdfUrl)}>
             <Text style={{color:theme.accent}}>Läs godkända villkor (PDF)</Text>
           </Pressable>
           {termsError && <Text accessibilityRole="alert" style={text}>Villkoren kunde inte öppnas.</Text>}
