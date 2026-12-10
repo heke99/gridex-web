@@ -1108,6 +1108,45 @@ test('the charging tab reads its scoped resource and keeps the login for an unli
 
 const chargingOrderAccount = '22222222-2222-4222-8222-222222222222';
 const otherChargingOrderAccount = '33333333-3333-4333-8333-333333333333';
+
+test('only the typed mobile overview error identifies an invalid scoped history cursor', async () => {
+  const subject = '11111111-1111-4111-8111-111111111111';
+  const unmount = await mount(subject,true);
+  try {
+    const query = {account:chargingOrderAccount,cursor:'history_page'};
+    const signal = new AbortController().signal;
+    handler = async (target,init) => {
+      const url = new URL(target);
+      assert.equal(url.pathname,'/api/mobile/customer/charging/overview');
+      assert.deepEqual(Object.fromEntries(url.searchParams),query);
+      assert.equal(init.cache,'no-store');
+      return Response.json({code:'charging_cursor_invalid'},{status:400});
+    };
+    assert.deepEqual(await current.readCharging(query,signal),{error:'invalid_cursor'});
+
+    handler = async () => Response.json({code:'charging_cursor_invalid'},{status:400});
+    assert.deepEqual(await current.readCharging({account:query.account},signal),{error:'unavailable'});
+    assert.deepEqual(await current.readCharging({cursor:query.cursor},signal),{error:'unavailable'});
+    assert.deepEqual(await current.readChargingOrders(query,signal),{error:'unavailable'});
+    handler = async () => Response.json({code:'charging_invalid_query'},{status:400});
+    assert.deepEqual(await current.readCharging(query,signal),{error:'unavailable'});
+    handler = async () => Response.json({code:'charging_cursor_invalid'},{status:503});
+    assert.deepEqual(await current.readCharging(query,signal),{error:'unavailable'});
+
+    const parsing = Promise.withResolvers(), problem = Promise.withResolvers(), cancelled = new AbortController();
+    handler = async () => ({
+      status:400,json:() => { parsing.resolve();return problem.promise; },
+    });
+    const aborted = assert.rejects(current.readCharging(query,cancelled.signal),/Cancelled/);
+    await parsing.promise;
+    cancelled.abort();
+    problem.resolve({code:'charging_cursor_invalid'});
+    await aborted;
+    assert.equal(current.authenticated,true);
+  } finally {
+    await unmount();
+  }
+});
 const chargingOrderId = '44444444-4444-4444-8444-444444444444';
 const chargingOrderPage = (accountId, plate, nextCursor = null) => ({
   accountId,
@@ -1270,6 +1309,60 @@ test('a denied charging account can be left through a fresh default read', async
     await act(async () => received[2].resolve({data:{...activeChargeOverview,accounts:[allowed]}}));
     assert.match(result(),/HIST123/);
     assert.doesNotMatch(result(),/Gamla företaget|GAMMAL123|Du har inte åtkomst/);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test('native overview retries the same scope and starts invalid history on the same account', async () => {
+  const defaultAccount = {id:activeChargeAccount,kind:'personal',name:'Mitt laddkonto'};
+  const company = {id:otherChargingOrderAccount,kind:'business',name:'Företagets laddkonto'};
+  const overview = {
+    ...activeChargeOverview, accounts:[defaultAccount,company], accountId:company.id,
+    vehicles:[{id:activeChargeVehicle,plate:'FLEET123',verified:true}],
+    page:{hasMore:true,nextCursor:'older_history'},
+  };
+  const requests = [];
+  const read = query => new Promise(resolve => requests.push({query,resolve}));
+  const respond = (index,value) => act(async () => requests[index].resolve(value));
+  const rendered = () => JSON.stringify(view.toJSON());
+  const press = label => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node => node.props.accessibilityRole === 'button'
+      && node.findAllByType('Text').some(text => text.props.children === label));
+    assert.ok(button,label);
+    button.props.onPress();
+  });
+  let view;
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel,{
+      theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+      readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,
+    })); });
+    await respond(0,{data:{...activeChargeOverview,accounts:overview.accounts}});
+    await press(company.name);
+    await respond(1,{error:'unavailable'});
+    await press('Försök igen');
+    assert.deepEqual(requests[2].query,{account:company.id});
+    await respond(2,{data:overview});
+    await press('Visa äldre laddningar');
+    const history = {account:company.id,cursor:'older_history'};
+    assert.deepEqual(requests[3].query,history);
+    await respond(3,{error:'unavailable'});
+    assert.match(rendered(),/Laddningen kan inte hämtas just nu/);
+    assert.doesNotMatch(rendered(),/FLEET123|Visa första sidan av laddhistoriken/);
+    await press('Försök igen');
+    assert.deepEqual(requests[4].query,history);
+    assert.doesNotMatch(rendered(),/FLEET123|Laddningen kan inte hämtas just nu/);
+    await respond(4,{error:'invalid_cursor'});
+    assert.match(rendered(),/Laddhistoriken har ändrats.*Visa första sidan av laddhistoriken/);
+    assert.doesNotMatch(rendered(),/Försök igen|FLEET123/);
+    assert.equal(requests.length,5);
+
+    await press('Visa första sidan av laddhistoriken');
+    assert.deepEqual(requests[5].query,{account:company.id});
+    await respond(5,{data:overview});
+    assert.match(rendered(),/FLEET123/);
+    assert.doesNotMatch(rendered(),/Laddhistoriken har ändrats|HIST123/);
   } finally {
     if (view) await act(async () => view.unmount());
   }

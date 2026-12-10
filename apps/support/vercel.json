@@ -18,7 +18,8 @@
       "codex/gridex-web-charging-home-settlement": false,
       "codex/gridex-web-charging-fleet-export-handoff": false,
       "codex/gridex-web-charging-fallback-expiry": false,
-      "codex/gridex-web-charging-account-recovery": false
+      "codex/gridex-web-charging-account-recovery": false,
+      "codex/gridex-web-charging-scoped-history-retry": false
     }
   }
 }
