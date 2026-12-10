@@ -10,7 +10,8 @@
     "deploymentEnabled": {
       "main": false,
       "codex/gridex-web-public-review": false,
-      "codex/gridex-web-partner-campaign": false
+      "codex/gridex-web-partner-campaign": false,
+      "codex/gridex-web-developer-route": false
     }
   },
   "crons": [
