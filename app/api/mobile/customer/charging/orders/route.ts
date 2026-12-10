@@ -6,5 +6,5 @@ export async function GET(request: Request) {
   if (!options?.account) return chargingMobileReply(400,{error:'Ett giltigt laddkonto krävs.'})
   const {account,cursor} = options
 
-  return readMobileCharging(request, (subject, signal) => loadChargingOrders(subject, {account,cursor}, signal))
+  return readMobileCharging(request, (subject, signal, requestId) => loadChargingOrders(subject, {account,cursor}, signal, requestId))
 }

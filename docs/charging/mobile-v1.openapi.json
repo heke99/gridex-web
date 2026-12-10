@@ -15,7 +15,7 @@
         "responses": {
           "200": {
             "description": "Current charging overview. The charging platform provides the vehicle and subscription collections and the cursor for older sessions.",
-            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OverviewResponse" } } }
           },
           "400": { "$ref": "#/components/responses/InvalidInput" },
@@ -37,7 +37,7 @@
         "responses": {
           "200": {
             "description": "A page of customer-facing order summaries. A customer can open the returned UUID with the order detail operation.",
-            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/OrdersResponse" },
@@ -94,7 +94,10 @@
   },
   "components": {
     "securitySchemes": { "gridexSession": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } },
-    "headers": { "Private": { "schema": { "type": "string", "const": "private, no-store" } } },
+    "headers": {
+      "Private": { "schema": { "type": "string", "const": "private, no-store" } },
+      "RequestId": { "description": "Gridex Web issues a new request identifier for each request.", "schema": { "type": "string", "format": "uuid" } }
+    },
     "parameters": {
       "Installation": { "name": "X-Gridex-App", "in": "header", "required": true, "description": "platform/channel/applicationId/version/build/os of the installation", "schema": { "type": "string", "maxLength": 200 } },
       "SelectedAccount": { "name": "account", "in": "query", "description": "Select an already eligible charging account.", "schema": { "$ref": "#/components/schemas/Id" } },
@@ -105,21 +108,21 @@
     "responses": {
       "OrderDetail": {
         "description": "One scoped charging order.",
-        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderDetailResponse" } } }
       },
       "SessionDetail": {
         "description": "One scoped charging session.",
-        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionDetailResponse" } } }
       },
-      "InvalidInput": { "description": "Invalid request parameters or an invalid order cursor (charging_cursor_invalid).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-      "Unauthenticated": { "description": "Missing, expired or unconfirmed Gridex customer session.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-      "AccessDenied": { "description": "Current scope, link, membership or product access is denied (charging_access_denied).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-      "NotFound": { "description": "Build or feature unavailable, or detail reference unavailable (charging_item_not_found).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-      "LinkRequired": { "description": "The customer needs to link an existing charging account (charging_link_required).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-      "UpdateRequired": { "description": "Mobile release policy requires an app update (app_update_required).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateRequired" } } } },
-      "Unavailable": { "description": "Auth, charging API or mobile release configuration is temporarily unavailable (charging_unavailable or app_config_unavailable).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+      "InvalidInput": { "description": "Invalid request parameters or an invalid order cursor (charging_cursor_invalid).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unauthenticated": { "description": "Missing, expired or unconfirmed Gridex customer session.", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "AccessDenied": { "description": "Current scope, link, membership or product access is denied (charging_access_denied).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "Build or feature unavailable, or detail reference unavailable (charging_item_not_found).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "LinkRequired": { "description": "The customer needs to link an existing charging account (charging_link_required).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "UpdateRequired": { "description": "Mobile release policy requires an app update (app_update_required).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateRequired" } } } },
+      "Unavailable": { "description": "Auth, charging API or mobile release configuration is temporarily unavailable (charging_unavailable or app_config_unavailable).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
     },
     "schemas": {
       "Id": { "type": "string", "format": "uuid" },

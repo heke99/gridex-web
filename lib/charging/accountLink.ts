@@ -1,5 +1,5 @@
 import type { ChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { isChargingCursor, isChargingOverviewId, parseChargingOverview, chargingDetailResource, parseChargingDetail, parseChargingOrders, type ChargingOverview, type ChargingOrders } from '@/packages/mobile-foundation/src/chargingOverview'
 
 export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
@@ -54,7 +54,11 @@ export function bindChargingLinkSession(subject: string, claims: Record<string, 
   return createHmac('sha256',key).update(JSON.stringify(['Gridex charging link v1',issuer,subject,claims.session_id])).digest('hex')
 }
 
-export async function callChargingService(subject: string, op: Operation, target: string, body?: object, signal?: AbortSignal) {
+const traceIdentifier = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+
+export async function callChargingService(subject: string, op: Operation, target: string, body?: object, signal?: AbortSignal, requestId = randomUUID()) {
+  let chargingRequestId: string | null = null
+  let status: number | null = null
   try {
     const {issuer,api,key,kid} = settings()
     if (!isChargingId(subject)) throw new Error('Invalid Gridex subject')
@@ -74,6 +78,9 @@ export async function callChargingService(subject: string, op: Operation, target
       headers: {authorization:'Bearer ' + assertion, ...(body ? {'content-type':'application/json'} : {})},
       ...(body ? {body:bytes} : {}),
     })
+    status = response.status
+    const upstreamId = response.headers.get('x-request-id')
+    if (upstreamId && traceIdentifier.test(upstreamId)) chargingRequestId = upstreamId
     if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
     if (response.status === 400 && target.startsWith(chargingOrdersPath + '?')) {
       const body = await response.json().catch(() => null)
@@ -92,6 +99,8 @@ export async function callChargingService(subject: string, op: Operation, target
   } catch (error) {
     if (error instanceof ChargingServiceError) throw error
     throw new ChargingServiceError(503, 'charging_unavailable')
+  } finally {
+    console.info(JSON.stringify({event:'gridex_charging_upstream', requestId, chargingRequestId, operation:op, status}))
   }
 }
 
@@ -102,12 +111,12 @@ export function chargingOptions(query: URLSearchParams) {
   return {account:query.get('account')?.toLowerCase() ?? null,cursor:query.get('cursor')}
 }
 
-export async function loadChargingOverview(subject: string, options: NonNullable<ReturnType<typeof chargingOptions>>, signal?: AbortSignal): Promise<ChargingOverview> {
+export async function loadChargingOverview(subject: string, options: NonNullable<ReturnType<typeof chargingOptions>>, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>): Promise<ChargingOverview> {
   const query = new URLSearchParams()
   if (options.account) query.set('account',options.account)
   if (options.cursor) query.set('cursor',options.cursor)
   const target = chargingOverviewPath + (query.size > 0 ? '?' + query.toString() : '')
-  const payload = await callChargingService(subject,'charging.read',target,undefined,signal)
+  const payload = await callChargingService(subject,'charging.read',target,undefined,signal,requestId)
   try {
     return parseChargingOverview(payload,options.account)
   } catch {
@@ -115,10 +124,10 @@ export async function loadChargingOverview(subject: string, options: NonNullable
   }
 }
 
-export async function loadChargingOrders(subject: string, options: {account: string; cursor: string | null}, signal?: AbortSignal): Promise<ChargingOrders> {
+export async function loadChargingOrders(subject: string, options: {account: string; cursor: string | null}, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>): Promise<ChargingOrders> {
   const query = new URLSearchParams({account:options.account})
   if (options.cursor) query.set('cursor', options.cursor)
-  const payload = await callChargingService(subject, 'charging.read', chargingOrdersPath + '?' + query.toString(), undefined, signal)
+  const payload = await callChargingService(subject, 'charging.read', chargingOrdersPath + '?' + query.toString(), undefined, signal, requestId)
   try {
     return parseChargingOrders(payload, options.account)
   } catch {
@@ -126,8 +135,8 @@ export async function loadChargingOrders(subject: string, options: {account: str
   }
 }
 
-export async function loadChargingDetail(subject: string, target: ChargingAppTarget, signal?: AbortSignal) {
-  const payload = await callChargingService(subject, 'charging.read', '/v1/gridex/' + chargingDetailResource(target), undefined, signal)
+export async function loadChargingDetail(subject: string, target: ChargingAppTarget, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>) {
+  const payload = await callChargingService(subject, 'charging.read', '/v1/gridex/' + chargingDetailResource(target), undefined, signal, requestId)
   try {
     return parseChargingDetail(payload, target)
   } catch {

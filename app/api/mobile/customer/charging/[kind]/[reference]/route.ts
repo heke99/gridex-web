@@ -8,5 +8,5 @@ export async function GET(request: Request, {params}: {params:Promise<{kind:stri
   const target = customerAppTarget(section, reference)
   if (!target || !isChargingAppTarget(target)) return chargingMobileReply(404,{code:'charging_item_not_found'})
   if (new URL(request.url).search) return chargingMobileReply(400,{error:'Otillåtna parametrar.'})
-  return readMobileCharging(request,(subject,signal) => loadChargingDetail(subject,target,signal))
+  return readMobileCharging(request,(subject,signal,requestId) => loadChargingDetail(subject,target,signal,requestId))
 }

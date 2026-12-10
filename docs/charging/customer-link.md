@@ -8,6 +8,10 @@ Appfliken **Laddning** hämtar samma privata uppgifter från `/api/mobile/custom
 
 **Visa beställningar** hämtar högst 25 laddordrar åt gången för det valda laddkontot. Ägare och ekonomibehöriga kan öppna den befintliga orderdetaljen från datumet i listan. Sidmarkören hör till samma konto och orderhistorik. Kontolänk, medlemsroll och produktåtkomst verifieras på nytt vid varje sida och när en order öppnas. [Kundappens laddkontrakt](mobile-v1.openapi.json) · [Laddplattformens orderhistorik](https://github.com/heke99/charging-subscription/pull/126)
 
+## Spårbarhet
+
+Svaren från kundappens ladd-API innehåller ett `X-Request-ID` som Gridex Web skapar. Logghändelsen `gridex_charging_upstream` innehåller det ID:t och, när laddplattformen har lämnat ett giltigt `X-Request-ID`, motsvarande `chargingRequestId`. Sök efter det senare ID:t i laddplattformens `gridex_charging_request`. Båda loggposterna innehåller fast operationsnamn och HTTP-status. Loggfälten är avgränsade till tekniska ID:n, operation och status. När inget svar nådde Gridex Web är laddplattformens ID och HTTP-status tomma. [Kundappens laddkontrakt](mobile-v1.openapi.json)
+
 ## Isolerad pilot
 
 1. Använd en separat kundwebb, laddportal och ladddatabas i sandbox. Kör laddplattformens migration `166-gridex-customer-link.sql` före API och underhållsjobb. Ge ladd-API:t Gridex Auth-utfärdaren och ett nyckel-ID med en separat slumpad 256-bitars tjänstenyckel för miljön. Nyckeln hanteras server-till-server. Ange Gridex webb-origin i laddportalens `VITE_GRIDEX_CHARGING_RETURN_ORIGIN`.

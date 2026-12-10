@@ -10,7 +10,8 @@
     "deploymentEnabled": {
       "main": false,
       "codex/gridex-web-charging-review": false,
-      "codex/gridex-web-charging-order-history": false
+      "codex/gridex-web-charging-order-history": false,
+      "codex/gridex-web-charging-request-trace": false
     }
   },
   "crons": [
