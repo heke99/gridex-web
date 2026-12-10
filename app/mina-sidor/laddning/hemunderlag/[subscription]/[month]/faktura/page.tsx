@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
-import { ChargingServiceError, chargingLinkEnabled, loadChargingHomeInvoice } from '@/lib/charging/accountLink'
+import { ChargingServiceError, chargingInvoiceStatusLabels, chargingLinkEnabled, loadChargingHomeInvoice } from '@/lib/charging/accountLink'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { isChargingMonth, isChargingOverviewId } from '@/packages/mobile-foundation/src/chargingOverview'
 
@@ -11,8 +11,6 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
   referrer: 'no-referrer',
 }
-
-const invoiceStatuses = { open: 'Öppen', paid: 'Betald', uncollectible: 'Bedömd som ej indrivningsbar' }
 
 export default async function ChargingHomeInvoicePage({ params, searchParams }: {
   params: Promise<{ subscription: string; month: string }>
@@ -50,7 +48,7 @@ export default async function ChargingHomeInvoicePage({ params, searchParams }: 
             <div><dt>Utställare</dt><dd>{invoice.issuer}</dd></div>
             <div><dt>Avräkningsperiod</dt><dd><time dateTime={month}>{month}</time></dd></div>
             <div><dt>Fakturanummer</dt><dd>{invoice.invoiceNumber}</dd></div>
-            <div><dt>Status</dt><dd>{invoiceStatuses[invoice.status]}</dd></div>
+            <div><dt>Status</dt><dd>{chargingInvoiceStatusLabels[invoice.status]}</dd></div>
           </dl>
           <a href={invoice.pdfUrl} referrerPolicy="no-referrer"
             className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"

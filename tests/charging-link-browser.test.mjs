@@ -42,17 +42,19 @@ async function chargingSsr(t) {
   const { default: ts } = await import('typescript');
   const { renderToReadableStream } = await import('react-dom/server');
   const routes = new URL('../app/mina-sidor/laddning/', import.meta.url).href;
+  const invoices = new URL('../app/dashboard/invoices/page.tsx', import.meta.url).href;
+  const matches = url => url === invoices || url?.startsWith(routes);
   const sessionFixture = new URL('./fixtures/gridex-link-browser-session.mjs', import.meta.url).href;
   const hooks = registerHooks({
     resolve(specifier, context, next) {
-      if (context.parentURL?.startsWith(routes)) {
+      if (matches(context.parentURL)) {
         if (specifier === '@/lib/customerPortal/service') return { url:sessionFixture, shortCircuit:true };
         if (specifier === 'next/link' || specifier === 'next/navigation') return next(specifier + '.js', context);
       }
       return next(specifier, context);
     },
     load(url, context, next) {
-      if (!url.startsWith(routes) || !url.endsWith('.tsx')) return next(url, context);
+      if (!matches(url) || !url.endsWith('.tsx')) return next(url, context);
       const { outputText } = ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
         compilerOptions: { jsx:ts.JsxEmit.ReactJSX, target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.ESNext },
       });
@@ -79,6 +81,94 @@ async function loadFleetPages(t) {
     return new Response(stream, { headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'private, no-store' } });
   };
 }
+
+test('one customer invoice list shows each issuer and keeps both pagination scopes', async t => {
+  const renderToReadableStream = await chargingSsr(t);
+  const { default: Page } = await import('../app/dashboard/invoices/page.tsx');
+  const key = randomBytes(32);
+  const subject = randomUUID();
+  const account = randomUUID();
+  const subscription = randomUUID();
+  const sessionId = randomUUID();
+  const month = '2026-10';
+  const nextChargingCursor = month+'.'+subscription;
+  const environment = {
+    NEXT_PUBLIC_SUPABASE_URL:authOrigin,GRIDEX_CHARGING_LINK_ENABLED:'true',GRIDEX_CHARGING_API_ORIGIN:chargeOrigin,
+    GRIDEX_CHARGING_SERVICE_KEY:key.toString('base64url'),GRIDEX_CHARGING_SERVICE_KEY_ID:'fixture',
+  };
+  const previous = Object.fromEntries(Object.keys(environment).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,environment);
+  t.after(() => {
+    for (const [name,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]; else process.env[name]=value;
+    }
+  });
+  let electricityUnavailable = false;
+  const visitedElectricityCursors = [];
+  const session = {
+    user:{id:subject,email_confirmed_at:createdAt},
+    customerResource(resource,reference,cursor) {
+      assert.equal(resource,'invoices');
+      assert.equal(reference,undefined);
+      visitedElectricityCursors.push(cursor);
+      if (electricityUnavailable) throw new Error('Electricity fixture unavailable');
+      return {data:[{id:'electricity-reference',invoice_reference:'electricity-reference',invoice_number:'EL-01',
+        invoice_period_start:'2026-11-01',invoice_period_end:'2026-11-30',status:'paid',
+        total_amount:1200,vat_amount:240,currency_code:'SEK'}],page:{nextCursor:'electric-next'}};
+    },
+  };
+  const sessions = new Map([[sessionId,session]]);
+  const request = new Request('https://web.fixture.invalid/dashboard/invoices',{
+    headers:{cookie:fixtureSessionCookie+'='+sessionId},
+  });
+  let outcome = {status:200,body:{accountId:account,nextCursor:nextChargingCursor,items:[
+    {subscriptionId:subscription,month,issuer:'Trafexa Nordic AB',invoiceNumber:'LADD-10',status:'paid',pdfUrl:'https://pay.stripe.com/not-for-list'},
+  ]}};
+  const requests = [];
+  t.mock.method(globalThis,'fetch',(input,options) => {
+    const url = new URL(input);
+    requests.push({url,headers:options.headers,cache:options.cache});
+    return Response.json(outcome.body,{status:outcome.status});
+  });
+  const render = search => withBrowserSession(request,sessions,async () => {
+    const tree = await Page({searchParams:Promise.resolve(search)});
+    const stream = await renderToReadableStream(tree);
+    await stream.allReady;
+    return new Response(stream).text();
+  });
+  const combined = await render({cursor:'electric-current'});
+  assert.match(combined,/<ul[^>]*>.*EL-01.*Gridex El AB.*LADD-10.*Trafexa Nordic AB.*<\/ul>/s);
+  assert.match(combined,/2026-11-01.*2026-11-30.*oktober 2026/s);
+  assert.ok(combined.includes('href="/dashboard/invoices/electricity-reference"'));
+  assert.ok(combined.includes(`href="/mina-sidor/laddning/hemunderlag/${subscription}/${month}/faktura?account=${account}"`));
+  const older = combined.match(/href="([^"]+)"[^>]*>Visa fler laddfakturor/)?.[1]?.replaceAll('&amp;','&');
+  const olderSearch = Object.fromEntries(new URL(older,'https://web.fixture.invalid').searchParams);
+  assert.deepEqual(olderSearch,{cursor:'electric-current',chargingAccount:account,chargingCursor:nextChargingCursor});
+  assert.doesNotMatch(combined,/pay\.stripe\.com/);
+
+  outcome = {status:200,body:{accountId:account,nextCursor:null,items:[]}};
+  const olderPage = await render(olderSearch);
+  assert.match(olderPage,/Första laddfakturasidan/);
+  assert.equal(visitedElectricityCursors.at(-1),'electric-current');
+  const signed = requests.at(-1);
+  const [header,claims,signature] = signed.headers.authorization.slice('Bearer '.length).split('.');
+  assert.equal(signed.url.origin,chargeOrigin);
+  assert.equal(signed.cache,'no-store');
+  assert.equal(createHmac('sha256',key).update(header+'.'+claims).digest('base64url'),signature);
+  assert.equal(JSON.parse(Buffer.from(claims,'base64url')).sub,subject);
+  assert.equal(JSON.parse(Buffer.from(claims,'base64url')).target,
+    '/v1/gridex/charging/invoices?'+new URLSearchParams({account,cursor:nextChargingCursor}));
+  assert.match(olderPage,new RegExp('cursor=electric-next&amp;chargingAccount='+account+'&amp;chargingCursor='));
+  outcome = {status:403,body:{error:'charging_access_denied'}};
+  assert.match(await render(olderSearch),/EL-01.*Laddfakturorna kan inte visas/s);
+  outcome = {status:409,body:{error:'charging_link_required'}};
+  assert.match(await render({}),/EL-01.*Koppla ditt laddkonto/s);
+  outcome = {status:200,body:{accountId:account,nextCursor:null,items:[
+    {subscriptionId:subscription,month,issuer:'Trafexa Nordic AB',invoiceNumber:'LADD-10',status:'paid'},
+  ]}};
+  electricityUnavailable = true;
+  assert.match(await render({}),/LADD-10.*Elfakturorna kan inte hämtas just nu/s);
+});
 
 test('home invoice SSR shows a PDF only from the verified signed account and period response', async t => {
   const renderToReadableStream = await chargingSsr(t);
