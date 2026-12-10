@@ -3,6 +3,7 @@ import type { ChargingAppTarget } from './customerAppLink'
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export const isChargingOverviewId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value)
 export const isChargingCursor = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(value)
+export const isChargingFleetMonth = (value: unknown): value is string => typeof value === 'string' && /^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(value)
 
 const activeChargingStatuses = ['pending','uncertain','charging','stopping'] as const
 const chargingSessionStatuses = [...activeChargingStatuses,'completed','failed']
@@ -21,13 +22,37 @@ type ActiveChargingSession = {
 }
 
 export type ChargingOverview = {
-  accounts: {id:string; kind:string; name:string}[]
+  accounts: {id:string; kind:string; name:string; canReadRoamingCostPeriods?:boolean}[]
   accountId: string
-  vehicles: {id:string; plate:string; verified:boolean}[]
+  vehicles: ChargingVehicle[]
+  vehiclesHasMore?: boolean
   subscriptions: {id:string; vehicleId:string; contract:string; billing:string; endsAt:string}[]
   sessions: {id:string; vehicleId:string; status:string; createdAt:string; energyWh:number|null}[]
   activeSessions?: {items:ActiveChargingSession[]; hasMore:boolean}
   page: { hasMore:boolean; nextCursor:string|null }
+}
+
+type ChargingVehicle = {id:string; plate:string; verified:boolean}
+
+export type ChargingVehicles = {
+  accountId: string
+  items: ChargingVehicle[]
+  nextCursor: string | null
+}
+
+type ChargingFleetCostPeriod = {
+  month: string
+  closedAt: string
+  documentCount: string
+  publicEnergyWh: string
+  publicCostExcludingVatMinor: string
+  currency: 'SEK'
+}
+
+export type ChargingFleetCosts = {
+  accountId: string
+  items: ChargingFleetCostPeriod[]
+  nextCursor: string | null
 }
 
 function record(value: unknown): Record<string,unknown> {
@@ -60,6 +85,36 @@ function date(value: unknown) {
   return text
 }
 
+function parseVehicle(row: Record<string,unknown>): ChargingVehicle {
+  return {id:id(row.id),plate:string(row.plate),verified:boolean(row.verified)}
+}
+
+function decimalInteger(value: unknown, signed = false): string {
+  const pattern = signed ? /^(?:0|-?[1-9][0-9]*)$/ : /^(?:0|[1-9][0-9]*)$/
+  if (typeof value !== 'string' || !pattern.test(value)) throw new Error('Invalid charging aggregate')
+  return value
+}
+
+function formatFleetQuantity(value: string, scale: number, retainZeros: boolean) {
+  const negative = value.startsWith('-')
+  const digits = (negative ? value.slice(1) : value).padStart(scale + 1, '0')
+  const wholeDigits = digits.slice(0, -scale)
+  const firstGroupLength = wholeDigits.length % 3 || 3
+  const remainingGroups = wholeDigits.slice(firstGroupLength).match(/[0-9]{3}/g) ?? []
+  const whole = [wholeDigits.slice(0, firstGroupLength), ...remainingGroups].join('\u00a0')
+  const fractionalDigits = digits.slice(-scale)
+  const fraction = retainZeros ? fractionalDigits : fractionalDigits.replace(/0+$/, '')
+  return `${negative ? '−' : ''}${whole}${fraction ? ',' + fraction : ''}`
+}
+
+export function formatChargingFleetAmount(minor: string) {
+  return `${formatFleetQuantity(minor, 2, true)}\u00a0kr`
+}
+
+export function formatChargingFleetEnergy(wh: string) {
+  return `${formatFleetQuantity(wh, 3, false)}\u00a0kWh`
+}
+
 function parsePage(value: unknown): ChargingOverview['page'] {
   const page = record(value)
   if (page.hasMore === true && isChargingCursor(page.nextCursor)) return {hasMore:true,nextCursor:page.nextCursor}
@@ -86,14 +141,18 @@ function parseActiveSessions(value: unknown): NonNullable<ChargingOverview['acti
 
 export function parseChargingOverview(payload: unknown, requestedAccount?: string | null): ChargingOverview {
   const result = record(payload)
-  const accounts = rows(result.accounts,row => ({id:id(row.id),kind:member(row.kind,['personal','business']),name:string(row.name)}))
+  const accounts = rows(result.accounts,row => ({
+    id:id(row.id),kind:member(row.kind,['personal','business']),name:string(row.name),
+    ...(row.canReadRoamingCostPeriods === undefined ? {} : {canReadRoamingCostPeriods:boolean(row.canReadRoamingCostPeriods)}),
+  }))
   const accountId = id(result.accountId)
   if (!accounts.some(account => account.id === accountId) || (requestedAccount && requestedAccount !== accountId)) {
     throw new Error('Invalid charging account')
   }
   return {
     accounts,accountId,
-    vehicles: rows(result.vehicles,row => ({id:id(row.id),plate:string(row.plate),verified:boolean(row.verified)})),
+    vehicles: rows(result.vehicles,parseVehicle),
+    ...(result.vehiclesHasMore === undefined ? {} : {vehiclesHasMore:boolean(result.vehiclesHasMore)}),
     subscriptions: rows(result.subscriptions,row => ({
       id:id(row.id),vehicleId:id(row.vehicleId),contract:member(row.contract,['pending','active','ended']),billing:member(row.billing,['pending','paid','past_due','blocked']),endsAt:date(row.endsAt),
     })),
@@ -122,6 +181,39 @@ export type ChargingOrders = {
   accountId: string
   orders: ChargingOrder[]
   page: ChargingOverview['page']
+}
+
+export function parseChargingVehicles(payload: unknown, requestedAccount: string): ChargingVehicles {
+  const result = record(payload)
+  const accountId = id(result.accountId)
+  if (accountId !== requestedAccount) throw new Error('Invalid charging vehicle account')
+  if (!Array.isArray(result.items) || result.items.length > 25) throw new Error('Invalid charging vehicle page')
+  const items = rows(result.items,parseVehicle)
+  const nextCursor = result.nextCursor
+  if (new Set(items.map(item => item.id)).size !== items.length ||
+    (nextCursor !== null && (!isChargingCursor(nextCursor) || items.length !== 25))) throw new Error('Invalid charging vehicle page')
+  return {accountId,items,nextCursor}
+}
+
+export function parseChargingFleetCosts(payload: unknown, requestedAccount: string): ChargingFleetCosts {
+  const result = record(payload)
+  const accountId = id(result.accountId)
+  if (accountId !== requestedAccount) throw new Error('Invalid charging fleet cost account')
+  if (!Array.isArray(result.items) || result.items.length > 25) throw new Error('Invalid charging fleet cost page')
+  const items = rows<ChargingFleetCostPeriod>(result.items,row => {
+    if (!isChargingFleetMonth(row.month) || row.currency !== 'SEK') throw new Error('Invalid charging fleet cost period')
+    return {
+      month:row.month,closedAt:date(row.closedAt),currency:row.currency,
+      documentCount:decimalInteger(row.documentCount),publicEnergyWh:decimalInteger(row.publicEnergyWh),
+      publicCostExcludingVatMinor:decimalInteger(row.publicCostExcludingVatMinor,true),
+    }
+  })
+  const nextCursor = result.nextCursor
+  if (items.some((item,index) => index > 0 && items[index - 1].month <= item.month) ||
+    (nextCursor !== null && (!isChargingFleetMonth(nextCursor) || items.length !== 25 || nextCursor !== items.at(-1)?.month))) {
+    throw new Error('Invalid charging fleet cost page')
+  }
+  return {accountId,items,nextCursor}
 }
 
 export function parseChargingOrders(payload: unknown, requestedAccount: string): ChargingOrders {

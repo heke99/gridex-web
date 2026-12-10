@@ -1,7 +1,9 @@
-import { chargingDetailResource, parseChargingDetail, parseChargingOrders, parseChargingOverview } from '../../../packages/mobile-foundation/src/chargingOverview';
+import { chargingDetailResource, parseChargingDetail, parseChargingFleetCosts, parseChargingOrders, parseChargingOverview,
+  parseChargingVehicles } from '../../../packages/mobile-foundation/src/chargingOverview';
 import type { ChargingRead, ChargingReadError } from './ChargingPanel';
 import type { ChargingDetailRead } from './ChargingDetailPanel';
 import type { ChargingOrdersRead } from './ChargingOrdersPanel';
+import type { ChargingFleetCostsRead, ChargingVehiclesRead } from './ChargingFleetPanels';
 import { DAILY_CONSUMPTION_MEDIA_TYPE } from '../../../packages/customer-backend/consumption.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -833,6 +835,16 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     return 'data' in result ? {data:parseChargingOrders(result.data, query.account)} : result;
   }, [readPrivateCharging]);
 
+  const readChargingVehicles = useCallback<ChargingVehiclesRead>(async (query, signal) => {
+    const result = await readPrivateCharging('charging/vehicles', query, signal);
+    return 'data' in result ? {data:parseChargingVehicles(result.data, query.account)} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingFleetCosts = useCallback<ChargingFleetCostsRead>(async (query, signal) => {
+    const result = await readPrivateCharging('charging/roaming-cost-periods', query, signal);
+    return 'data' in result ? {data:parseChargingFleetCosts(result.data, query.account)} : result;
+  }, [readPrivateCharging]);
+
   const readChargingDetail = useCallback<ChargingDetailRead>(async (target, signal) => {
     const result = await readPrivateCharging(chargingDetailResource(target), {}, signal);
     return 'data' in result ? {data:parseChargingDetail(result.data, target)} : result;
@@ -854,5 +866,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingVehicles, readChargingFleetCosts, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

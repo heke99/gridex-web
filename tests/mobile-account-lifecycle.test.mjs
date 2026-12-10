@@ -1228,6 +1228,7 @@ const activeChargeOverview = {
   sessions: [], page: { hasMore: false, nextCursor: null },
 };
 const noOrderRead = async () => assert.fail('Opening the charging overview must leave order history lazy');
+const noFleetRead = async () => assert.fail('The charging overview must leave fleet reads lazy');
 
 test('native current charging uses the independent account-scoped list and preserves the history cursor on refresh', async () => {
   const statuses = ['pending', 'uncertain', 'charging', 'stopping'];
@@ -1256,7 +1257,8 @@ test('native current charging uses the independent account-scoped list and prese
   });
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
-      theme: gridexBrand.theme, read, readOrders: noOrderRead, openSession: id => opened.push(id),
+      theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: noFleetRead, readFleetCosts: noFleetRead,
+      openSession: id => opened.push(id),
     })); });
     const initial = rendered();
     assert.match(initial, /Aktuell laddning.*ACTIVE0.*Start begärd.*ACTIVE1.*Status kontrolleras.*ACTIVE2.*Pågår.*ACTIVE3.*Stopp begärt.*Fler aktuella laddningar finns/);
@@ -1281,10 +1283,113 @@ test('native charging history keeps the existing view when an older server omits
     id: activeChargeId(1), vehicleId: activeChargeVehicle, status: 'charging', createdAt: activeChargeDate, energyWh: null,
   }] } });
   try {
-    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, { theme: gridexBrand.theme, read, readOrders: noOrderRead })); });
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
+      theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: noFleetRead, readFleetCosts: noFleetRead,
+    })); });
     const rendered = JSON.stringify(view.toJSON());
     assert.match(rendered, /Laddhistorik.*HIST123.*Pågår/);
-    assert.doesNotMatch(rendered, /Aktuell laddning|Uppdatera laddning/);
+    assert.doesNotMatch(rendered, /Aktuell laddning|Uppdatera laddning|Visa alla bilar|Visa flottkostnader/);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+const fleetCostFixture = month => ({
+  month, closedAt: '2026-12-10T12:00:00.000Z', documentCount: '9007199254740993',
+  publicEnergyWh: '1234', publicCostExcludingVatMinor: '-9007199254740993', currency: 'SEK',
+});
+
+test('native fleet requests scope pagination to the selected charging account and reject mismatched results', async () => {
+  const subject = '11111111-1111-4111-8111-111111111111';
+  const unmount = await mount(subject, true);
+  try {
+    const calls = [];
+    const vehicles = { accountId: chargingOrderAccount, items: [{ id: activeChargeVehicle, plate: 'OWN123', verified: true }], nextCursor: null };
+    const fleetCosts = { accountId: chargingOrderAccount, items: [fleetCostFixture('2026-11')], nextCursor: null };
+    handler = async (target, init) => {
+      const url = new URL(target);
+      calls.push([url.pathname, Object.fromEntries(url.searchParams)]);
+      assert.equal(new Headers(init.headers).get('authorization'), 'Bearer remembered-token');
+      assert.equal(init.cache, 'no-store');
+      return Response.json({ data: { charging: url.pathname.endsWith('/vehicles') ? vehicles : fleetCosts } });
+    };
+    const account = chargingOrderAccount;
+    const signal = new AbortController().signal;
+    assert.deepEqual(await current.readChargingVehicles({ account, cursor: 'older_vehicles' }, signal), { data: vehicles });
+    assert.deepEqual(await current.readChargingFleetCosts({ account, cursor: '2026-12' }, signal), { data: fleetCosts });
+    assert.deepEqual(calls, [
+      ['/api/mobile/customer/charging/vehicles', { account, cursor: 'older_vehicles' }],
+      ['/api/mobile/customer/charging/roaming-cost-periods', { account, cursor: '2026-12' }],
+    ]);
+    handler = async () => Response.json({ data: { charging: { ...fleetCosts, accountId: otherChargingOrderAccount } } });
+    await assert.rejects(current.readChargingFleetCosts({ account }, signal), /Invalid charging fleet cost account/);
+    handler = async () => Response.json({ code: 'charging_access_denied' }, { status: 403 });
+    assert.deepEqual(await current.readChargingFleetCosts({ account }, signal), { error: 'denied' });
+    assert.equal(current.authenticated, true);
+  } finally {
+    await unmount();
+  }
+});
+
+test('native charging fleet paging keeps vehicle and cost views separate and retires account data on permission changes', async () => {
+  const a = chargingOrderAccount, b = otherChargingOrderAccount;
+  const accounts = [
+    { id: a, kind: 'business', name: 'Företag A', canReadRoamingCostPeriods: true },
+    { id: b, kind: 'business', name: 'Företag B', canReadRoamingCostPeriods: false },
+  ];
+  const read = async ({ account = a }) => ({ data: {
+    ...activeChargeOverview, accounts, accountId: account, vehiclesHasMore: true,
+    vehicles: [{ id: activeChargeVehicle, plate: account === a ? 'PREVIEWA' : 'PREVIEWB', verified: false }],
+  } });
+  const vehicles = [], costs = [];
+  const pending = calls => (query, signal) => new Promise(resolve => calls.push({ query, signal, resolve }));
+  let view;
+  const rendered = () => view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
+  const press = pattern => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node =>
+      node.findAllByType('Text').some(text => pattern.test(String(text.props.children))));
+    assert.ok(button, String(pattern));
+    button.props.onPress();
+  });
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
+      theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: pending(vehicles), readFleetCosts: pending(costs),
+    })); });
+    assert.deepEqual([vehicles.length, costs.length], [0, 0]);
+    assert.match(rendered(), /PREVIEWA.*Väntar på verifiering/);
+
+    await press(/^Visa alla bilar$/);
+    assert.deepEqual(vehicles[0].query, { account: a });
+    await act(async () => vehicles[0].resolve({ data: { accountId: a, items: Array.from({ length: 25 }, (_, index) => ({
+      id: activeChargeId(index), plate: `OWN${index}`, verified: true,
+    })), nextCursor: 'more_vehicles' } }));
+    assert.match(rendered(), /OWN0.*Verifierad.*OWN24.*Visa fler bilar/);
+    assert.doesNotMatch(rendered(), /PREVIEWA/);
+
+    await press(/^Visa flottkostnader$/);
+    assert.deepEqual(costs[0].query, { account: a });
+    const periods = Array.from({ length: 25 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 10 - index, 1));
+      return fleetCostFixture(date.toISOString().slice(0, 7));
+    });
+    await act(async () => costs[0].resolve({ data: { accountId: a, items: periods, nextCursor: periods.at(-1).month } }));
+    assert.match(rendered(), /Avslutade perioder för publik laddning.*2026-11.*9007199254740993 underlag.*−90\s071\s992\s547\s409,93\skr exkl\. moms.*1,234\skWh/);
+    await press(/^Visa äldre perioder$/);
+    assert.deepEqual(costs[1].query, { account: a, cursor: periods.at(-1).month });
+    await act(async () => costs[1].resolve({ error: 'denied' }));
+    assert.match(rendered(), /Du har inte åtkomst/);
+    assert.doesNotMatch(rendered(), /9007199254740993|2026-11/);
+
+    await press(/^Visa fler bilar$/);
+    assert.deepEqual(vehicles[1].query, { account: a, cursor: 'more_vehicles' });
+    await press(/^Företag B$/);
+    assert.equal(vehicles[1].signal.aborted, true);
+    await act(async () => vehicles[1].resolve({ data: { accountId: a, items: [{
+      id: activeChargeVehicle, plate: 'STALEA', verified: true,
+    }], nextCursor: null } }));
+    assert.match(rendered(), /PREVIEWB.*Visa alla bilar/);
+    assert.doesNotMatch(rendered(), /OWN0|STALEA|Visa flottkostnader/);
+    assert.equal(costs.length, 2);
   } finally {
     if (view) await act(async () => view.unmount());
   }

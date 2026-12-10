@@ -5,6 +5,7 @@ import { chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSessi
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
 import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPanel';
+import { ChargingFleetCostsPanel, ChargingVehiclesPanel, type ChargingFleetCostsRead, type ChargingVehiclesRead } from './ChargingFleetPanels';
 import { chargingWebUrl } from './customerEndpoint';
 
 export type ChargingReadError = 'link' | 'denied' | 'unavailable';
@@ -13,8 +14,9 @@ export type ChargingRead = (query: {account?:string; cursor?:string}, signal:Abo
 
 const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 });
 
-export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
+export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,openSession,openOrder}: {
   theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
+  readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead;
   openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
@@ -62,6 +64,7 @@ export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
 
   const overview = value.data;
   const plates = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]));
+  const account = overview.accounts.find(item => item.id === overview.accountId);
   const active = overview.activeSessions;
   const activeIds = new Set(active?.items.map(session => session.id));
   const history = active ? overview.sessions.filter(session => !isActiveChargingSession(session.status) && !activeIds.has(session.id)) : overview.sessions;
@@ -78,15 +81,13 @@ export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
   return <View style={{gap:12}}>
     {overview.accounts.length > 1 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={text}>Laddkonton</Text>
-      {overview.accounts.map(account => <Pressable key={account.id} accessibilityRole="button" style={action}
-        accessibilityState={{selected:account.id === overview.accountId}} onPress={() => setSelection({account:account.id})}>
-        <Text style={{color:account.id === overview.accountId ? theme.accent : theme.text}}>{account.name}</Text>
+      {overview.accounts.map(item => <Pressable key={item.id} accessibilityRole="button" style={action}
+        accessibilityState={{selected:item.id === overview.accountId}} onPress={() => setSelection({account:item.id})}>
+        <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
       </Pressable>)}
     </View>}
-    <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Bilar</Text>
-    {overview.vehicles.length ? overview.vehicles.map(vehicle => <Text style={text} key={vehicle.id}>
-      {vehicle.plate} · {vehicle.verified ? 'Verifierad' : 'Väntar på verifiering'}
-    </Text>) : <Text style={text}>Inga bilar på kontot.</Text>}
+    <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
+      hasMore={overview.vehiclesHasMore} read={readVehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>
     {overview.subscriptions.length ? overview.subscriptions.map(subscription => <Text style={text} key={subscription.id}>
       {plates.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)} · till {formatCustomerDate(subscription.endsAt)}
@@ -109,5 +110,7 @@ export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>
     </Pressable>}
     <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />
+    {account?.canReadRoamingCostPeriods === true && <ChargingFleetCostsPanel key={`costs:${overview.accountId}`}
+      account={overview.accountId} theme={theme} read={readFleetCosts} />}
   </View>;
 }
