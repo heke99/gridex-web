@@ -9,7 +9,8 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
-      "codex/gridex-web-charging-review": false
+      "codex/gridex-web-charging-review": false,
+      "codex/gridex-web-charging-order-history": false
     }
   },
   "crons": [

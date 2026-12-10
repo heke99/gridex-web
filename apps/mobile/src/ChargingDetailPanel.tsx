@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
-import { customerAppWebPath, type ChargingAppTarget } from '../../../packages/mobile-foundation/src/customerAppLink';
+import type { ChargingAppTarget } from '../../../packages/mobile-foundation/src/customerAppLink';
 import { chargingDetailLabel, type ChargingDetail } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
+import { chargingWebUrl } from './customerEndpoint';
 import type { ChargingReadError } from './ChargingPanel';
 
 export type ChargingDetailRead = (target: ChargingAppTarget, signal: AbortSignal) =>
@@ -37,7 +38,7 @@ export function ChargingDetailPanel({target, theme, read, back}: {
   const value = result?.revision === revision ? result.value : null;
   const openWeb = async () => {
     setWebError(false);
-    try { await Linking.openURL(new URL(customerAppWebPath(target), customerWebOrigin ?? 'https://gridex.se').href); }
+    try { await Linking.openURL(chargingWebUrl(customerWebOrigin ?? 'https://gridex.se', target)); }
     catch { setWebError(true); }
   };
   return <View style={{gap:10}}>

@@ -47,6 +47,13 @@ const chargingLinkHost = appLinkHost(process.env.EXPO_PUBLIC_CHARGING_APP_LINK_O
 if (chargingLinkHost && chargingLinkHost === linkHost) {
   throw new Error('Charging app links require a different host from the existing app links');
 }
+if (signedBuild && chargingLinkHost) {
+  try {
+    if (!appLinkHost(process.env.EXPO_PUBLIC_CONTRACT_WEB_ORIGIN)) throw new Error('Missing customer website origin');
+  } catch {
+    throw new Error('Signed charging app links require EXPO_PUBLIC_CONTRACT_WEB_ORIGIN to be an explicit HTTPS website origin');
+  }
+}
 const associatedDomains = [linkHost, chargingLinkHost].filter(Boolean).map(host => `applinks:${host}`);
 const intentFilters: NonNullable<NonNullable<ExpoConfig['android']>['intentFilters']> = [];
 if (linkHost) {
