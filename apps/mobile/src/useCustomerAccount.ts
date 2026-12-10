@@ -1,11 +1,12 @@
 import {
   chargingDetailResource, isChargingCursor, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingDetail, parseChargingFleetCosts,
+  parseChargingFleetUnassignedCosts,
   parseChargingFleetVehicleCosts, parseChargingHomeSettlements, parseChargingOrders, parseChargingOverview, parseChargingVehicles,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import type { ChargingHomeSettlementsRead, ChargingRead, ChargingReadError } from './ChargingPanel';
 import type { ChargingDetailRead } from './ChargingDetailPanel';
 import type { ChargingOrdersRead } from './ChargingOrdersPanel';
-import type { ChargingFleetCostsRead, ChargingFleetVehicleCostsRead, ChargingVehiclesRead } from './ChargingFleetPanels';
+import type { ChargingFleetCostsRead, ChargingFleetUnassignedCostsRead, ChargingFleetVehicleCostsRead, ChargingVehiclesRead } from './ChargingFleetPanels';
 import { DAILY_CONSUMPTION_MEDIA_TYPE } from '../../../packages/customer-backend/consumption.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -858,6 +859,12 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     return 'data' in result ? {data:parseChargingFleetVehicleCosts(result.data, query.account, query.month)} : result;
   }, [readPrivateCharging]);
 
+  const readChargingFleetUnassignedCosts = useCallback<ChargingFleetUnassignedCostsRead>(async (query,signal) => {
+    if (!isChargingFleetMonth(query.month)) throw new Error('Invalid charging fleet cost period');
+    const result = await readPrivateCharging(`charging/roaming-cost-periods/${query.month}/unassigned`,query,signal);
+    return 'data' in result ? {data:parseChargingFleetUnassignedCosts(result.data,query.account,query.month)} : result;
+  }, [readPrivateCharging]);
+
   const readChargingHomeSettlements = useCallback<ChargingHomeSettlementsRead>(async (query, signal) => {
     if (!isChargingOverviewId(query.account) || !isChargingOverviewId(query.subscription) ||
       (query.cursor !== undefined && !isChargingMonth(query.cursor))) throw new Error('Invalid home settlement query');
@@ -886,5 +893,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

@@ -4,8 +4,10 @@ import { approvedDocumentUrl, record } from '@/lib/mobile/customerDetails'
 import {
   isChargingCursor, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingOverview, chargingDetailResource,
   parseChargingDetail, parseChargingOrders, parseChargingVehicles, parseChargingFleetCosts, parseChargingFleetVehicleCosts,
+  parseChargingFleetUnassignedCosts,
   parseChargingHomeSettlements, type ChargingOverview, type ChargingOrders, type ChargingVehicles,
   type ChargingFleetCosts, type ChargingFleetVehicleCosts, type ChargingHomeSettlements,
+  type ChargingFleetUnassignedCosts,
 } from '@/packages/mobile-foundation/src/chargingOverview'
 
 export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
@@ -94,7 +96,7 @@ export async function callChargingService(subject: string, op: Operation, target
     if (upstreamId && traceIdentifier.test(upstreamId)) chargingRequestId = upstreamId
     if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
     if (response.status === 400 && ([chargingOrdersPath,chargingVehiclesPath,chargingInvoicesPath].some(path => target.startsWith(path + '?')) ||
-      (target.startsWith(chargingFleetCostsPath + '/') && target.includes('/vehicle-totals?')))) {
+      (target.startsWith(chargingFleetCostsPath + '/') && /\/(vehicle-totals|unassigned)\?/.test(target)))) {
       const body = await response.json().catch(() => null)
       if (body?.error === 'INVALID_CURSOR') throw new ChargingServiceError(400, 'charging_cursor_invalid')
     }
@@ -182,6 +184,21 @@ export async function loadChargingFleetVehicleCosts(subject: string, options: {a
     return parseChargingFleetVehicleCosts(payload, options.account, options.month)
   } catch {
     throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
+
+export async function loadChargingFleetUnassignedCosts(subject: string, options: {account: string; month: string; cursor: string | null}, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>): Promise<ChargingFleetUnassignedCosts> {
+  if (!isChargingFleetMonth(options.month)) throw new ChargingServiceError(404,'charging_item_not_found')
+  const query = new URLSearchParams({account:options.account})
+  if (options.cursor) query.set('cursor', options.cursor)
+  const target = `${chargingFleetCostsPath}/${options.month}/unassigned?${query}`
+  const payload = await callChargingService(subject,'charging.read',target,undefined,signal,requestId)
+  try {
+    const page = parseChargingFleetUnassignedCosts(payload,options.account,options.month)
+    if (page.nextCursor !== null && page.nextCursor === options.cursor) throw new Error('Repeated unassigned cost cursor')
+    return page
+  } catch {
+    throw new ChargingServiceError(503,'charging_unavailable')
   }
 }
 

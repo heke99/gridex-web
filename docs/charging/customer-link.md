@@ -14,7 +14,9 @@ Laddkonton med fler än 100 behöriga bilar kan öppna hela fordonslistan och h�
 
 Ägare av det valda företagskontot kan följa **Registrera företagsfordon** till laddportalens fordonsvy. Laddportalen verifierar egen inloggning, aktuellt ägarskap och aktiv laddåtkomst innan registreringen visas. Efter ett medvetet kontobyte används det nya kontot i portalens vanliga fordonsvy.
 
-När kostnadsperioden har en fordonsvy läser webb och kundapp 25 fordon i taget. Hela periodens oallokerade poster visas på varje sida. Kostnader och laddenergi följer den förseglade avräkningen. Vägt pris räknas från kostnad och energi och visas i kronor per kWh exklusive moms. Det avrundas till närmaste öre och utelämnas vid noll laddenergi. Registreringsnumret hämtas från företagets aktuella fordonsregister när uppgiften är tillgänglig. [Kundappens laddkontrakt](mobile-v1.openapi.json)
+När kostnadsperioden har en fordonsvy läser webb och kundapp 25 fordon i taget. Periodens oallokerade totaler upprepas på varje sida. Kostnader och laddenergi följer den förseglade avräkningen. Vägt pris räknas från kostnad och energi och visas i kronor per kWh exklusive moms. Det avrundas till närmaste öre och utelämnas vid noll laddenergi. Registreringsnumret hämtas från företagets aktuella fordonsregister när uppgiften är tillgänglig. [Kundappens laddkontrakt](mobile-v1.openapi.json)
+
+När fordonsvyn anger att oallokerade poster är tillgängliga kan ägare och ekonomibehöriga läsa de förseglade underlagsrevisionerna för valt konto och månad. Kundappen hämtar högst 25 poster per sida med samma konto och månad vid nästa anrop. [Kundappens laddkontrakt](mobile-v1.openapi.json)
 
 När kostnadsperioden har portalstöd kan ägare och ekonomibehöriga öppna den stängda månadens CSV-export från Mina sidor. Laddportalen verifierar egen inloggning och behörighet för valt företag och månad. Kunden kan sedan välja att förbereda exporten av det förseglade kostnadsunderlaget. Lägg ut portalstödet före den anslutna Gridex-länken.
 

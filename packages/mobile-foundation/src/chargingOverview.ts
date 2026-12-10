@@ -112,6 +112,21 @@ export type ChargingFleetVehicleCosts = {
   unassigned: ChargingFleetVehicleCost
   nextCursor: string | null
   portalExportAvailable?: boolean
+  unassignedItemsAvailable?: boolean
+}
+
+export type ChargingFleetUnassignedCosts = {
+  accountId: string
+  month: string
+  items: {
+    evidenceId: string
+    revision: number
+    startsAt: string
+    endsAt: string
+    energyWh: string
+    publicCostExcludingVatMinor: string
+  }[]
+  nextCursor: string | null
 }
 
 type ChargingHomeSettlementPeriod = {
@@ -411,14 +426,48 @@ export function parseChargingFleetVehicleCosts(payload: unknown, requestedAccoun
     vehicleId:id(row.vehicleId),plate:row.plate === null ? null : string(row.plate),...parseFleetVehicleCost(row),
   }))
   const nextCursor = result.nextCursor
+  const unassigned = parseFleetVehicleCost(record(result.unassigned))
   if (items.some((item,index) => index > 0 && items[index - 1].vehicleId >= item.vehicleId) ||
-    (nextCursor !== null && (!isChargingCursor(nextCursor) || items.length !== 25))) {
+    (nextCursor !== null && (!isChargingCursor(nextCursor) || items.length !== 25)) ||
+    (result.unassignedItemsAvailable === true && unassigned.documentCount === '0')) {
     throw new Error('Invalid charging fleet vehicle page')
   }
   return {
-    accountId,month,items,unassigned:parseFleetVehicleCost(record(result.unassigned)),nextCursor,
+    accountId,month,items,unassigned,nextCursor,
     ...(result.portalExportAvailable === undefined ? {} : {portalExportAvailable:boolean(result.portalExportAvailable)}),
+    ...(result.unassignedItemsAvailable === undefined ? {} : {unassignedItemsAvailable:boolean(result.unassignedItemsAvailable)}),
   }
+}
+
+function roamingEvidenceTimestamp(value: unknown) {
+  const timestamp = decimalInteger(value)
+  const time = Number(timestamp)
+  if (!Number.isSafeInteger(time) || !Number.isFinite(new Date(time).getTime())) throw new Error('Invalid roaming evidence timestamp')
+  return timestamp
+}
+
+export function parseChargingFleetUnassignedCosts(payload: unknown, requestedAccount: string, requestedMonth: string): ChargingFleetUnassignedCosts {
+  const result = record(payload)
+  const accountId = id(result.accountId)
+  const {month,nextCursor} = result
+  if (accountId !== requestedAccount || !isChargingFleetMonth(month) || month !== requestedMonth ||
+    !Array.isArray(result.items) || result.items.length > 25) throw new Error('Invalid unassigned cost scope')
+  const items = rows(result.items,row => {
+    const startsAt = roamingEvidenceTimestamp(row.startsAt)
+    const endsAt = roamingEvidenceTimestamp(row.endsAt)
+    const {revision} = row
+    if (Number(endsAt) <= Number(startsAt) ||
+      typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1 || revision > 2147483647) {
+      throw new Error('Invalid roaming evidence')
+    }
+    return {evidenceId:id(row.evidenceId),revision,startsAt,endsAt,energyWh:decimalInteger(row.energyWh),
+      publicCostExcludingVatMinor:decimalInteger(row.publicCostExcludingVatMinor,true)}
+  })
+  if (items.some((item,index) => index > 0 && items[index-1].evidenceId.toLowerCase() >= item.evidenceId.toLowerCase()) ||
+    (nextCursor !== null && (!isChargingCursor(nextCursor) || items.length !== 25))) {
+    throw new Error('Invalid unassigned cost page')
+  }
+  return {accountId,month,items,nextCursor}
 }
 
 function parseChargingCheckoutFailure(row: Record<string,unknown>): Pick<ChargingOrder,'checkoutFailure'> {

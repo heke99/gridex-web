@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import { chargingHttpsOrigin, loadChargingFleetVehicleCosts } from '@/lib/charging/accountLink'
 import { formatChargingFleetAmount, formatChargingFleetEnergy, isChargingFleetMonth, type ChargingFleetVehicleCosts } from '@/packages/mobile-foundation/src/chargingOverview'
 import { ChargingAccountList, type ChargingListSearchParams } from '../../ChargingAccountList'
@@ -71,6 +72,11 @@ export default async function ChargingFleetVehicleCostsPage({ params, searchPara
             <section aria-labelledby="unassigned-costs" className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-4">
               <h2 id="unassigned-costs" className="mb-3 text-lg font-semibold">Utan fordonskoppling i perioden</h2>
               <VehicleCostAmounts totals={result.unassigned} />
+              {result.unassignedItemsAvailable === true && <Link
+                href={`${periodsPath}/${result.month}/utan-fordon?${new URLSearchParams({account:result.accountId})}`}
+                prefetch={false}
+                className="mt-2 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+              >Visa poster utan fordonskoppling</Link>}
             </section>
           </>
         }}
