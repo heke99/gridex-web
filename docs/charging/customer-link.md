@@ -26,3 +26,9 @@ Aktivera laddlänkar på en separat HTTPS-värd som betjänas av Gridex Web. Ser
 `/app-lank/laddsession/<uuid>` och `/app-lank/laddorder/<uuid>` visar uppgiften under **Laddning**. Webbvägen skickar kunden till den kanoniska Gridex-webben och behåller den avsedda vyn över inloggningen. Om laddfliken är avstängd visar den nya appen en länk direkt till den skyddade webbvyn. Detaljauktoriseringen följer aktuellt laddkonto och laddplattformens behörigheter.
 
 Kontrollera domänassociationer, äldre signerade byggen, avstängd appflik, återkallad länk och länkar till en annan kunds resurs i sandbox. Aviserings- och betalflöden kan byta länk efter kvalificering av de publicerade destinationerna.
+
+## Laddaviseringar
+
+Appen hämtar destinationen för en aviseringsreferens med aktuell Gridex-session. När servern returnerar en laddsession öppnar appen fliken **Laddning** och hämtar sessionsdetaljen med den aktuella behörigheten. De lokala testerna simulerar den lösta destinationen och provar att åtkomsten kan nekas vid den efterföljande läsningen.
+
+Befintlig kundinkorg kräver en verifierad elkundskoppling. Laddaviseringar kräver en verifierad avsändare för laddhändelser och en separat mottagarkoppling mellan Gridex-identiteten och rätt laddsession. Före pilot behövs avsett EAS-projekt och pushuppgifter i sandbox, samt opt-in och prov på installerade, signerade iOS- och Android-byggen. Prova aviseringar vid kallstart, i öppen app och efter återkallad behörighet.
