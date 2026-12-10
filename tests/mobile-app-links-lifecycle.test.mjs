@@ -213,6 +213,54 @@ test('the native charging order shows only verified document evidence and the al
   assert.deepEqual(opened,['https://ladda.flexexa.com'+productionTermsEvidence.path]);
 });
 
+test('native order history and detail distinguish saved checkout failures without checkout actions', async t => {
+  const accountId = '11111111-1111-4111-8111-111111111111';
+  const at = '2026-12-10T12:00:00.000Z';
+  const orders = [
+    {status:'pending',checkoutFailure:'expired'},
+    {status:'pending',checkoutFailure:'async_payment_failed'},
+    {status:'pending',checkoutFailure:'unknown'},
+    {status:'paid',checkoutFailure:'async_payment_failed'},
+  ].map((order,index)=>({...order,accountId,id:`66666666-6666-4666-8666-00000000000${index}`,vehicleId:null,plate:null,createdAt:at,
+    checkoutUrl:'https://payments.fixture.invalid/private',
+  }));
+  await setup(t,null,'customer-a');
+  stub = async url => {
+    const request = new URL(url);
+    const path = request.pathname;
+    if (path === '/api/mobile/customer/contracts') return contracts();
+    if (path === '/api/mobile/customer/charging/overview') return Response.json({data:{charging:{
+      accountId,accounts:[{id:accountId,name:'Laddkonto',kind:'personal'}],vehicles:[],subscriptions:[],sessions:[],
+      page:{hasMore:false,nextCursor:null},
+    }}});
+    if (path === '/api/mobile/customer/charging/orders') {
+      assert.equal(request.search,'?account='+accountId);
+      return Response.json({data:{charging:{accountId,orders,page:{hasMore:false,nextCursor:null}}}});
+    }
+    const order = orders.find(item=>path === '/api/mobile/customer/charging/orders/'+item.id);
+    assert.ok(order,path);
+    return Response.json({data:{charging:order}});
+  };
+  await mountApp(t);
+  const press = pattern => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node=>
+      node.findAllByType('Text').some(text=>pattern.test(String(text.props.children))));
+    assert.ok(button,String(pattern));
+    button.props.onPress();
+  });
+  const rendered = () => JSON.stringify(view.toJSON());
+  await press(/^Laddning$/);
+  await press(/^Visa beställningar$/);
+  assert.match(rendered(),/Betalningslänken har gått ut.*Betalningen misslyckades.*Betalning behandlas.*Betald/);
+  await press(/Betalningslänken har gått ut/);
+  assert.match(rendered(),/Laddorder.*Betalningslänken har gått ut/);
+  await act(async () => send(`${chargingOrigin}/app-lank/laddorder/${orders[1].id}`));
+  assert.match(rendered(),/Laddorder.*Betalningen misslyckades/);
+  await act(async () => send(`${chargingOrigin}/app-lank/laddorder/${orders[3].id}`));
+  assert.match(rendered(),/Laddorder.*Betald/);
+  assert.doesNotMatch(rendered(),/Betalningen misslyckades|payments\.fixture\.invalid/);
+});
+
 function setupChargingFallback(t, mobileConfig, open) {
   const fixture = globalThis.__customerAppLinkFixture;
   fixture.mobileConfig = mobileConfig;

@@ -186,6 +186,23 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     await reply(await detail('sessions'),200,'SessionDetailResponse');
   });
 
+  await t.test('scoped order history and detail only project the stored failure for pending orders', async () => {
+    for (const [status,checkoutFailure,visible] of [
+      ['pending','expired',true],['pending','async_payment_failed',true],['pending','unknown',false],
+      ['pending',{status:'expired'},false],['paid','expired',false],['refunded','async_payment_failed',false],['blocked','expired',false],
+    ]) {
+      const row = {...order,status,checkoutFailure,checkoutUrl:'https://payments.fixture.invalid/private'};
+      signedResponse = url => url.pathname.endsWith('/orders') ? Response.json({...orders,orders:[row]}) : Response.json(row);
+      const list = await reply(await orderRoute(mobileRequest('/orders?account='+account)),200,'OrdersResponse');
+      const detail = await reply(await detailRoute(mobileRequest('/orders/'+reference),{
+        params:Promise.resolve({kind:'orders',reference}),
+      }),200,'OrderDetailResponse');
+      const expected = {...order,status,...(visible ? {checkoutFailure} : {})};
+      assert.deepEqual(list.data.charging.orders,[expected]);
+      assert.deepEqual(detail.data.charging,{...expected,energyWh:null});
+    }
+  });
+
   await t.test('exposes stored order agreement and only links exact verified terms versions', async () => {
     const { chargingOrderTermsDocument } = await import('../packages/mobile-foundation/src/chargingOverview.ts');
     const agreement = {

@@ -284,9 +284,12 @@ export type ChargingDetail = {
   status: string
   createdAt: string
   energyWh: number | null
+  checkoutFailure?: ChargingCheckoutFailure
   agreement?: ChargingOrderAgreement
   withdrawal?: ChargingWithdrawal
 }
+
+type ChargingCheckoutFailure = 'expired' | 'async_payment_failed'
 
 type ChargingOrderAgreement = {
   name: string
@@ -418,6 +421,12 @@ export function parseChargingFleetVehicleCosts(payload: unknown, requestedAccoun
   }
 }
 
+function parseChargingCheckoutFailure(row: Record<string,unknown>): Pick<ChargingOrder,'checkoutFailure'> {
+  const {status,checkoutFailure} = row
+  return status === 'pending' && (checkoutFailure === 'expired' || checkoutFailure === 'async_payment_failed')
+    ? {checkoutFailure} : {}
+}
+
 export function parseChargingOrders(payload: unknown, requestedAccount: string): ChargingOrders {
   const result = record(payload)
   const accountId = id(result.accountId)
@@ -430,6 +439,7 @@ export function parseChargingOrders(payload: unknown, requestedAccount: string):
       vehicleId:row.vehicleId === null ? null : id(row.vehicleId),
       plate:row.plate === null ? null : string(row.plate),
       status:member(row.status,chargingOrderStatuses), createdAt:date(row.createdAt),
+      ...parseChargingCheckoutFailure(row),
     }
   })
   if (new Set(orders.map(order => order.id)).size !== orders.length) {
@@ -490,6 +500,7 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     status: member(row.status, session ? chargingSessionStatuses : chargingOrderStatuses),
     createdAt: date(row.createdAt),
     energyWh,
+    ...(!session ? parseChargingCheckoutFailure(row) : {}),
     ...(!session && (row.status === 'paid' || row.status === 'refunded') && row.agreement !== undefined
       ? {agreement:parseChargingOrderAgreement(row.agreement)} : {}),
     ...(!session && row.withdrawal !== undefined ? {withdrawal:parseChargingWithdrawal(row.withdrawal)} : {}),
@@ -517,12 +528,16 @@ export function chargingOrderTermsDocument(termsVersion: string, evidence?: Char
 const chargingOrderLabels = {pending:'Betalning behandlas',paid:'Betald',blocked:'Beställningen är spärrad',refunded:'Återbetald'}
 const chargingOrderStatuses = Object.keys(chargingOrderLabels)
 
-export function chargingOrderLabel(status: string) {
+export function chargingOrderLabel(status: string, checkoutFailure?: ChargingCheckoutFailure) {
+  if (status === 'pending') {
+    if (checkoutFailure === 'expired') return 'Betalningslänken har gått ut'
+    if (checkoutFailure === 'async_payment_failed') return 'Betalningen misslyckades'
+  }
   return Object.hasOwn(chargingOrderLabels, status) ? chargingOrderLabels[status as keyof typeof chargingOrderLabels] : 'Status saknas'
 }
 
 export function chargingDetailLabel(target: ChargingAppTarget, detail: ChargingDetail) {
-  return target.section === 'laddsession' ? chargingSessionLabels[detail.status] ?? 'Status saknas' : chargingOrderLabel(detail.status)
+  return target.section === 'laddsession' ? chargingSessionLabels[detail.status] ?? 'Status saknas' : chargingOrderLabel(detail.status,detail.checkoutFailure)
 }
 
 export function chargingDetailResource(target: ChargingAppTarget) {
