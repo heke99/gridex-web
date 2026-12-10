@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
@@ -38,7 +38,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function loadFleetPages(t) {
+async function chargingSsr(t) {
   const { default: ts } = await import('typescript');
   const { renderToReadableStream } = await import('react-dom/server');
   const routes = new URL('../app/mina-sidor/laddning/', import.meta.url).href;
@@ -60,6 +60,11 @@ async function loadFleetPages(t) {
     },
   });
   t.after(() => hooks.deregister());
+  return renderToReadableStream;
+}
+
+async function loadFleetPages(t) {
+  const renderToReadableStream = await chargingSsr(t);
   const { default: periodList } = await import('../app/mina-sidor/laddning/flottkostnader/page.tsx');
   const { default: periodDetails } = await import('../app/mina-sidor/laddning/flottkostnader/[month]/page.tsx');
   return async (url, month) => {
@@ -74,6 +79,74 @@ async function loadFleetPages(t) {
     return new Response(stream, { headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'private, no-store' } });
   };
 }
+
+test('home invoice SSR shows a PDF only from the verified signed account and period response', async t => {
+  const renderToReadableStream = await chargingSsr(t);
+  const {default: Page} = await import('../app/mina-sidor/laddning/hemunderlag/[subscription]/[month]/faktura/page.tsx');
+  const account = randomUUID();
+  const subscription = randomUUID();
+  const month = '2026-10';
+  const sessionId = randomUUID();
+  const subject = randomUUID();
+  const key = randomBytes(32);
+  const environment = {
+    NEXT_PUBLIC_SUPABASE_URL: authOrigin, GRIDEX_CHARGING_LINK_ENABLED:'true',GRIDEX_CHARGING_API_ORIGIN:chargeOrigin,
+    GRIDEX_CHARGING_SERVICE_KEY:key.toString('base64url'),GRIDEX_CHARGING_SERVICE_KEY_ID:'fixture',
+  };
+  const previous = Object.fromEntries(Object.keys(environment).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,environment);
+  t.after(() => {
+    globalThis.fetch = localFetch;
+    for (const [name,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  const sessions = new Map([[sessionId,{user:{id:subject,email_confirmed_at:createdAt}}]]);
+  const target = new Request(`https://web.fixture.invalid/mina-sidor/laddning/hemunderlag/${subscription}/${month}/faktura?account=${account}`,{
+    headers:{cookie:fixtureSessionCookie+'='+sessionId},
+  });
+  const pdfUrl = 'https://pay.stripe.com/invoice/acct_fixture/test_document/pdf?s=test';
+  const signedPath = `/v1/gridex/charging/home-settlements/${subscription}/${month}/invoice?account=${account}`;
+  const document = {accountId:account,subscriptionId:subscription,month,issuer:'Trafexa Nordic AB',invoiceNumber:'TEST-01',status:'paid',pdfUrl};
+  const render = (payload, status=200) => {
+    globalThis.fetch = async (input, options) => {
+      assert.equal(input,chargeOrigin+signedPath);
+      assert.equal(options.cache,'no-store');
+      const [header,claims,signature] = options.headers.authorization.slice('Bearer '.length).split('.');
+      assert.equal(createHmac('sha256',key).update(header+'.'+claims).digest('base64url'),signature);
+      assert.equal(JSON.parse(Buffer.from(claims,'base64url')).target,signedPath);
+      assert.equal(JSON.parse(Buffer.from(claims,'base64url')).sub,subject);
+      return Response.json(payload,{status});
+    };
+    return withBrowserSession(target,sessions,async () => {
+      const tree = await Page({params:Promise.resolve({subscription,month}),searchParams:Promise.resolve({account})});
+      const stream = await renderToReadableStream(tree);
+      await stream.allReady;
+      return new Response(stream).text();
+    });
+  };
+  const valid = await render(document);
+  assert.ok(valid.includes(`href="${pdfUrl}"`));
+  assert.match(valid,/referrerPolicy="no-referrer"/i);
+  assert.match(valid,/Trafexa Nordic AB/);
+  assert.match(valid,/2026-10/);
+  assert.match(valid,/TEST-01/);
+  for (const patch of [
+    {accountId:randomUUID()}, {subscriptionId:randomUUID()}, {month:'2026-09'},
+    {issuer:'Annan Utställare AB'}, {status:'draft'}, {pdfUrl:'https://pay.stripe.com.evil.example/invoice/id/pdf'},
+    {pdfUrl:'https://pay.stripe.com/invoice/acct_fixture/test_document'},
+  ]) {
+    const invalid = await render({...document,...patch});
+    assert.match(invalid,/Laddfakturan kan inte hämtas just nu/);
+    assert.doesNotMatch(invalid,/Öppna laddfakturan som PDF|pay\.stripe\.com/);
+  }
+  const missing = await render({error:'charging_invoice_unavailable'},404);
+  assert.match(missing,/Ingen verifierad laddfaktura/);
+  assert.doesNotMatch(missing,/Öppna laddfakturan som PDF/);
+  const revoked = await render({error:'charging_access_denied'},403);
+  assert.match(revoked,/Du har inte åtkomst/);
+  assert.doesNotMatch(revoked,/Öppna laddfakturan som PDF/);
+});
 
 function registerBrowserCustomer({ claim, token, account }, sessions, tokens) {
   const user = { id: randomUUID(), email: 'same@example.test', email_confirmed_at: createdAt, is_anonymous: false };
