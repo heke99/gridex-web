@@ -6,7 +6,8 @@
   "regions": ["arn1"],
   "git": {
     "deploymentEnabled": {
-      "codex/gridex-web-charging-review": false
+      "codex/gridex-web-charging-review": false,
+      "codex/gridex-web-charging-order-history": false
     }
   }
 }

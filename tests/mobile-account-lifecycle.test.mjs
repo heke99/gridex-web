@@ -26,6 +26,8 @@ const fixture = {
 globalThis.__mobileFixture = fixture;
 const { useCustomerAccount } = await import('../apps/mobile/src/useCustomerAccount.ts');
 const { ConsumptionPanel, consumptionPeriod } = await import('../apps/mobile/src/ConsumptionPanel.tsx');
+const { ChargingOrdersPanel } = await import('../apps/mobile/src/ChargingOrdersPanel.tsx');
+const { useChargingLinkExpired } = await import('../apps/mobile/src/useChargingLinkExpired.ts');
 function Probe({ consumption = false } = {}) { current = useCustomerAccount('test-brand', consumption); return null; }
 async function mount(saved = false, consumption = false) {
   session = saved ? { access_token: 'remembered-token', ...(typeof saved === 'string' ? { user: { id: saved } } : {}) } : null;
@@ -1099,5 +1101,118 @@ test('the charging tab reads its scoped resource and keeps the login for an unli
     assert.equal(current.authenticated,true);
   } finally {
     await unmount();
+  }
+});
+
+const chargingOrderAccount = '22222222-2222-4222-8222-222222222222';
+const otherChargingOrderAccount = '33333333-3333-4333-8333-333333333333';
+const chargingOrderId = '44444444-4444-4444-8444-444444444444';
+const chargingOrderPage = (accountId, plate, nextCursor = null) => ({
+  accountId,
+  orders: [{
+    accountId, id: chargingOrderId, vehicleId: null, plate, status: 'paid', createdAt: '2026-11-13T10:00:00.000Z',
+  }],
+  page: { hasMore: nextCursor !== null, nextCursor },
+});
+
+test('native charging order reads use the selected charging account and retain login for scoped refusals', async () => {
+  const subject = '11111111-1111-4111-8111-111111111111';
+  const unmount = await mount(subject, true);
+  try {
+    assert.equal(fetchCalls, 0);
+    const query = { account: chargingOrderAccount, cursor: 'page_two' };
+    const signal = new AbortController().signal;
+    handler = async (target, init) => {
+      const url = new URL(target);
+      assert.equal(url.pathname, '/api/mobile/customer/charging/orders');
+      assert.deepEqual(Object.fromEntries(url.searchParams), query);
+      assert.equal(new Headers(init.headers).get('authorization'), 'Bearer remembered-token');
+      assert.equal(init.cache, 'no-store');
+      return Response.json({ data: { charging: chargingOrderPage(chargingOrderAccount, 'OWN123') } });
+    };
+    const result = await current.readChargingOrders(query, signal);
+    assert.equal(result.data.orders[0].plate, 'OWN123');
+    handler = async () => Response.json({ data: { charging: chargingOrderPage(otherChargingOrderAccount, 'ABC123') } });
+    await assert.rejects(current.readChargingOrders(query, signal), /Invalid charging order account/);
+    handler = async () => Response.json({ code: 'charging_access_denied' }, { status: 403 });
+    assert.deepEqual(await current.readChargingOrders(query, signal), { error: 'denied' });
+    handler = async () => Response.json({ code: 'charging_link_required' }, { status: 409 });
+    assert.deepEqual(await current.readChargingOrders(query, signal), { error: 'link' });
+    assert.equal(current.authenticated, true);
+
+    handler = async () => Response.json({ error: 'Din inloggning behöver förnyas.' }, { status: 401 });
+    await act(async () => {
+      await assert.rejects(current.readChargingOrders(query, signal), /Login required/);
+    });
+    assert.equal(current.authenticated, false);
+    assert.equal(session, null);
+  } finally {
+    await unmount();
+  }
+});
+
+test('native charging order history is lazy, paginates on request and clears old rows before account changes or refusals', async () => {
+  const pending = [], opened = [];
+  const read = (query, signal) => new Promise(resolve => pending.push({ query, signal, resolve }));
+  const openOrder = id => opened.push(id);
+  const panel = account => React.createElement(ChargingOrdersPanel, { account, theme: gridexBrand.theme, read, openOrder });
+  let view;
+  const rendered = () => JSON.stringify(view.toJSON());
+  const press = pattern => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node =>
+      node.findAllByType('Text').some(text => pattern.test(String(text.props.children))));
+    assert.ok(button, String(pattern));
+    button.props.onPress();
+  });
+  try {
+    await act(async () => { view = Renderer.create(panel(chargingOrderAccount)); });
+    assert.equal(pending.length, 0);
+    await press(/^Visa beställningar$/);
+    assert.deepEqual(pending[0].query, { account: chargingOrderAccount });
+    await act(async () => pending[0].resolve({ data: chargingOrderPage(chargingOrderAccount, 'OLD123', 'older_page') }));
+    assert.match(rendered(), /OLD123.*Betald/);
+    await press(/OLD123/);
+    assert.deepEqual(opened, [chargingOrderId]);
+
+    await press(/^Visa äldre beställningar$/);
+    assert.deepEqual(pending[1].query, { account: chargingOrderAccount, cursor: 'older_page' });
+    assert.doesNotMatch(rendered(), /OLD123/);
+    await act(async () => view.update(panel(otherChargingOrderAccount)));
+    assert.equal(pending[1].signal.aborted, true);
+    assert.equal(pending.length, 2);
+    await act(async () => pending[1].resolve({ data: chargingOrderPage(chargingOrderAccount, 'STALE123') }));
+    assert.doesNotMatch(rendered(), /STALE123|OLD123/);
+
+    await press(/^Visa beställningar$/);
+    assert.deepEqual(pending[2].query, { account: otherChargingOrderAccount });
+    await act(async () => pending[2].resolve({ data: chargingOrderPage(otherChargingOrderAccount, 'NEW123', 'denied_page') }));
+    assert.match(rendered(), /NEW123/);
+    await press(/^Visa äldre beställningar$/);
+    await act(async () => pending[3].resolve({ error: 'denied' }));
+    assert.match(rendered(), /Du har inte åtkomst/);
+    assert.doesNotMatch(rendered(), /NEW123/);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test('a native charging detail expires while it stays open and rechecks replaced links', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  let expired, view;
+  function ProbeLink({ deadline }) {
+    expired = useChargingLinkExpired(deadline);
+    return null;
+  }
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ProbeLink, { deadline: 2000 })); });
+    assert.equal(expired, false);
+    await act(async () => t.mock.timers.tick(1000));
+    assert.equal(expired, true);
+    await act(async () => view.update(React.createElement(ProbeLink, { deadline: 3000 })));
+    assert.equal(expired, false);
+    await act(async () => view.update(React.createElement(ProbeLink, { deadline: 1000 })));
+    assert.equal(expired, true);
+  } finally {
+    if (view) await act(async () => view.unmount());
   }
 });

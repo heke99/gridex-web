@@ -10,13 +10,14 @@ import {CustomerList,ContractSummary} from './CustomerList';
 import { PhoneEditor } from './PhoneEditor';
 import { CustomerExtraPanel } from './CustomerExtraPanel';
 import { useCustomerAccount } from './useCustomerAccount';
+import { useChargingLinkExpired } from './useChargingLinkExpired';
 import { customerWebOrigin } from './accountClient';
 import { SupportComposer } from './SupportComposer';
 import { InvoicePanel, SupportPanel } from './CustomerDetailPanels';
 import { contractWebUrl, customerEndpoint, moveOutWebUrl } from './customerEndpoint';
 import { customerBindingMessage, recoveryUrl, type Resource } from './customerData';
 import { mobileFeatureForResource, type MobileConfig } from '../../../packages/mobile-foundation/src/mobileConfig';
-import { customerAppTarget, customerAppTargetLabels, isChargingAppTarget, notificationAppTarget, type CustomerAppLinkState } from '../../../packages/mobile-foundation/src/customerAppLink';
+import { customerAppTarget, customerAppTargetLabels, isChargingAppTarget, notificationAppTarget, type ChargingAppTarget, type CustomerAppLinkState } from '../../../packages/mobile-foundation/src/customerAppLink';
 import type { PushRegistration } from '../../../packages/mobile-foundation/src/customerPush';
 
 type UpdatePush = (account: string, registration: PushRegistration) => Promise<boolean>;
@@ -48,6 +49,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
   const resolvePushTarget = a.resolvePushTarget;
   const pendingLink = customerLinks?.pending;
   const chargingTarget = charging && pendingLink && isChargingAppTarget(pendingLink.target) ? pendingLink.target : null;
+  const chargingLinkExpired = useChargingLinkExpired(chargingTarget ? pendingLink?.expiresAt : undefined);
   const bindLink = customerLinks?.bind;
   const chargingLinkSequence = chargingTarget ? pendingLink?.sequence : undefined;
   const chargingLinkAccount = chargingTarget ? pendingLink?.account : null;
@@ -56,8 +58,8 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       bindLink?.(chargingLinkSequence, a.account);
     }
   }, [a.account, a.active, bindLink, chargingLinkAccount, chargingLinkSequence, pendingLink]);
-  const openChargingSession = (reference: string) => {
-    const target = customerAppTarget('laddsession', reference);
+  const openChargingTarget = (section: ChargingAppTarget['section'], reference: string) => {
+    const target = customerAppTarget(section, reference);
     if (target && a.account) customerLinks?.open(target, a.account);
   };
   const dismissChargingTarget = () => {
@@ -149,13 +151,15 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       {paused && <Text accessibilityRole="alert" style={{ color: t.text }}>Funktionen är tillfälligt otillgänglig i appen.</Text>}
       {consumption && !paused && <ConsumptionPanel theme={t} read={a.readConsumption} initialPreference={a.consumptionPreference} onPreferenceChange={a.setConsumptionPreference} />}
       {charging && a.account && (chargingTarget && pendingLink ? (
-        pendingLink.expiresAt <= Date.now() || (chargingLinkAccount && chargingLinkAccount !== a.account)
+        chargingLinkExpired || (chargingLinkAccount && chargingLinkAccount !== a.account)
           ? <View><Text accessibilityRole="alert" style={{color:t.text}}>Länken kunde inte öppnas för det aktuella kundkontot.</Text>
             <Pressable accessibilityRole="button" style={button} onPress={dismissChargingTarget}><Text style={{color:t.accentText}}>Tillbaka till Laddning</Text></Pressable></View>
           : chargingLinkAccount === a.account
             ? <ChargingDetailPanel key={`${a.account}:${chargingLinkSequence}`} target={chargingTarget} theme={t} read={a.readChargingDetail} back={dismissChargingTarget} />
             : <ActivityIndicator accessibilityLabel="Verifierar kundkontot" color={t.accent} />
-      ) : <ChargingPanel key={a.account} theme={t} read={a.readCharging} openSession={customerLinks ? openChargingSession : undefined} />)}
+      ) : <ChargingPanel key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
+        openSession={customerLinks ? reference => openChargingTarget('laddsession', reference) : undefined}
+        openOrder={customerLinks ? reference => openChargingTarget('laddorder', reference) : undefined} />)}
       {!consumption && !charging && <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {(Object.keys(labels) as Resource[]).map(resource => <Pressable key={resource} accessibilityRole="button" accessibilityState={{ selected: listResource === resource, disabled: a.navigationBlocked }} disabled={a.navigationBlocked} onPress={() => void a.switchView(resource)} style={{ minHeight: 48, padding: 10, borderWidth: 1, borderColor: listResource === resource ? t.accent : t.muted, borderRadius: 10 }}><Text style={{ color: t.text }}>{labels[resource]}</Text></Pressable>)}

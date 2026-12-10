@@ -43,16 +43,19 @@ function date(value: unknown) {
   return text
 }
 
+function parsePage(value: unknown): ChargingOverview['page'] {
+  const page = record(value)
+  if (page.hasMore === true && isChargingCursor(page.nextCursor)) return {hasMore:true,nextCursor:page.nextCursor}
+  if (page.hasMore === false && page.nextCursor === null) return {hasMore:false,nextCursor:null}
+  throw new Error('Invalid charging pagination')
+}
+
 export function parseChargingOverview(payload: unknown, requestedAccount?: string | null): ChargingOverview {
   const result = record(payload)
   const accounts = rows(result.accounts,row => ({id:id(row.id),kind:member(row.kind,['personal','business']),name:string(row.name)}))
   const accountId = id(result.accountId)
   if (!accounts.some(account => account.id === accountId) || (requestedAccount && requestedAccount !== accountId)) {
     throw new Error('Invalid charging account')
-  }
-  const page = record(result.page)
-  if (!(page.hasMore === true && isChargingCursor(page.nextCursor)) && !(page.hasMore === false && page.nextCursor === null)) {
-    throw new Error('Invalid charging pagination')
   }
   return {
     accounts,accountId,
@@ -64,7 +67,7 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
       id:id(row.id),vehicleId:id(row.vehicleId),status:member(row.status,['pending','uncertain','charging','stopping','completed','failed']),createdAt:date(row.createdAt),
       energyWh:typeof row.energyWh === 'number' && Number.isSafeInteger(row.energyWh) && row.energyWh >= 0 ? row.energyWh : null,
     })),
-    page:{hasMore:page.hasMore === true,nextCursor:isChargingCursor(page.nextCursor) ? page.nextCursor : null},
+    page:parsePage(result.page),
   }
 }
 
@@ -76,6 +79,34 @@ export type ChargingDetail = {
   status: string
   createdAt: string
   energyWh: number | null
+}
+
+export type ChargingOrder = Omit<ChargingDetail, 'energyWh'>
+
+export type ChargingOrders = {
+  accountId: string
+  orders: ChargingOrder[]
+  page: ChargingOverview['page']
+}
+
+export function parseChargingOrders(payload: unknown, requestedAccount: string): ChargingOrders {
+  const result = record(payload)
+  const accountId = id(result.accountId)
+  if (accountId !== requestedAccount) throw new Error('Invalid charging order account')
+  if (!Array.isArray(result.orders) || result.orders.length > 25) throw new Error('Invalid charging order page')
+  const orders = rows(result.orders, row => {
+    if (row.accountId !== accountId) throw new Error('Invalid charging order account')
+    return {
+      accountId, id:id(row.id),
+      vehicleId:row.vehicleId === null ? null : id(row.vehicleId),
+      plate:row.plate === null ? null : string(row.plate),
+      status:member(row.status,chargingOrderStatuses), createdAt:date(row.createdAt),
+    }
+  })
+  if (new Set(orders.map(order => order.id)).size !== orders.length) {
+    throw new Error('Invalid charging order page')
+  }
+  return {accountId,orders,page:parsePage(result.page)}
 }
 
 export function parseChargingDetail(payload: unknown, target: ChargingAppTarget): ChargingDetail {
@@ -91,15 +122,21 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     accountId: id(row.accountId),
     vehicleId: row.vehicleId === null && !session ? null : id(row.vehicleId),
     plate: row.plate === null ? null : string(row.plate),
-    status: member(row.status, session ? ['pending','uncertain','charging','stopping','completed','failed'] : ['pending','paid','blocked','refunded']),
+    status: member(row.status, session ? ['pending','uncertain','charging','stopping','completed','failed'] : chargingOrderStatuses),
     createdAt: date(row.createdAt),
     energyWh,
   }
 }
 
+const chargingOrderLabels = {pending:'Betalning behandlas',paid:'Betald',blocked:'Beställningen är spärrad',refunded:'Återbetald'}
+const chargingOrderStatuses = Object.keys(chargingOrderLabels)
+
+export function chargingOrderLabel(status: string) {
+  return Object.hasOwn(chargingOrderLabels, status) ? chargingOrderLabels[status as keyof typeof chargingOrderLabels] : 'Status saknas'
+}
+
 export function chargingDetailLabel(target: ChargingAppTarget, detail: ChargingDetail) {
-  const orderLabels: Record<string,string> = {pending:'Betalning behandlas',paid:'Betald',blocked:'Beställningen är spärrad',refunded:'Återbetald'}
-  return (target.section === 'laddsession' ? chargingSessionLabels : orderLabels)[detail.status] ?? 'Status saknas'
+  return target.section === 'laddsession' ? chargingSessionLabels[detail.status] ?? 'Status saknas' : chargingOrderLabel(detail.status)
 }
 
 export function chargingDetailResource(target: ChargingAppTarget) {

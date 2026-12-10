@@ -1,0 +1,217 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gridex kundapp – Laddning",
+    "version": "1.0.0",
+    "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
+  },
+  "security": [{ "gridexSession": [] }],
+  "paths": {
+    "/api/mobile/customer/charging/overview": {
+      "get": {
+        "operationId": "getMobileChargingOverview",
+        "summary": "Read available accounts, vehicles, subscriptions and a page of charging sessions",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/SelectedAccount" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": {
+            "description": "Current charging overview. The charging platform provides the vehicle and subscription collections and the cursor for older sessions.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OverviewResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/orders": {
+      "get": {
+        "operationId": "listMobileChargingOrders",
+        "summary": "Read the selected charging account's order history",
+        "description": "Requires current owner or billing membership. Returns up to 25 orders newest first. Follow nextCursor with the same account. Each query parameter may appear once.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/RequiredAccount" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": {
+            "description": "A page of customer-facing order summaries. A customer can open the returned UUID with the order detail operation.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OrdersResponse" },
+                "example": { "data": { "charging": { "accountId": "11111111-1111-4111-8111-111111111111", "orders": [{ "accountId": "11111111-1111-4111-8111-111111111111", "id": "22222222-2222-4222-8222-222222222222", "vehicleId": null, "plate": null, "status": "paid", "createdAt": "2026-12-01T10:00:00.000Z" }], "page": { "hasMore": false, "nextCursor": null } } } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/orders/{reference}": {
+      "get": {
+        "operationId": "getMobileChargingOrder",
+        "summary": "Read a charging order when its account allows access to this customer",
+        "description": "Requires current owner or billing membership in the order's charging account. The reference is a lowercase UUID. The operation has no query parameters.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/Reference" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OrderDetail" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/sessions/{reference}": {
+      "get": {
+        "operationId": "getMobileChargingSession",
+        "summary": "Read one session within the customer's current charging scope",
+        "description": "Driver access follows current vehicle grants. The reference is a lowercase UUID. The operation has no query parameters.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/Reference" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/SessionDetail" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "gridexSession": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } },
+    "headers": { "Private": { "schema": { "type": "string", "const": "private, no-store" } } },
+    "parameters": {
+      "Installation": { "name": "X-Gridex-App", "in": "header", "required": true, "description": "platform/channel/applicationId/version/build/os of the installation", "schema": { "type": "string", "maxLength": 200 } },
+      "SelectedAccount": { "name": "account", "in": "query", "description": "Select an already eligible charging account.", "schema": { "$ref": "#/components/schemas/Id" } },
+      "RequiredAccount": { "name": "account", "in": "query", "required": true, "description": "The selected charging account for this order page.", "schema": { "$ref": "#/components/schemas/Id" } },
+      "Cursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same operation and account.", "schema": { "$ref": "#/components/schemas/Cursor" } },
+      "Reference": { "name": "reference", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" } }
+    },
+    "responses": {
+      "OrderDetail": {
+        "description": "One scoped charging order.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderDetailResponse" } } }
+      },
+      "SessionDetail": {
+        "description": "One scoped charging session.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionDetailResponse" } } }
+      },
+      "InvalidInput": { "description": "Invalid request parameters or an invalid order cursor (charging_cursor_invalid).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unauthenticated": { "description": "Missing, expired or unconfirmed Gridex customer session.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "AccessDenied": { "description": "Current scope, link, membership or product access is denied (charging_access_denied).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "Build or feature unavailable, or detail reference unavailable (charging_item_not_found).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "LinkRequired": { "description": "The customer needs to link an existing charging account (charging_link_required).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "UpdateRequired": { "description": "Mobile release policy requires an app update (app_update_required).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateRequired" } } } },
+      "Unavailable": { "description": "Auth, charging API or mobile release configuration is temporarily unavailable (charging_unavailable or app_config_unavailable).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "Id": { "type": "string", "format": "uuid" },
+      "Cursor": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,512}$" },
+      "Date": { "type": "string", "format": "date-time" },
+      "OrderStatus": { "enum": ["pending", "paid", "blocked", "refunded"] },
+      "SessionStatus": { "enum": ["pending", "uncertain", "charging", "stopping", "completed", "failed"] },
+      "EnergyWh": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+      "NullableId": { "anyOf": [{ "$ref": "#/components/schemas/Id" }, { "type": "null" }] },
+      "Label": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "NullableLabel": { "anyOf": [{ "$ref": "#/components/schemas/Label" }, { "type": "null" }] },
+      "Page": {
+        "type": "object", "required": ["hasMore", "nextCursor"], "additionalProperties": false,
+        "properties": { "hasMore": { "type": "boolean" }, "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] } },
+        "if": { "properties": { "hasMore": { "const": true } } },
+        "then": { "properties": { "nextCursor": { "$ref": "#/components/schemas/Cursor" } } },
+        "else": { "properties": { "nextCursor": { "type": "null" } } }
+      },
+      "Account": {
+        "type": "object", "required": ["id", "kind", "name"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "kind": { "enum": ["personal", "business"] }, "name": { "$ref": "#/components/schemas/Label" } }
+      },
+      "Vehicle": {
+        "type": "object", "required": ["id", "plate", "verified"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "plate": { "$ref": "#/components/schemas/Label" }, "verified": { "type": "boolean" } }
+      },
+      "Subscription": {
+        "type": "object", "required": ["id", "vehicleId", "contract", "billing", "endsAt"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "contract": { "enum": ["pending", "active", "ended"] }, "billing": { "enum": ["pending", "paid", "past_due", "blocked"] }, "endsAt": { "$ref": "#/components/schemas/Date" } }
+      },
+      "Session": {
+        "type": "object", "required": ["id", "vehicleId", "status", "createdAt", "energyWh"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "status": { "$ref": "#/components/schemas/SessionStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "$ref": "#/components/schemas/EnergyWh" } }
+      },
+      "Order": {
+        "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" } }
+      },
+      "OrderDetail": {
+        "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" } }
+      },
+      "SessionDetail": {
+        "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/SessionStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "$ref": "#/components/schemas/EnergyWh" } }
+      },
+      "Overview": {
+        "type": "object", "required": ["accounts", "accountId", "vehicles", "subscriptions", "sessions", "page"], "additionalProperties": false,
+        "properties": {
+          "accounts": { "type": "array", "items": { "$ref": "#/components/schemas/Account" } },
+          "accountId": { "$ref": "#/components/schemas/Id" },
+          "vehicles": { "type": "array", "items": { "$ref": "#/components/schemas/Vehicle" } },
+          "subscriptions": { "type": "array", "items": { "$ref": "#/components/schemas/Subscription" } },
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Session" } },
+          "page": { "$ref": "#/components/schemas/Page" }
+        }
+      },
+      "Orders": {
+        "type": "object", "required": ["accountId", "orders", "page"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "orders": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/Order" } }, "page": { "$ref": "#/components/schemas/Page" } }
+      },
+      "OverviewResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/Overview" } } } }
+      },
+      "OrdersResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/Orders" } } } }
+      },
+      "OrderDetailResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/OrderDetail" } } } }
+      },
+      "SessionDetailResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/SessionDetail" } } } }
+      },
+      "Error": {
+        "type": "object", "additionalProperties": false,
+        "properties": { "error": { "type": "string" }, "code": { "type": "string" } },
+        "anyOf": [{ "required": ["error"] }, { "required": ["code"] }]
+      },
+      "UpdateRequired": {
+        "type": "object", "required": ["error", "code", "revision", "update"], "additionalProperties": false,
+        "properties": {
+          "error": { "type": "string" }, "code": { "const": "app_update_required" }, "revision": { "type": "integer" },
+          "update": {
+            "type": "object", "required": ["status", "target", "storeUrl", "expiresAt"], "additionalProperties": false,
+            "properties": { "status": { "const": "required" }, "target": { "type": "object", "required": ["version", "build"], "properties": { "version": { "type": "string" }, "build": { "type": "string" } } }, "storeUrl": { "type": "string", "format": "uri" }, "expiresAt": { "$ref": "#/components/schemas/Date" } }
+          }
+        }
+      }
+    }
+  }
+}

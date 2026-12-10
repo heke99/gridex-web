@@ -4,6 +4,7 @@ import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand'
 import { chargingSessionLabels, chargingSubscriptionLabel, type ChargingOverview } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
+import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPanel';
 import { chargingWebUrl } from './customerEndpoint';
 
 export type ChargingReadError = 'link' | 'denied' | 'unavailable';
@@ -11,8 +12,9 @@ export type ChargingRead = (query: {account?:string; cursor?:string}, signal:Abo
   Promise<{ data:ChargingOverview } | { error:ChargingReadError }>;
 
 
-export function ChargingPanel({theme,read,openSession}: {
-  theme:MobileBrand['theme']; read:ChargingRead; openSession?: (reference: string) => void;
+export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
+  theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
+  openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
   const [revision,setRevision] = useState(0);
@@ -88,5 +90,6 @@ export function ChargingPanel({theme,read,openSession}: {
       onPress={() => setSelection({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>
     </Pressable>}
+    <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />
   </View>;
 }
