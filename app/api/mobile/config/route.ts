@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { mobileChargingAvailable } from '@/lib/mobile/chargingAvailability'
 import { activeMobileConfig } from '@/lib/mobile/configRuntime'
 import { mobileUpdateFor } from '@/lib/mobile/releaseManifest'
 import { mobileInstallationHeader, parseMobileInstallation } from '@/packages/mobile-foundation/src/mobileVersion'
@@ -8,11 +9,12 @@ export const runtime = 'nodejs'
 
 export async function GET(request: Request) {
   try {
-    const { versionPolicies, ...config } = await activeMobileConfig()
+    const configWithPolicies = await activeMobileConfig()
+    const { versionPolicies, ...config } = { ...configWithPolicies, charging: undefined }
     const installation = parseMobileInstallation(request.headers.get(mobileInstallationHeader))
     if (installation) {
       const update = mobileUpdateFor(installation, versionPolicies, config.expiresAt)
-      return Response.json({ ...config, update }, { headers: { 'Cache-Control': 'private, no-store', Vary: mobileInstallationHeader } })
+      return Response.json({ ...config, ...(mobileChargingAvailable(installation) && update?.status !== 'required' ? {charging:'available'} : {}), update }, { headers: { 'Cache-Control': 'private, no-store', Vary: mobileInstallationHeader } })
     }
     const body = JSON.stringify(config)
     const etag = `"${createHash('sha256').update(body).digest('base64url')}"`

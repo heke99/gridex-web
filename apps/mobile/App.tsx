@@ -66,11 +66,11 @@ export default function App() {
     </Pressable>}
     </View>}
   </>;
-  return <SafeAreaProvider><EnergyAppShell brand={gridexBrand} notice={notice} customerLinkSequence={appLinks.pending?.sequence}
+  return <SafeAreaProvider><EnergyAppShell brand={gridexBrand} chargingEnabled={config?.charging === 'available'} notice={notice} customerLinkSequence={appLinks.pending?.sequence}
     pricePanel={<MarketPrices origin={origin} theme={theme} initialArea={marketArea} onAreaChange={setMarketArea} />}
     contractPanel={<ContractActions origin={webOrigin} theme={theme} />}
-    customerPanel={tab => <CustomerAccess brand={gridexBrand} consumption={tab === 'Förbrukning'} config={config} customerLinks={appLinks} signedOutNotice={otaNotice}
-      push={pushConfigured ? { ...pushInbox, settings: (account, update) => <PushSettings key={account} account={account} update={update} theme={theme} />,
+    customerPanel={tab => <CustomerAccess brand={gridexBrand} consumption={tab === 'Förbrukning'} charging={tab === 'Laddning'} config={config} customerLinks={appLinks} signedOutNotice={otaNotice}
+      push={pushConfigured && tab !== 'Laddning' ? { ...pushInbox, settings: (account, update) => <PushSettings key={account} account={account} update={update} theme={theme} />,
         revoke: (account, update) => updateGridexPush(account, update, false) } : undefined} />}
   /></SafeAreaProvider>;
 }

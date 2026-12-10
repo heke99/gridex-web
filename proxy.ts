@@ -17,8 +17,12 @@ function getSupabaseAnonKey(): string {
   return v
 }
 
+function isCustomerPortalPath(pathname: string) {
+  return pathname === '/mina-sidor' || pathname.startsWith('/mina-sidor/')
+}
+
 function isProtectedPath(pathname: string) {
-  return pathname.startsWith('/admin') || pathname.startsWith('/dashboard') || pathname === '/mina-sidor'
+  return pathname.startsWith('/admin') || pathname.startsWith('/dashboard') || isCustomerPortalPath(pathname)
 }
 
 function isPreviewHost(host: string) {
@@ -84,7 +88,7 @@ export async function proxy(req: NextRequest) {
   const user = data.user
 
   // Dashboard kräver bara session.
-  if (req.nextUrl.pathname.startsWith('/dashboard') || req.nextUrl.pathname === '/mina-sidor') {
+  if (req.nextUrl.pathname.startsWith('/dashboard') || isCustomerPortalPath(req.nextUrl.pathname)) {
     if (!user) return buildLoginRedirect(req)
     return res
   }

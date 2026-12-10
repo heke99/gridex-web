@@ -3,21 +3,22 @@ import { InputAccessoryView, Keyboard, Platform, Pressable, ScrollView, StatusBa
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 
-const tabs = ['Hem', 'Elpriser', 'Förbrukning', 'Avtal', 'Mer'] as const;
+const tabs = ['Hem', 'Elpriser', 'Förbrukning', 'Avtal', 'Laddning', 'Mer'] as const;
 type Tab = typeof tabs[number];
 const copy: Record<Tab, { title: string; body: string }> = {
   Hem: { title: 'Din el. Samlad på ett ställe.', body: 'Här får du överblick över dina avtal, din förbrukning och dina fakturor.' },
   Elpriser: { title: 'Följ elpriset', body: 'Se dagens publicerade spotpriser för ditt elområde. Ditt avtalspris kan innehålla andra avgifter.' },
   Förbrukning: { title: 'Förstå din förbrukning', body: 'Logga in för att se mätvärden för dina egna anläggningar.' },
   Avtal: { title: 'Dina elavtal', body: 'Se dina avtal i Mina sidor eller fortsätt till webbplatsen för att teckna och hantera avtal.' },
+  Laddning: { title: 'Din laddning', body: 'Bilar, abonnemang och laddhistorik.' },
   Mer: { title: 'Vi hjälper dig', body: 'Fakturor, dokument, kontaktuppgifter och support samlas här.' },
 };
 
 /** Presentation-only shell. Never treats a chosen brand as authorization. */
-export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel, notice, customerLinkSequence }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode; notice?: React.ReactNode; customerLinkSequence?: number }) {
+export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel, notice, customerLinkSequence, chargingEnabled = false }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode; notice?: React.ReactNode; customerLinkSequence?: number; chargingEnabled?: boolean }) {
   const [navigation, setNavigation] = useState<{ tab: Tab; link?: number }>(() => ({ tab: customerLinkSequence ? 'Mer' : 'Hem', link: customerLinkSequence }));
   const followLink = customerLinkSequence !== undefined && navigation.link !== customerLinkSequence;
-  const active = followLink ? 'Mer' : navigation.tab;
+  const active = followLink ? 'Mer' : navigation.tab === 'Laddning' && !chargingEnabled ? 'Hem' : navigation.tab;
   if (followLink) setNavigation({ tab: 'Mer', link: customerLinkSequence });
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const openTab = (tab: Tab) => {
@@ -48,7 +49,7 @@ export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel
       </View>}
     </ScrollView>
     <View accessibilityRole="tablist" style={[styles.tabs, { backgroundColor: t.surface }]}>
-      {tabs.map(tab => <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: tab === active }} onPress={() => openTab(tab)} style={styles.tab}>
+      {tabs.filter(tab => tab !== 'Laddning' || chargingEnabled).map(tab => <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: tab === active }} onPress={() => openTab(tab)} style={styles.tab}>
         <Text style={{ color: tab === active ? t.accent : t.muted, fontSize: 12, fontWeight: tab === active ? '700' : '400' }}>{tab}</Text>
       </Pressable>)}
     </View>

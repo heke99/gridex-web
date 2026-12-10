@@ -1,0 +1,129 @@
+import { chargingSessionLabels, chargingSubscriptionLabel } from '@/packages/mobile-foundation/src/chargingOverview'
+import Link from 'next/link'
+import type { Metadata } from 'next'
+import { redirect } from 'next/navigation'
+import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
+import { ChargingServiceError, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
+
+const path = '/mina-sidor/laddning'
+const portal = 'https://ladda.flexexa.com/'
+const date = new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'})
+const energy = new Intl.NumberFormat('sv-SE',{maximumFractionDigits:2})
+
+export const dynamic = 'force-dynamic'
+export const metadata: Metadata = { title:'Laddning – Mina sidor',robots:{index:false,follow:false} }
+
+function RemoveLinkForm() {
+  return (
+    <form action="/api/charging/link/revoke" method="post">
+      <button className="min-h-11 underline" type="submit">Ta bort kopplingen</button>
+    </form>
+  )
+}
+
+function LinkForm({returning}: {returning?:boolean}) {
+  return (
+    <form action="/api/charging/link/begin" method="post">
+      <button className="min-h-11 rounded-lg bg-[var(--gx-accent)] px-4 font-semibold text-[var(--gx-accent-ink)]" type="submit">
+        {returning ? 'Koppla laddkontot igen' : 'Koppla ditt laddkonto'}
+      </button>
+    </form>
+  )
+}
+
+async function ChargingContent({searchParams}: {searchParams: Record<string,string|string[]|undefined>}) {
+  const subject = await getPortalSession().then(({user}) => user.email_confirmed_at && !user.is_anonymous ? user.id : null).catch(error => {
+    if (error instanceof CustomerPortalAccessError) redirect('/login?' + new URLSearchParams({next:path}))
+    return null
+  })
+  if (!subject) return <p role="status">Inloggningen kan inte verifieras just nu. <Link className="underline" href={path}>Försök igen</Link>.</p>
+  if (!chargingLinkEnabled()) {
+    return <p>Du kan se din bil, ditt abonnemang och din laddhistorik i <a className="underline" href={portal}>laddportalen</a>.</p>
+  }
+
+  const query = new URLSearchParams()
+  for (const [key,value] of Object.entries(searchParams)) {
+    if (key === 'feedback' || value === undefined) continue
+    for (const entry of Array.isArray(value) ? value : [value]) query.append(key,entry)
+  }
+  const options = chargingOptions(query)
+  if (!options) return <p role="status">Kontot eller sidan kunde inte hämtas. <Link className="underline" href={path}>Visa Laddning</Link>.</p>
+
+  const overview = await loadChargingOverview(subject,options).catch(error =>
+    error instanceof ChargingServiceError ? error : null)
+  if (overview instanceof ChargingServiceError && overview.status === 409) {
+    return <div className="space-y-3"><p>Verifiera ditt befintliga laddkonto för att se din bil, ditt abonnemang och din laddhistorik här.</p><LinkForm /></div>
+  }
+  if (overview instanceof ChargingServiceError && overview.status === 403) {
+    return <div className="space-y-3"><p role="status">Du har inte åtkomst till det här laddkontot.</p>
+      {options.account ? <Link className="underline" href={path}>Visa mitt laddkonto</Link> : <><LinkForm returning /><RemoveLinkForm /></>}
+      <p><Link className="underline" href="/kundservice">Kontakta kundservice</Link></p>
+    </div>
+  }
+
+  if (!overview || overview instanceof ChargingServiceError) {
+    return <p role="status">Laddningen kan inte hämtas just nu. <Link className="underline" href={path}>Försök igen</Link>.</p>
+  }
+
+  const plate = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]))
+  const next = new URLSearchParams({account:overview.accountId})
+  if (overview.page.nextCursor) next.set('cursor',overview.page.nextCursor)
+  return (
+    <div className="space-y-7">
+      {overview.accounts.length > 1 && <form method="get" className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1">
+          Laddkonto
+          <select className="min-h-11 rounded-lg border border-white/20 bg-[var(--gx-surface)] px-3" name="account" defaultValue={overview.accountId}>
+            {overview.accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+          </select>
+        </label>
+        <button type="submit" className="min-h-11 rounded-lg border border-white/20 px-4">Visa konto</button>
+      </form>}
+      <div className="grid gap-5 md:grid-cols-2">
+        <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
+          <h2 className="mb-3 text-xl font-semibold">Bilar</h2>
+          {overview.vehicles.length ? <ul className="space-y-2">{overview.vehicles.map(vehicle => <li key={vehicle.id}>
+            {vehicle.plate} <span className="text-sm text-[var(--gx-text-muted)]">· {vehicle.verified ? 'Verifierad' : 'Väntar på verifiering'}</span>
+          </li>)}</ul> : <p>Inga bilar på kontot.</p>}
+        </section>
+        <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
+          <h2 className="mb-3 text-xl font-semibold">Abonnemang</h2>
+          {overview.subscriptions.length ? <ul className="space-y-2">{overview.subscriptions.map(subscription => <li key={subscription.id}>
+            {plate.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)} · till {date.format(new Date(subscription.endsAt))}
+          </li>)}</ul> : <p>Inga abonnemang på kontot.</p>}
+        </section>
+      </div>
+      <section>
+        <h2 className="mb-3 text-xl font-semibold">Laddhistorik</h2>
+        {overview.sessions.length ? <ul className="divide-y divide-white/10">{overview.sessions.map(session => <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
+          <span>{date.format(new Date(session.createdAt))}</span>
+          {plate.has(session.vehicleId) && <span>{plate.get(session.vehicleId)}</span>}
+          <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
+          {session.energyWh !== null && <span>{energy.format(session.energyWh / 1000)} kWh</span>}
+        </li>)}</ul> : <p>Inga laddningar ännu.</p>}
+        {overview.page.hasMore && <Link className="inline-flex min-h-11 items-center underline" href={path + '?' + next.toString()}>Visa äldre laddningar</Link>}
+      </section>
+      <details>
+        <summary className="cursor-pointer">Hantera kontokoppling</summary>
+        <p className="my-2">Om du tar bort kopplingen kan du fortfarande logga in via laddportalen.</p>
+        <RemoveLinkForm />
+      </details>
+    </div>
+  )
+}
+
+export default async function ChargingPage({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}) {
+  const query = await searchParams
+  return (
+    <div className="mx-auto max-w-6xl px-6 py-10">
+      <nav className="mb-6 flex gap-5" aria-label="Mina tjänster">
+        <Link className="inline-flex min-h-11 items-center hover:underline" href="/mina-sidor">El</Link>
+        <Link className="inline-flex min-h-11 items-center font-semibold text-[var(--gx-accent)]" href={path} aria-current="page">Laddning</Link>
+      </nav>
+      <h1 className="mb-6 text-4xl font-semibold">Laddning</h1>
+      {query.feedback === 'invalid' && <p className="mb-4" role="status">Kopplingen kunde inte verifieras. Starta ett nytt försök.</p>}
+      {query.feedback === 'unavailable' && <p className="mb-4" role="status">Kopplingen kan inte hanteras just nu. Försök igen om en stund.</p>}
+      <ChargingContent searchParams={query} />
+    </div>
+  )
+}
