@@ -3,11 +3,21 @@ import Link from 'next/link'
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import { formatChargingPrice, loadPublicChargingOffers } from '@/lib/charging/publicOffers'
+import { chargingPwaEnabled, chargingPwaIcons, chargingPwaManifest, chargingPwaScope, chargingPwaWorker } from '@/lib/charging/publicPwa'
+import PwaRegistration from './PwaRegistration'
 
-export const metadata: Metadata = {
-  title: 'Gridex Laddning – ladda hemma och på vägen',
-  description: 'Jämför Gridex laddabonnemang och se pris, tillgänglighet och villkor.',
-  alternates: { canonical: 'https://gridex.se/laddning' },
+export function generateMetadata(): Metadata {
+  const icons = chargingPwaIcons.map(({ src, sizes, type }) => ({ url: src, sizes, type }))
+  return {
+    title: 'Gridex Laddning – ladda hemma och på vägen',
+    description: 'Jämför Gridex laddabonnemang och se pris, tillgänglighet och villkor.',
+    alternates: { canonical: 'https://gridex.se/laddning' },
+    ...(chargingPwaEnabled() ? {
+      manifest: chargingPwaManifest,
+      appleWebApp: { capable: true, title: 'Gridex Laddning' },
+      icons: { icon: icons, apple: icons[0] },
+    } : {}),
+  }
 }
 
 async function ChargingOffers() {
@@ -50,6 +60,7 @@ async function ChargingOffers() {
 export default function ChargingPage() {
   return (
     <div className="mx-auto max-w-6xl px-6 pb-12">
+      {chargingPwaEnabled() && <PwaRegistration script={chargingPwaWorker} scope={chargingPwaScope} />}
       <section className="grid items-center gap-8 py-12 md:grid-cols-2 md:py-20">
         <div>
           <p className="mb-4 font-medium text-[var(--gx-accent)]">Gridex Laddning</p>
