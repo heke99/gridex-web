@@ -1,15 +1,17 @@
-import { chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
+import { chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession, isChargingCursor } from '@/packages/mobile-foundation/src/chargingOverview'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { ChargingServiceError, chargingAccountHref, chargingHttpsOrigin, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
 import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
+import ChargingHistoryNavigation from './ChargingHistoryNavigation'
 
 const path = '/mina-sidor/laddning'
 const portal = 'https://ladda.flexexa.com/'
 const date = new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'})
 const energy = new Intl.NumberFormat('sv-SE',{maximumFractionDigits:2})
+const historyFocusTarget = { tabIndex: -1, 'data-charging-history-focus': true }
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title:'Laddning – Mina sidor',robots:{index:false,follow:false} }
@@ -54,36 +56,36 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
     if (error instanceof CustomerPortalAccessError) redirect('/login?' + new URLSearchParams({next:current}))
     return null
   })
-  if (!subject) return <p role="status">Inloggningen kan inte verifieras just nu. <Link className="underline" href={current} prefetch={false}>Försök igen</Link>.</p>
+  if (!subject) return <p role="status" {...historyFocusTarget}>Inloggningen kan inte verifieras just nu. <Link className="underline" href={current} prefetch={false}>Försök igen</Link>.</p>
   if (!chargingLinkEnabled()) {
-    return <p>Du kan se din bil, ditt abonnemang och din laddhistorik i <a className="underline" href={portal}>laddportalen</a>.</p>
+    return <p {...historyFocusTarget}>Du kan se din bil, ditt abonnemang och din laddhistorik i <a className="underline" href={portal}>laddportalen</a>.</p>
   }
 
   if (!options) {
     query.delete('cursor')
     const firstPage = chargingOptions(query)
     const href = firstPage ? chargingAccountHref(path,firstPage) : path
-    return <p role="status">Kontot eller sidan kunde inte hämtas. <Link className="underline" href={href} prefetch={false}>Visa Laddning</Link>.</p>
+    return <p role="status" {...historyFocusTarget}>Kontot eller sidan kunde inte hämtas. <Link className="underline" href={href} prefetch={false}>Visa Laddning</Link>.</p>
   }
 
   const overview = await loadChargingOverview(subject,options).catch(error =>
     error instanceof ChargingServiceError ? error : null)
   if (overview instanceof ChargingServiceError && overview.status === 409) {
-    return <div className="space-y-3"><p>Verifiera ditt befintliga laddkonto för att se din bil, ditt abonnemang och din laddhistorik här.</p><LinkForm /></div>
+    return <div className="space-y-3"><p {...historyFocusTarget}>Verifiera ditt befintliga laddkonto för att se din bil, ditt abonnemang och din laddhistorik här.</p><LinkForm /></div>
   }
   if (overview instanceof ChargingServiceError && overview.status === 403) {
-    return <div className="space-y-3"><p role="status">Du har inte åtkomst till det här laddkontot.</p>
+    return <div className="space-y-3"><p role="status" {...historyFocusTarget}>Du har inte åtkomst till det här laddkontot.</p>
       {options.account ? <Link className="underline" href={path} prefetch={false}>Visa mitt laddkonto</Link> : <><LinkForm returning /><RemoveLinkForm /></>}
       <p><a className="underline" href="mailto:info@flexexa.com">Kontakta laddsupporten</a></p>
     </div>
   }
   if (overview instanceof ChargingServiceError && overview.code === 'charging_cursor_invalid' && options.cursor) {
     const firstPage = chargingAccountHref(path,{account:options.account,cursor:null})
-    return <p role="status">Den här sidan med laddhistorik kan inte öppnas. <Link className="underline" href={firstPage} prefetch={false}>Visa de senaste laddningarna</Link>.</p>
+    return <p role="status" {...historyFocusTarget}>Den här sidan med laddhistorik kan inte öppnas. <Link className="underline" href={firstPage} prefetch={false}>Visa de senaste laddningarna</Link>.</p>
   }
 
   if (!overview || overview instanceof ChargingServiceError) {
-    return <p role="status">Laddningen kan inte hämtas just nu. <Link className="underline" href={current} prefetch={false}>Försök igen</Link>.</p>
+    return <p role="status" {...historyFocusTarget}>Laddningen kan inte hämtas just nu. <Link className="underline" href={current} prefetch={false}>Försök igen</Link>.</p>
   }
 
   const plate = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]))
@@ -191,7 +193,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         </form>
       </section>}
       <section>
-        <h2 className="mb-3 text-xl font-semibold">Laddhistorik</h2>
+        <h2 className="mb-3 text-xl font-semibold" {...historyFocusTarget}>{options.cursor ? 'Äldre laddningar' : 'Laddhistorik'}</h2>
         {history.length ? <ul className="divide-y divide-white/10">{history.map(session => <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
           <Link href={`${path}/sessioner/${session.id}`} aria-label={`Visa laddsession ${date.format(new Date(session.createdAt))}`} className="underline">{date.format(new Date(session.createdAt))}</Link>
           {plate.has(session.vehicleId) && <span>{plate.get(session.vehicleId)}</span>}
@@ -221,6 +223,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
 
 export default async function ChargingPage({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}) {
   const query = await searchParams
+  const cursor = isChargingCursor(query.cursor) ? query.cursor : null
   return (
     <div className="mx-auto max-w-6xl px-6 py-10">
       <nav className="mb-6 flex gap-5" aria-label="Mina tjänster">
@@ -230,7 +233,9 @@ export default async function ChargingPage({searchParams}: {searchParams:Promise
       <h1 className="mb-6 text-4xl font-semibold">Laddning</h1>
       {query.feedback === 'invalid' && <p className="mb-4" role="status">Kopplingen kunde inte verifieras. Starta ett nytt försök.</p>}
       {query.feedback === 'unavailable' && <p className="mb-4" role="status">Kopplingen kan inte hanteras just nu. Försök igen om en stund.</p>}
-      <ChargingContent searchParams={query} />
+      <ChargingHistoryNavigation cursor={cursor}>
+        <ChargingContent searchParams={query} />
+      </ChargingHistoryNavigation>
     </div>
   )
 }

@@ -133,6 +133,7 @@ test('charging overview SSR retries the signed account and history scope and han
   const scopedQuery = new URLSearchParams({account,cursor}).toString();
   const exactScope = overview+'?'+scopedQuery;
   const first = await render({...selected,feedback:'unavailable'});
+  assert.match(first, /role="status" tabindex="-1" data-charging-history-focus="true">Laddningen kan inte hämtas just nu/);
   const retryHref = first.match(/href="([^"]+)">Försök igen<\/a>/)?.[1]?.replaceAll('&amp;','&');
   assert.equal(retryHref,exactScope);
   assert.equal(requests.length,1);
@@ -143,7 +144,9 @@ test('charging overview SSR retries the signed account and history scope and han
     page:{hasMore:false,nextCursor:null},
   }};
   const retryQuery = Object.fromEntries(new URL(retryHref,localOrigin).searchParams);
-  assert.match(await render(retryQuery),/RETRY01/);
+  const recovered = await render(retryQuery);
+  assert.match(recovered,/RETRY01/);
+  assert.match(recovered,/tabindex="-1" data-charging-history-focus="true">Äldre laddningar<\/h2>/);
   assert.equal(requests.length,2);
 
   outcome = {status:403,body:{error:'charging_access_denied'}};
@@ -156,6 +159,7 @@ test('charging overview SSR retries the signed account and history scope and han
 
   outcome = {status:400,body:{error:'INVALID_CURSOR'}};
   const stale = await render(selected);
+  assert.match(stale, /role="status" tabindex="-1" data-charging-history-focus="true">Den här sidan med laddhistorik/);
   assert.ok(stale.includes(`href="${overview}?account=${account}">Visa de senaste laddningarna`));
   assert.doesNotMatch(stale,/Försök igen/);
   assert.equal(requests.length,4);
