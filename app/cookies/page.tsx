@@ -36,6 +36,7 @@ export default function CookiePolicyPage() {
         <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-7 text-gray-300">
           <li><strong className="text-white">Nödvändiga cookies</strong> används för inloggning, säkerhet och formulärfunktioner.</li>
           <li><strong className="text-white">Cookieval</strong> sparas lokalt i webbläsaren så att vi vet om bannern ska visas igen.</li>
+          <li id="energiguide-lagring" className="scroll-mt-24"><strong className="text-white">Energiguidens utkast</strong> innehåller dina svar och vilket steg du är på. Det sparas lokalt i den aktuella fliken och kan återupptas i 30 minuter efter senaste ändringen. Kartläggningen görs i webbläsaren. Du kan rensa svaren direkt i guiden.</li>
           <li><strong className="text-white">Google Consent Mode</strong> startar med annons- och analyslagring avstängd. Om du accepterar uppdateras samtycket och Google kan använda cookies och full mätdata enligt ditt val.</li>
         </ul>
       </section>
