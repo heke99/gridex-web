@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {renderToStaticMarkup} from 'react-dom/server';
+import {renderToReadableStream,renderToStaticMarkup} from 'react-dom/server';
 import {fixtureSessionCookie,withBrowserSession} from './fixtures/gridex-link-browser-session.mjs';
 import {productionTermsEvidence,sandboxTermsEvidence} from './fixtures/charging-terms-evidence.mjs';
 
@@ -60,4 +60,45 @@ test('the private web order renders verified terms evidence with only the publis
     assert.doesNotMatch(markup,/Dokumentets SHA-256|outside\.fixture\.invalid/);
     assert.ok(markup.includes('href="'+productionUrl+'"'));
   }
+
+  await t.test('order history and details distinguish stored payment holds and checkout failures',async () => {
+    const {default:History} = await import('../app/mina-sidor/laddning/bestallningar/page.tsx');
+    const historyPath = `/mina-sidor/laddning/bestallningar?account=${accountId}`;
+    const historyRequest = new Request('https://web.fixture.invalid'+historyPath,{headers:target.headers});
+    for (const [status,checkoutFailure,label,paymentHeldForElectricity] of [
+      ['pending','expired','Betalningslänken har gått ut'],
+      ['pending','async_payment_failed','Betalningen misslyckades'],
+      ['pending','unknown','Betalning behandlas'],
+      ['pending',undefined,'Betalning behandlas'],
+      ['pending',undefined,'Laddbetalningen väntar på Gridex',true],
+      ['paid','expired','Betald'],
+      ['refunded','async_payment_failed','Återbetald'],
+    ]) {
+      globalThis.fetch = async (input,options) => {
+        const url = new URL(input);
+        assert.equal(url.origin,api);
+        assert.equal(options.cache,'no-store');
+        const order = {id:reference,accountId,vehicleId:null,plate:null,status,createdAt:at,checkoutFailure,paymentHeldForElectricity,
+          checkoutUrl:'https://payments.fixture.invalid/private'};
+        if (url.pathname === '/v1/gridex/charging/orders') {
+          assert.equal(url.search,'?account='+accountId);
+          return Response.json({accountId,orders:[order],page:{hasMore:false,nextCursor:null}});
+        }
+        assert.equal(url.pathname,`/v1/gridex/charging/orders/${reference}`);
+        return Response.json(order);
+      };
+      const history = await withBrowserSession(historyRequest,sessions,async () => {
+        const page = await History({searchParams:Promise.resolve({account:accountId})});
+        const stream = await renderToReadableStream(page);
+        await stream.allReady;
+        return new Response(stream).text();
+      });
+      const detail = await withBrowserSession(target,sessions,()=>Page({params:Promise.resolve({kind:'ordrar',reference})}));
+      for (const markup of [history,renderToStaticMarkup(detail)]) {
+        assert.ok(markup.includes(label),label);
+        assert.doesNotMatch(markup,/payments\.fixture\.invalid/);
+        if (paymentHeldForElectricity) assert.doesNotMatch(markup,/Betalning behandlas/);
+      }
+    }
+  });
 });

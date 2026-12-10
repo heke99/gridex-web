@@ -91,7 +91,7 @@ async function OrderHistory({ searchParams }: { searchParams: SearchParams }) {
         <ul className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-[var(--gx-surface)] px-5">
           {result.orders.map(order => {
             const date = formatCustomerDate(order.createdAt)
-            const status = chargingOrderLabel(order.status)
+            const status = chargingOrderLabel(order.status,order.checkoutFailure,order.paymentHeldForElectricity)
             return (
               <li key={order.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
                 <Link

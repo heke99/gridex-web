@@ -186,6 +186,51 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     await reply(await detail('sessions'),200,'SessionDetailResponse');
   });
 
+  await t.test('scoped order history and detail only project the stored failure for pending orders', async () => {
+    for (const [status,checkoutFailure,visible] of [
+      ['pending','expired',true],['pending','async_payment_failed',true],['pending','unknown',false],
+      ['pending',{status:'expired'},false],['paid','expired',false],['refunded','async_payment_failed',false],['blocked','expired',false],
+    ]) {
+      const row = {...order,status,checkoutFailure,checkoutUrl:'https://payments.fixture.invalid/private'};
+      signedResponse = url => url.pathname.endsWith('/orders') ? Response.json({...orders,orders:[row]}) : Response.json(row);
+      const list = await reply(await orderRoute(mobileRequest('/orders?account='+account)),200,'OrdersResponse');
+      const detail = await reply(await detailRoute(mobileRequest('/orders/'+reference),{
+        params:Promise.resolve({kind:'orders',reference}),
+      }),200,'OrderDetailResponse');
+      const expected = {...order,status,...(visible ? {checkoutFailure} : {})};
+      assert.deepEqual(list.data.charging.orders,[expected]);
+      assert.deepEqual(detail.data.charging,{...expected,energyWh:null});
+    }
+  });
+
+  await t.test('scoped charging order reads expose only genuine pending Gridex payment holds', async () => {
+    const read = row => {
+      signedResponse = url => url.pathname.endsWith('/orders') ? Response.json({...orders,orders:[row]}) : Response.json(row);
+      return Promise.all([
+        orderRoute(mobileRequest('/orders?account='+account)),
+        detailRoute(mobileRequest('/orders/'+reference),{params:Promise.resolve({kind:'orders',reference})}),
+      ]);
+    };
+    const pending = {...order,status:'pending'};
+    for (const expected of [pending,{...pending,paymentHeldForElectricity:true}]) {
+      const [list,detail] = await read({
+        ...expected,
+        ...(expected.paymentHeldForElectricity ? {checkoutFailure:'expired'} : {}),
+        checkoutUrl:'https://payments.fixture.invalid/private',
+      });
+      assert.deepEqual((await reply(list,200,'OrdersResponse')).data.charging.orders,[expected]);
+      assert.deepEqual((await reply(detail,200,'OrderDetailResponse')).data.charging,{...expected,energyWh:null});
+    }
+    for (const row of [
+      ...[false,null,'true',1].map(value=>({...pending,paymentHeldForElectricity:value})),
+      ...['paid','blocked','refunded'].map(status=>({...order,status,paymentHeldForElectricity:true})),
+    ]) {
+      for (const response of await read({...row,checkoutUrl:'https://payments.fixture.invalid/private'})) {
+        assert.deepEqual(await reply(response,503,'Error'),{code:'charging_unavailable'});
+      }
+    }
+  });
+
   await t.test('exposes stored order agreement and only links exact verified terms versions', async () => {
     const { chargingOrderTermsDocument } = await import('../packages/mobile-foundation/src/chargingOverview.ts');
     const agreement = {
