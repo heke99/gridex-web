@@ -74,7 +74,9 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
   const historyEmpty = activeSessions && (options.cursor || overview.page.hasMore) ? 'Inga avslutade laddningar på den här sidan.'
     : activeSessions && (activeSessions.items.length || overview.sessions.length) ? 'Inga avslutade laddningar ännu.' : 'Inga laddningar ännu.'
   const next = new URLSearchParams({account:overview.accountId})
+  const accountQuery = next.toString()
   if (overview.page.nextCursor) next.set('cursor',overview.page.nextCursor)
+  const selectedAccount = overview.accounts.find(account => account.id === overview.accountId)
   return (
     <div className="space-y-7">
       {overview.accounts.length > 1 && <form method="get" className="flex flex-wrap items-end gap-3">
@@ -92,6 +94,10 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
           {overview.vehicles.length ? <ul className="space-y-2">{overview.vehicles.map(vehicle => <li key={vehicle.id}>
             {vehicle.plate} <span className="text-sm text-[var(--gx-text-muted)]">· {vehicle.verified ? 'Verifierad' : 'Väntar på verifiering'}</span>
           </li>)}</ul> : <p>Inga bilar på kontot.</p>}
+          {overview.vehiclesHasMore && <Link
+            href={`${path}/bilar?${accountQuery}`} prefetch={false}
+            className="mt-2 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+          >Visa alla bilar</Link>}
         </section>
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Abonnemang</h2>
@@ -132,11 +138,16 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         </li>)}</ul> : <p>{historyEmpty}</p>}
         {overview.page.hasMore && <Link className="inline-flex min-h-11 items-center underline" href={path + '?' + next.toString()}>Visa äldre laddningar</Link>}
       </section>
-      <Link
-        href={`${path}/bestallningar?${new URLSearchParams({account:overview.accountId})}`}
-        prefetch={false}
-        className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
-      >Visa beställningar</Link>
+      <div className="flex flex-wrap gap-x-5">
+        <Link
+          href={`${path}/bestallningar?${accountQuery}`} prefetch={false}
+          className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+        >Visa beställningar</Link>
+        {selectedAccount?.canReadRoamingCostPeriods && <Link
+          href={`${path}/flottkostnader?${accountQuery}`} prefetch={false}
+          className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+        >Visa flottkostnader</Link>}
+      </div>
       <details>
         <summary className="cursor-pointer">Hantera kontokoppling</summary>
         <p className="my-2">Om du tar bort kopplingen kan du fortfarande logga in via laddportalen.</p>

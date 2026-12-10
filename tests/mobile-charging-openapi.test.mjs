@@ -45,8 +45,10 @@ function mobileRequest(route, headers = {authorization:'Bearer ' + token,'X-Grid
   return new Request('https://web.charging.fixture.invalid' + path + route,{headers});
 }
 
-test('charging OpenAPI documents four private read operations and validates the order example', () => {
-  assert.deepEqual(Object.keys(spec.paths),[path+'/overview',path+'/orders',path+'/orders/{reference}',path+'/sessions/{reference}']);
+test('charging OpenAPI documents the private read operations and validates the order example', () => {
+  assert.deepEqual(Object.keys(spec.paths),[
+    path+'/overview',path+'/orders',path+'/vehicles',path+'/roaming-cost-periods',path+'/orders/{reference}',path+'/sessions/{reference}',
+  ]);
   assert.deepEqual(spec.security,[{gridexSession:[]}]);
   for (const route of Object.values(spec.paths)) {
     assert.deepEqual(Object.keys(route),['get']);
@@ -99,7 +101,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
       return authUser ? Response.json(authUser) : Response.json({message:'Session missing'},{status:401});
     }
     assert.equal(url.origin,apiOrigin,'the fixture forbids all other network destinations');
-    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
+    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|vehicles|roaming-cost-periods|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
     const [header,payload,signature] = request.headers.get('authorization').slice(7).split('.');
     assert.equal(signature,createHmac('sha256',secret).update(header+'.'+payload).digest('base64url'));
     const assertion = JSON.parse(Buffer.from(payload,'base64url').toString());
@@ -111,6 +113,8 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     return signedResponse(url);
   };
   const orderRoute = (await import('../app/api/mobile/customer/charging/orders/route.ts')).GET;
+  const vehiclesRoute = (await import('../app/api/mobile/customer/charging/vehicles/route.ts')).GET;
+  const fleetCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/route.ts')).GET;
   const overviewRoute = (await import('../app/api/mobile/customer/charging/overview/route.ts')).GET;
   const detailRoute = (await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts')).GET;
   const reply = async (response, status, schema) => {
@@ -176,6 +180,63 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     const detail = (kind) => detailRoute(mobileRequest('/'+kind+'/'+reference),{params:Promise.resolve({kind,reference})});
     assert.deepEqual((await reply(await detail('orders'),200,'OrderDetailResponse')).data.charging,{...order,energyWh:null});
     await reply(await detail('sessions'),200,'SessionDetailResponse');
+  });
+
+  await t.test('reads scoped vehicles and projects only public vehicle fields', async () => {
+    const vehiclePage = {accountId:account,items:[{id:vehicle,plate:'TEST123',verified:true}],nextCursor:null};
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+'/vehicles?account='+account+'&cursor=previous_page');
+      return Response.json({...vehiclePage,items:[{...vehiclePage.items[0],verificationRef:'fixture-private',providerVehicleId:'fixture-private'}]});
+    };
+    const query = '/vehicles?account='+account+'&cursor=previous_page';
+    assert.deepEqual((await reply(await vehiclesRoute(mobileRequest(query)),200,'VehiclesResponse')).data.charging,vehiclePage);
+
+    signedResponse = () => Response.json({error:'INVALID_CURSOR'},{status:400});
+    assert.deepEqual(await reply(await vehiclesRoute(mobileRequest(query)),400,'Error'),{code:'charging_cursor_invalid'});
+    signedResponse = () => Response.json({...vehiclePage,accountId:foreignAccount});
+    assert.deepEqual(await reply(await vehiclesRoute(mobileRequest(query)),503,'Error'),{code:'charging_unavailable'});
+  });
+
+  await t.test('forwards a canonical fleet month and retains exact sealed amounts', async () => {
+    const { formatChargingFleetAmount, formatChargingFleetEnergy } = await import('../packages/mobile-foundation/src/chargingOverview.ts');
+    const period = {
+      month:'2026-10',closedAt:createdAt,documentCount:'4',publicEnergyWh:'12009000',
+      publicCostExcludingVatMinor:'-1234567890123456789012345',currency:'SEK',
+    };
+    const costPage = {accountId:account,items:[period],nextCursor:null};
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+'/roaming-cost-periods?account='+account+'&cursor=2026-11');
+      return Response.json({...costPage,items:[{...period,invoiceId:'fixture-private',sealedBy:'fixture-private'}]});
+    };
+    const query = '/roaming-cost-periods?account='+account+'&cursor=';
+    const body = await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),200,'FleetCostsResponse');
+    assert.deepEqual(body.data.charging,costPage);
+    assert.equal(formatChargingFleetAmount(period.publicCostExcludingVatMinor),'−12\u00a0345\u00a0678\u00a0901\u00a0234\u00a0567\u00a0890\u00a0123,45\u00a0kr');
+    assert.equal(formatChargingFleetEnergy(period.publicEnergyWh),'12\u00a0009\u00a0kWh');
+    assert.equal(formatChargingFleetAmount('-1'),'−0,01\u00a0kr');
+    assert.equal(formatChargingFleetEnergy('1001'),'1,001\u00a0kWh');
+
+    const before = calls.length;
+    await reply(await fleetCostsRoute(mobileRequest(query+'2026-13')),400,'Error');
+    await reply(await fleetCostsRoute(mobileRequest(query+'2026-11&cursor=2026-10')),400,'Error');
+    assert.equal(calls.length,before);
+
+    signedResponse = () => Response.json({error:'charging_access_denied',private:'fixture detail'},{status:403});
+    assert.deepEqual(await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),403,'Error'),{code:'charging_access_denied'});
+    signedResponse = () => Response.json({...costPage,items:[{...period,publicCostExcludingVatMinor:500}]});
+    assert.deepEqual(await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),503,'Error'),{code:'charging_unavailable'});
+  });
+
+  await t.test('preserves fleet capabilities when available and legacy fields when absent', async () => {
+    const fleetOverview = {
+      ...overview,
+      accounts:[{...overview.accounts[0],kind:'business',canReadRoamingCostPeriods:true}],
+      vehiclesHasMore:true,
+    };
+    signedResponse = () => Response.json(fleetOverview);
+    assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,fleetOverview);
+    signedResponse = () => Response.json(overview);
+    assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,overview);
   });
 
   await t.test('shows an older active session independently of the selected history page', async () => {

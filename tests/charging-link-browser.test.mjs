@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createBrowserSites } from './fixtures/gridex-link-browser-https.mjs';
+import { seedFleetBrowserFixture, verifyFleetBrowserFixture } from './fixtures/gridex-link-browser-fleet.mjs';
 import { cookieValue, fixtureSessionCookie, getPortalSession, withBrowserSession } from './fixtures/gridex-link-browser-session.mjs';
 
 const webCheckout = fileURLToPath(new URL('../', import.meta.url));
@@ -20,6 +21,7 @@ const portalCookie = 'fixture-portal-session';
 const install = 'ios/preview/se.gridex.fixture/1.2.3/4/18.0';
 const createdAt = '2026-12-10T12:00:00.000Z';
 const localFetch = globalThis.fetch;
+const fleetEnabled = process.env.CHARGING_FIXTURE_FLEET === 'true';
 
 const html = body => new Response(`<!doctype html><html lang="sv"><meta charset="utf-8"><title>Lokal laddpilot</title>${body}</html>`, {
   headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' },
@@ -28,6 +30,15 @@ const html = body => new Response(`<!doctype html><html lang="sv"><meta charset=
 async function listen(server) {
   await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
   return `http://127.0.0.1:${server.address().port}`;
+}
+
+function registerBrowserCustomer({ claim, token, account }, sessions, tokens) {
+  const user = { id: randomUUID(), email: 'same@example.test', email_confirmed_at: createdAt, is_anonymous: false };
+  const webSession = randomUUID(), otherSession = randomUUID();
+  for (const id of [webSession, otherSession]) sessions.set(id, { user, claims: { iss: issuer, sub: user.id, session_id: id } });
+  tokens.set(token, { ...claim, sessionId: randomUUID(), issuedAt: Math.floor(Date.now() / 1000),
+    assurance: 'aal1', email: user.email, emailVerified: true });
+  return { token, account, webSession, otherSession };
 }
 
 async function seedCustomer(stack, sessions, tokens, label, products, plate, active = false) {
@@ -56,12 +67,8 @@ async function seedCustomer(stack, sessions, tokens, label, products, plate, act
     SELECT gen_random_uuid(),$1,$2,$3,'fixture','fixture','completed',$4::timestamptz+n*interval '1 minute'
     FROM generate_series(1,26) n`, [account, subscription, vehicle, createdAt]);
 
-  const user = { id: randomUUID(), email: 'same@example.test', email_confirmed_at: createdAt, is_anonymous: false };
-  const webSession = randomUUID(), otherSession = randomUUID();
-  for (const id of [webSession, otherSession]) sessions.set(id, { user, claims: { iss: issuer, sub: user.id, session_id: id } });
-  tokens.set(token, { ...claim, sessionId: randomUUID(), issuedAt: Math.floor(Date.now() / 1000),
-    assurance: 'aal1', email: user.email, emailVerified: true });
-  return { token, account, plate, vehicle, order, subscription, chargingSession, active, webSession, otherSession };
+  return { ...registerBrowserCustomer({ claim, token, account }, sessions, tokens),
+    plate, vehicle, order, subscription, chargingSession, active };
 }
 
 async function webSessionCookie(context, origin, value) {
@@ -100,6 +107,12 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
   const tokens = new Map(), sessions = new Map(), approvedCodes = new Map();
   const chargingOnly = await seedCustomer(stack, sessions, tokens, 'charging only', ['charging_subscription'], 'SIM101', true);
   const combined = await seedCustomer(stack, sessions, tokens, 'combined', ['charging_subscription', 'electricity_contract'], 'SIM202');
+  let fleet;
+  if (fleetEnabled) {
+    const { importChargingEvidence } = await fromCharging('src/charging-evidence.mjs');
+    const { closeRoamingCosts } = await fromCharging('src/roaming-cost-close.mjs');
+    fleet = await seedFleetBrowserFixture(stack, { importChargingEvidence, closeRoamingCosts });
+  }
   const key = randomBytes(32);
   const auth = { verify(token) {
     const claims = tokens.get(token);
@@ -144,7 +157,18 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
   const { GET: mobileOverview } = await import('../app/api/mobile/customer/charging/overview/route.ts');
   const { GET: mobileOrders } = await import('../app/api/mobile/customer/charging/orders/route.ts');
   const { GET: mobileDetail } = await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts');
-  const { ChargingServiceError, chargingLinkEnabled, loadChargingOverview, loadChargingOrders, loadChargingDetail } = await import('../lib/charging/accountLink.ts');
+  const { ChargingServiceError, chargingLinkEnabled, loadChargingOverview, loadChargingOrders, loadChargingDetail,
+    loadChargingVehicles, loadChargingFleetCosts } = await import('../lib/charging/accountLink.ts');
+  const webReads = new Map([['overview',loadChargingOverview],['orders',loadChargingOrders]]);
+  const mobileReads = new Map([['overview',mobileOverview],['orders',mobileOrders]]);
+  if (fleet) {
+    const { GET: mobileVehicles } = await import('../app/api/mobile/customer/charging/vehicles/route.ts');
+    const { GET: mobileCosts } = await import('../app/api/mobile/customer/charging/roaming-cost-periods/route.ts');
+    mobileReads.set('vehicles', mobileVehicles);
+    mobileReads.set('roaming-cost-periods', mobileCosts);
+    webReads.set('vehicles', loadChargingVehicles);
+    webReads.set('roaming-cost-periods', loadChargingFleetCosts);
+  }
 
   const webRead = async (url) => {
     const headers = { 'Cache-Control': 'private, no-store' };
@@ -152,8 +176,8 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
     const { user } = await getPortalSession();
     const account = url.searchParams.get('account'), cursor = url.searchParams.get('cursor');
     try {
-      if (url.pathname === '/fixture/web/overview') return Response.json(await loadChargingOverview(user.id, { account, cursor }), { headers });
-      if (url.pathname === '/fixture/web/orders') return Response.json(await loadChargingOrders(user.id, { account, cursor }), { headers });
+      const readList = webReads.get(url.pathname.slice('/fixture/web/'.length));
+      if (readList) return Response.json(await readList(user.id, { account, cursor }), { headers });
       const [, , , section, reference] = url.pathname.split('/');
       return Response.json(await loadChargingDetail(user.id, { section, reference }), { headers });
     } catch (error) {
@@ -169,10 +193,11 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
         const params = Promise.resolve({ action: url.pathname.slice(link.length) });
         return (request.method === 'POST' ? linkPost : linkGet)(request, { params });
       }
-      if (url.pathname === mobile + 'overview') return mobileOverview(request);
-      if (url.pathname === mobile + 'orders') return mobileOrders(request);
       if (url.pathname.startsWith(mobile)) {
-        const [kind, reference] = url.pathname.slice(mobile.length).split('/');
+        const resource = url.pathname.slice(mobile.length);
+        const readList = mobileReads.get(resource);
+        if (readList) return readList(request);
+        const [kind, reference] = resource.split('/');
         return mobileDetail(request, { params: Promise.resolve({ kind, reference }) });
       }
       if (url.pathname.startsWith('/fixture/web/')) return webRead(url);
@@ -315,6 +340,16 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
     assert.equal((await browserRequest(page, mobile + 'orders/' + customer.order, customer.webSession)).data.data.charging.id, customer.order);
     assert.equal((await browserRequest(page, '/fixture/web/laddsession/' + customer.chargingSession)).data.id, customer.chargingSession);
   }
+
+  if (fleet) await t.test('fleet vehicles and sealed costs honor live company membership across Web and app', async () => {
+    const connect = async person => {
+      const customer = registerBrowserCustomer(person, sessions, tokens);
+      const { page } = await start(customer);
+      await approve(page, 204);
+      return { page, webSession:customer.webSession };
+    };
+    await verifyFleetBrowserFixture(fleet, { connect, browserRequest });
+  });
 
   const revoked = first.page.waitForResponse(response => response.url() === sites.webOrigin + link + 'revoke');
   await first.page.getByRole('button', { name: 'Ta bort kopplingen' }).click();
