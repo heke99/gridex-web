@@ -1232,6 +1232,49 @@ const noOrderRead = async () => assert.fail('Opening the charging overview must 
 const noFleetRead = async () => assert.fail('The charging overview must leave fleet reads lazy');
 const noHomeSettlementRead = async () => assert.fail('Opening the charging overview must leave home settlement reads lazy');
 
+test('a denied charging account can be left through a fresh default read', async () => {
+  const allowed = {id:activeChargeAccount,kind:'personal',name:'Mitt laddkonto'};
+  const revoked = {id:otherChargingOrderAccount,kind:'business',name:'Gamla företaget'};
+  const overview = {
+    ...activeChargeOverview, accounts:[allowed,revoked], accountId:revoked.id,
+    vehicles:[{id:activeChargeVehicle,plate:'GAMMAL123',verified:true}],
+  };
+  const received = [];
+  const read = (query,signal) => new Promise(resolve => received.push({query,signal,resolve}));
+  const result = () => JSON.stringify(view.toJSON());
+  const press = label => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node => node.props.accessibilityRole === 'button'
+      && node.findAllByType('Text').some(text => text.props.children === label));
+    assert.ok(button,label);
+    button.props.onPress();
+  });
+  let view;
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel,{
+      theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+      readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,
+    })); });
+    await act(async () => received[0].resolve({data:overview}));
+    assert.match(result(),/Gamla företaget.*GAMMAL123/);
+    await press(revoked.name);
+    assert.deepEqual(received[1].query,{account:revoked.id});
+    assert.doesNotMatch(result(),/Gamla företaget|GAMMAL123/);
+    await act(async () => received[1].resolve({error:'denied'}));
+    assert.match(result(),/Du har inte åtkomst.*Visa andra laddkonton/);
+    assert.doesNotMatch(result(),/Gamla företaget|GAMMAL123/);
+    assert.equal(received.length,2);
+
+    await press('Visa andra laddkonton');
+    assert.deepEqual(received[2].query,{});
+    assert.doesNotMatch(result(),/Gamla företaget|GAMMAL123/);
+    await act(async () => received[2].resolve({data:{...activeChargeOverview,accounts:[allowed]}}));
+    assert.match(result(),/HIST123/);
+    assert.doesNotMatch(result(),/Gamla företaget|GAMMAL123|Du har inte åtkomst/);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
 test('native current charging uses the independent account-scoped list and preserves the history cursor on refresh', async () => {
   const statuses = ['pending', 'uncertain', 'charging', 'stopping'];
   const items = Array.from({ length: 25 }, (_, index) => ({

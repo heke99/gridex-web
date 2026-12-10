@@ -135,6 +135,14 @@ test('a charging push waits for login, opens the resolved session and rechecks a
     if (url.pathname === apiPath(`charging/sessions/${revokedSession}`)) {
       return Response.json({ code: 'charging_access_denied' }, { status: 403 });
     }
+    if (url.pathname === apiPath('charging/overview')) {
+      assert.equal(init.cache,'no-store');
+      const alternateAccount = '99999999-9999-4999-8999-999999999999';
+      return Response.json({data:{charging:{
+        accountId:alternateAccount,accounts:[{id:alternateAccount,kind:'personal',name:'Mitt laddkonto'}],
+        vehicles:[{id:vehicle,plate:'NYBIL1',verified:true}],subscriptions:[],sessions:[],page:{hasMore:false,nextCursor:null},
+      }}});
+    }
     if (url.pathname === apiPath('contracts')) return Response.json({ data: { contracts: [] } });
     if (url.pathname === apiPath('notifications')) return Response.json({ data: { notifications: [] } });
     assert.fail(`Unexpected synthetic customer path: ${url.pathname}`);
@@ -179,6 +187,16 @@ test('a charging push waits for login, opens the resolved session and rechecks a
     assert.match(content(), /Uppgiften är inte tillgänglig för ditt laddkonto/);
     assert.doesNotMatch(content(), /OWN123/);
     assert.deepEqual(detailReads(), [apiPath(`charging/sessions/${ownSession}`), apiPath(`charging/sessions/${revokedSession}`)]);
+    assert.equal(requestPaths.includes(apiPath('charging/overview')),false);
+    const otherAccounts = view.root.findAllByType('Pressable').find(node => node.props.accessibilityRole === 'button'
+      && node.findAllByType('Text').some(text => text.props.children === 'Visa andra laddkonton'));
+    assert.ok(otherAccounts);
+    await act(async () => otherAccounts.props.onPress());
+    assert.equal(activeTab(),'Laddning');
+    assert.match(content(),/NYBIL1/);
+    assert.doesNotMatch(content(),/Laddsession|OWN123/);
+    assert.deepEqual(requestPaths.filter(path => path === apiPath('charging/overview')),[apiPath('charging/overview')]);
+    assert.equal(linkStorage.has('gridex.app-link.links.example.test'),false);
 
     await act(async () => fixture.receive(pushResponse(foreign)));
     assert.ok(requestPaths.includes(apiPath(`push/message/${foreign}`)));

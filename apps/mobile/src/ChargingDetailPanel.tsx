@@ -39,6 +39,7 @@ export function ChargingDetailPanel({target, theme, read, back}: {
   const action = {minHeight:48,justifyContent:'center' as const};
   const text = {color:theme.text};
   const value = result?.revision === revision ? result.value : null;
+  const denied = value && 'error' in value && value.error === 'denied';
   const order = target.section === 'laddorder' && value && 'data' in value ? value.data : undefined;
   const agreement = order?.agreement;
   const withdrawal = order?.withdrawal;
@@ -54,7 +55,9 @@ export function ChargingDetailPanel({target, theme, read, back}: {
     catch { setTermsError(true); }
   };
   return <View style={{gap:10}}>
-    <Pressable accessibilityRole="button" style={action} onPress={back}><Text style={{color:theme.accent}}>Tillbaka till Laddning</Text></Pressable>
+    <Pressable accessibilityRole="button" style={action} onPress={back}>
+      <Text style={{color:theme.accent}}>{denied ? 'Visa andra laddkonton' : 'Tillbaka till Laddning'}</Text>
+    </Pressable>
     <Text accessibilityRole="header" style={[text,{fontSize:20}]}>{target.section === 'laddsession' ? 'Laddsession' : 'Laddorder'}</Text>
     {!value ? <ActivityIndicator accessibilityLabel="Hämtar laddningen" color={theme.accent} /> : 'data' in value ? <>
       <Text style={text}>{chargingDetailLabel(target, value.data)}</Text>
