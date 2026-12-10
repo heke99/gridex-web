@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { loadChargingHomeSettlements } from '@/lib/charging/accountLink'
 import { formatChargingFleetAmount, formatChargingFleetEnergy, isChargingMonth, isChargingOverviewId } from '@/packages/mobile-foundation/src/chargingOverview'
@@ -28,7 +29,7 @@ export default async function ChargingHomeSettlementsPage({ params, searchParams
         emptyMessage="Inget beräknat hemunderlag kan visas för abonnemanget."
         notFoundMessage="Hemunderlaget är inte tillgängligt för abonnemanget."
         nextLabel="Visa äldre perioder"
-        renderItems={periods => <ul aria-label="Stängda perioder" className="space-y-4">
+        renderItems={(periods, result) => <ul aria-label="Stängda perioder" className="space-y-4">
           {periods.map(({ month, reimbursement, surcharge }) => <li
             key={month}
             className="space-y-3 rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5"
@@ -50,6 +51,12 @@ export default async function ChargingHomeSettlementsPage({ params, searchParams
                 </dd> : <dd>{surcharge.status === 'pending' ? 'Inväntar underlag' : 'Ej tillämpligt'}</dd>}
               </div>
             </dl>
+            <Link
+              href={`/mina-sidor/laddning/hemunderlag/${subscription}/${month}/faktura?${new URLSearchParams({account:result.accountId})}`}
+              prefetch={false}
+              aria-label={`Kontrollera laddfakturan för ${month}`}
+              className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+            >Kontrollera laddfaktura</Link>
           </li>)}
         </ul>}
       />

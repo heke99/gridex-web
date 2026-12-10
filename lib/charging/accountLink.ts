@@ -1,5 +1,6 @@
 import type { ChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
+import { approvedDocumentUrl, record } from '@/lib/mobile/customerDetails'
 import {
   isChargingCursor, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingOverview, chargingDetailResource,
   parseChargingDetail, parseChargingOrders, parseChargingVehicles, parseChargingFleetCosts, parseChargingFleetVehicleCosts,
@@ -101,7 +102,10 @@ export async function callChargingService(subject: string, op: Operation, target
     }
     if (response.status === 404 && op === 'charging.read') {
       const body = await response.json().catch(() => null)
-      if (body?.error === 'charging_item_not_found') throw new ChargingServiceError(404, body.error)
+      if (body?.error === 'charging_item_not_found' ||
+        (body?.error === 'charging_invoice_unavailable' && target.startsWith(chargingHomeSettlementsPath + '/') && target.includes('/invoice?'))) {
+        throw new ChargingServiceError(404, body.error)
+      }
     }
     if (!response.ok) throw new Error('Charging provider returned an unsupported status')
     return response.status === 204 ? null : await response.json() as unknown
@@ -192,6 +196,26 @@ export async function loadChargingHomeSettlements(subject: string, options: {acc
   } catch {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }
+}
+
+export async function loadChargingHomeInvoice(subject: string, requested: {account: string; subscription: string; month: string}) {
+  const {account,subscription,month} = requested
+  if (!isChargingId(account) || !isChargingId(subscription) || !isChargingMonth(month)) {
+    throw new ChargingServiceError(404, 'charging_invoice_unavailable')
+  }
+  const query = new URLSearchParams({account})
+  const target = `${chargingHomeSettlementsPath}/${subscription}/${month}/invoice?${query}`
+  const invoice = record(await callChargingService(subject, 'charging.read', target))
+  const {issuer,invoiceNumber,status} = invoice
+  const pdfUrl = approvedDocumentUrl(invoice.pdfUrl, ['https://pay.stripe.com'])
+  if (invoice.accountId !== account.toLowerCase() || invoice.subscriptionId !== subscription.toLowerCase() ||
+    invoice.month !== month || issuer !== 'Trafexa Nordic AB' ||
+    (status !== 'open' && status !== 'paid' && status !== 'uncollectible') ||
+    typeof invoiceNumber !== 'string' || invoiceNumber !== invoiceNumber.trim() || !invoiceNumber || invoiceNumber.length > 100 ||
+    /[\u0000-\u001f\u007f]/.test(invoiceNumber) || !pdfUrl || !/^\/invoice\/(?:[A-Za-z0-9_-]+\/)+pdf$/.test(new URL(pdfUrl).pathname)) {
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+  return {issuer,invoiceNumber,status,pdfUrl} as const
 }
 
 export async function loadChargingDetail(subject: string, target: ChargingAppTarget, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>) {
