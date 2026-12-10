@@ -28,6 +28,13 @@ async function ChargingOffers() {
               ? 'Laddabonnemang för en bil. Du behåller ditt nuvarande elavtal.'
               : 'Priset gäller under bekräftad rabattgrundande elleverans från Gridex. I övrigt gäller ordinarie laddpris. Elavtalet faktureras separat av Gridex El AB.'}
           </p>
+          {offer.binding && (
+            <p className="mb-4 text-sm text-[var(--gx-text-muted)]">
+              Första bindningstid {offer.binding.initial} mån. Förlängning {offer.binding.renewal} mån åt gången.{' '}
+              Uppsägningstid {offer.binding.notice} kalendermån.
+              {offer.id === 'flexexa' && <> Minsta fasta kostnad första perioden är {formatChargingPrice(offer.amountMinor * offer.binding.initial)} kr inklusive moms. Energitillägg kan tillkomma enligt villkoren.</>}
+            </p>
+          )}
           <p className="mb-4 text-sm">Avtalspart för laddabonnemanget är Trafexa Nordic AB.</p>
           {offer.availabilityReason && <p className="mb-4 font-medium text-[var(--gx-accent)]">{offer.availabilityReason}</p>}
           <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -50,11 +57,19 @@ export default function ChargingPage() {
           <p className="mt-5 max-w-lg text-lg leading-8 text-[var(--gx-text-muted)]">Ett laddabonnemang för din bil, med ersättning för verifierad hemmaladdning och publik laddning inom det avtalade nätverket.</p>
           <a className="mt-7 inline-flex min-h-12 items-center rounded-lg bg-[var(--gx-accent)] px-5 font-semibold text-[var(--gx-accent-ink)] hover:bg-[var(--gx-accent-hover)]" href="#abonnemang">Jämför laddabonnemangen</a>
         </div>
-        <Image className="aspect-[3/2] w-full rounded-3xl object-cover" src="/charging/laddpunkt.webp" alt="Laddkabel ansluten till en publik laddpunkt" width={1200} height={799} sizes="(min-width: 1152px) 536px, (min-width: 768px) 47vw, 100vw" preload />
+        <figure>
+          <Image className="aspect-[3/2] w-full rounded-3xl object-cover" src="/charging/laddpunkt.webp" alt="Laddkabel ansluten till en publik laddpunkt" width={1200} height={799} sizes="(min-width: 1152px) 536px, (min-width: 768px) 47vw, 100vw" preload />
+          <figcaption className="mt-2 text-sm text-[var(--gx-text-muted)]">
+            Beskuret foto av Ivan Radic.{' '}
+            <a className="underline underline-offset-4" href="https://commons.wikimedia.org/wiki/File:Close-up_of_an_electric_car_charging_station_with_a_car_plugged_in.jpg">Original</a>
+            {' · '}
+            <a className="underline underline-offset-4" href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>
+          </figcaption>
+        </figure>
       </section>
 
       <section id="abonnemang" className="scroll-mt-24 py-8" aria-labelledby="charging-offers-heading">
-        <h2 id="charging-offers-heading" className="mb-6 text-3xl font-semibold tracking-tight">Välj laddabonnemang</h2>
+        <h2 id="charging-offers-heading" className="mb-6 text-3xl font-semibold tracking-tight"><span id="erbjudanden" className="scroll-mt-24">Välj laddabonnemang</span></h2>
         <Suspense fallback={<p role="status">Hämtar aktuella priser och villkor …</p>}>
           <ChargingOffers />
         </Suspense>
@@ -76,6 +91,25 @@ export default function ChargingPage() {
             <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://ladda.flexexa.com/">Logga in i laddportalen</a>
           </div>
         </div>
+      </section>
+
+      <section id="fragor" className="scroll-mt-24 border-t border-white/10 py-8" aria-labelledby="charging-faq-heading">
+        <h2 id="charging-faq-heading" className="mb-4 text-3xl font-semibold tracking-tight">Vanliga frågor om laddabonnemanget</h2>
+        <div className="divide-y divide-white/10">
+          <details className="py-4">
+            <summary className="cursor-pointer font-semibold">Hur säger jag upp abonnemanget?</summary>
+            <p className="mt-2 leading-7 text-[var(--gx-text-muted)]">Begär uppsägning under Mina abonnemang i laddportalen. Följ villkoren för ditt avtal och kontrollera slutdatum före bekräftelse. Gridex elavtal avslutas separat.</p>
+          </details>
+          <details className="py-4">
+            <summary className="cursor-pointer font-semibold">Kan jag ångra ett köp?</summary>
+            <p className="mt-2 leading-7 text-[var(--gx-text-muted)]">Vid distansköp gäller normalt 14 dagars ångerrätt. I Beställningar hittar du ditt avtal och aktuell ångerfrist. Användning efter godkänd tidig start kan påverka ersättningen enligt avtalet och lagen.</p>
+          </details>
+          <details className="py-4">
+            <summary className="cursor-pointer font-semibold">Hur fungerar ersättning och energitillägg?</summary>
+            <p className="mt-2 leading-7 text-[var(--gx-text-muted)]">Ersättning gäller verifierad laddenergi för bilen. Beräkningen följer ditt faktiska rörliga elhandelspris och ditt avtal. Se laddvillkoren för prisreferens och beräkning av eventuellt energitillägg.</p>
+          </details>
+        </div>
+        <a className="mt-3 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href="https://ladda.flexexa.com/bestallningar">Fortsätt en befintlig beställning</a>
       </section>
     </div>
   )

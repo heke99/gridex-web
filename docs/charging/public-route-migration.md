@@ -1,25 +1,59 @@
 # Gridex Laddning på webben
 
-Gridex Web använder samma mörka ytor, turkosa länkfärg och Geist-typografi som Flexexas omprofilering i [PR #89](https://github.com/heke99/flexexa/pull/89), med laddbilden från revisionen `6d3c187`. Kundnamnen är Gridex Laddning, Gridex Laddabonnemang och Gridex El + Laddning. Produkt-ID:n och historiska dokumentlänkar tillhör laddplattformen.
+Källan för ruttinventeringen är Flexexa `6d3c187`. Gridex Webs granskade målsidor finns i `28e8872`. Kundnamnen är Gridex Laddning, Gridex Laddabonnemang och Gridex El + Laddning. Produkt-ID:n och historiska dokumentlänkar tillhör laddplattformen. [Flexexa PR #89](https://github.com/heke99/flexexa/pull/89) · [Gridex Web PR #74](https://github.com/heke99/gridex-web/pull/74)
 
-Priser, moms, köpstatus och villkorsversion hämtas från [partnerkatalogen](https://www.flexexa.com/api/v1/partners/gridex/offers). Laddvillkor länkas till exakt publicerad PDF. Avtalsparten för laddning är Trafexa Nordic AB. Gridex El AB fakturerar sitt elavtal separat. Vid saknad eller ogiltig publicering får kunden ett tillfälligt felbesked i erbjudandeavsnittet.
+Priser, moms, köpstatus och villkorsversion hämtas från partnerkatalogen. Laddvillkor länkas till exakt publicerad PDF. Avtalsparten för laddning är Trafexa Nordic AB. Gridex El AB fakturerar sitt elavtal separat. Vid saknad eller ogiltig publicering får kunden ett tillfälligt felbesked i erbjudandeavsnittet. [Partnerkatalogen](https://www.flexexa.com/api/v1/partners/gridex/offers) · [Gridex Webs katalogläsare](https://github.com/heke99/gridex-web/blob/28e887255d898ad70e86780dc11a9918f923b510/lib/charging/publicOffers.ts)
 
-## Publika vägar
+## Publika informationssidor
 
-| Befintlig Flexexa-väg | Gridex-väg | Återstående innan omdirigering |
-| --- | --- | --- |
-| `/ladda`, `/elbilsabonnemang` | `/laddning` | Verifiera Gridex-sidan i avsedd webbmiljö inklusive katalog och portal. |
-| `/partner/gridex` | `/laddning` | Verifiera kampanjparametrar och källmätning per länk. |
-| `/energy-wizard` | `/energiguide` | Verifiera den flyttade kartläggningen i avsedd webbmiljö och dokumentera eventuell kampanjhantering. |
-| `/energi`, `/energioptimering`, `/energy-wizard/planering` | Innehållsinventering pågår | Matcha publikt innehåll och bevara skyddade planeringsresor. |
-| `/kontakt`, övriga `/partner/*`, `/utvecklare` | `/foretag/flottladdning` för flottkontakt. Övriga destinationer återstår. | Kontrollera kontaktväg och inventera varje partner- och utvecklarlänk. |
-| `/app`, `/app/konto/*` | Befintlig origin används under övergången. | Prova redan installerad PWA, offlinevy och skyddade vägar. |
-| `/cookies`, `/integritet`, `/villkor`, `/elbilsabonnemang/integritet` | Dokument från respektive ansvarigt bolag. | Verifiera policy och utställare per rutt. |
+Gamla vägar i tabellen hör till Flexexas webbvärd. Flexexas sitemap annonserar `flexexa.com`. Testa både apex och `www.flexexa.com` när trafik ska flyttas. Gridex sitemap innehåller `/laddning`, `/energiguide` och `/foretag/flottladdning`. [Flexexas sitemap](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/sitemap.ts) · [Gridex Webs ruttlista](https://github.com/heke99/gridex-web/blob/28e887255d898ad70e86780dc11a9918f923b510/lib/seo/content.ts#L1625)
 
-## Energiguiden
+| Gammal väg | Motsvarighet och krav före omdirigering |
+| --- | --- |
+| `/` | `/laddning` är kandidat för den publika laddstartsidan. Roten fungerar även som startadress för installerad PWA. Kvalificera företag, support, juridik och PWA-start före en omdirigering. |
+| `/ladda` | `/laddning` är kandidat efter prov i avsedd webbmiljö med katalog, portal och väg till ladddemon på gamla `/app`. |
+| `/elbilsabonnemang` | `/laddning` innehåller abonnemangspriser, köpstatus och länkar till rätt villkors-PDF. Målsidan behåller `#erbjudanden` och `#fragor`. Första bindningsperiodens minsta fasta kostnad och uppsägning visas från katalogen när hela bindningsinformationen finns. Frågor om ånger, ersättning och energitillägg leder till gällande underlag och befintlig beställning har en egen portalväg. Verifiera i avsedd miljö före omdirigering. |
+| `/energy-wizard`, `/energioptimering` | `/energiguide` har kartläggning, lokalt utkast och JSON-export. Den gamla `/energioptimering` visar samma guide som `/energy-wizard`. Kvalificera vanliga länkar först. Bevara både företagsvägen vidare och kampanjhänvisningen för partnerlänkar. Utkast är bundna till respektive webbvärd. |
+| `/energi` | `/foretag/flottladdning` täcker flottkontakt. Fastighetslösningar, smart energistyrning och väg vidare till behörig planering behöver täckning innan hela sidan flyttas. |
+| `/energy-wizard/planering` | Företagsinformation om energiplanering med handoff till `/app/produkter`. Motsvarande handoff behöver verifieras med godkänd produktåtkomst. |
+| `/kontakt`, `/kontakt?intresse=partner`, `/kontakt?intresse=energi` | `/foretag/flottladdning` har en mejllänk för flottkontakt. Den gamla mejlvägen täcker även laddabonnemang, partnerskap och smart energistyrning. Behåll dessa ämnesvägar tills deras destinationer är verifierade. |
+| `/integritet`, `/elbilsabonnemang/integritet` | Flexexas webbpolicy respektive Trafexa Nordic AB:s information om tidigare intresseanmälningar. Ge båda dokumenten en verifierad adress och bevara historisk åtkomst. |
+| `/cookies`, `/villkor` | Flexexas webblagring och webbplatsvillkor. Bevara dokumenten för den webbplats och appförhandsvisning de gäller. Gridex Web har egna dokument för sin webbplats och sina elavtal. |
+| `/sitemap.xml`, `/robots.txt` | Behåll åtkomst per värd och uppdatera efter de enskilda ruttbytena. Flexexas robotsregler omfattar `/app`, `/admin` och `/partner`. |
 
-Den publika kartläggningen från [Flexexa PR #89](https://github.com/heke99/flexexa/pull/89), version `flexexa-energy-profile-2026-11-12-v1`, körs på `/energiguide`. Guiden använder samma profilfält och rekommendationsregler. Rekommendationslänkarna går till motsvarande publika Gridex-sidor. Svaren bearbetas i webbläsaren och sammanfattningen kan laddas ned som JSON. Skyddad energiplanering ligger på befintlig kundväg.
+Källor till erbjudanden, guidealias, företagsinformation och juridik finns i respektive sida. [Laddabonnemang och ankare](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/elbilsabonnemang/page.tsx) · [Guidealias](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/energioptimering/page.tsx) · [Företagssidan](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/energi/page.tsx) · [Gamla webbplatsvillkor](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/villkor/page.tsx) · [Gridex elavtalsvillkor](https://github.com/heke99/gridex-web/blob/28e887255d898ad70e86780dc11a9918f923b510/app/%28public%29/allmanna-villkor/page.tsx)
 
-## Portalens länkar
+## Partner och publicerade API:er
 
-Kontoinloggning och lösenordsåterställning, `/auth/callback`, `/inbjudan`, `/kop`, `/bestallningar`, `/payment-return`, `/payment-cancel`, `/terms/*` och fakturalänkar ligger kvar på befintlig portalvärd tills äldre länkar har kvalificerats. För kommande `ladda.gridex.se` provas länkarna på båda värdarna med sandboxkonto, stödda signerade appar och webbfallback. Jämför OAuth-returer, inbjudningsfragment, dokumentversioner, betalningsreferenser och redan installerade PWA:er. Återgång är den verifierade befintliga vägen för respektive flöde.
+| Gammal väg | Motsvarighet och krav före omdirigering |
+| --- | --- |
+| `/partner/gridex` | `/laddning` är kandidat när kampanjkoden `gridex`, handoff till `/energy-wizard?partner=gridex` och genvägen till `ladda.flexexa.com/bestallningar?partner=gridex` har kvalificerats. Flexexa godkänner bara koden `gridex` och andra koder får 404. |
+| `/utvecklare`, `/utvecklare#planering` | Behåll erbjudandekatalogens dokumentation, OpenAPI och den separata vägen till godkänd företagsåtkomst. En Gridex-destination för den dokumentationen återstår. |
+| `GET /api/v1/partners/gridex/offers`, `/openapi/partner-offers-v1.json` | Behåll API-värd, CORS, felstatus och kontraktsversion. Gridex Web använder `https://www.flexexa.com` för katalogen och kräver de publicerade portaladresserna i svaret. Ny API- eller portalvärd kräver först en kompatibel konsumentändring. |
+| `/openapi/energy-planner-v1.json`, `POST /api/v1/energy-wizard/assess`, `POST /api/v1/energy-wizard/plan`, `GET /api/v1/energy-wizard/prices` | Behåll dokumentationen och de tre publika 403-svaren medan behörig planering hanteras av sitt befintliga API. |
+| `GET/POST /api/applications` | Särskild ansökningsväg för tidigare intresseflöde, med egen åtkomst och svarsmodell. Hantera eventuella kvarvarande konsumenter och historik separat från sidomdirigeringarna. |
+
+[Godkända partnerkoder och handoff](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/domains/partner-offers/catalog.ts) · [Publik katalogrutt](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/api/v1/partners/%5Bpartner%5D/offers/route.ts) · [Utvecklarsidan](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/utvecklare/page.tsx)
+
+## Installerad PWA och kundportal
+
+Flexexas manifest har `id`, `start_url` och `scope` på `/` för respektive webbursprung. Manifestet nås via `/manifest.webmanifest` och länkar till `/icon-192.png` och `/icon-512.png`. `/service-worker.js` ger en statisk 503-offlinevy vid nätfel för `/`, `/ladda`, `/energi`, `/elbilsabonnemang`, `/energioptimering`, `/energy-wizard` och `/energy-wizard/planering` vid dokumentnavigering utan query. Prova gammal installerad PWA, uppdatering, start och nätbortfall före en värdändring. [Manifestet](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/manifest.ts) · [Service workern](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/public/service-worker.js)
+
+| Värd och väg | Krav före ändring |
+| --- | --- |
+| Flexexa `/app` | Behåll ladddemon till dess att en ersättande väg är kvalificerad. |
+| Flexexa `/app/konto`, `/app/produkter` | Behåll 307-svaren med `Cache-Control: no-store`. Med kontoförhandsvisning går vägarna till `/app/konto/oversikt` respektive `/app/konto/oversikt#produkter`. I annat fall går de till `https://ladda.flexexa.com/` respektive `https://ladda.flexexa.com/produkter`. |
+| Flexexa `/app/konto/oversikt`, `/app/konto/hjalp`, `/app/konto/pilot`, `/api/kundkonto/*` | Behåll värd och autentiseringsvägar. Prova e-postkod, säker inloggning och läsbehörighet innan en separat migrering. |
+| Laddportalen `/elbilsabonnemang`, `/elbilsabonnemang/flexexa`, `/elbilsabonnemang/flexexa/orderoversikt?partner=gridex`, `/elbilsabonnemang/flexexa-gridex` med eller utan `?partner=gridex` | Flexexas webb och katalog länkar till dessa erbjudande- och ordervägar på `ladda.flexexa.com`. Behåll adresserna och kontrollera kampanjkälla, produkt-ID och köpstatus vid fortsatt portalmigrering. |
+| Laddportalen `/bestallningar`, `/bestallningar?order=<uuid>`, `/bestallningar?partner=gridex`, `/foretag/order`, `/historik`, `/produkter` | Behåll kundvägar och tillhörande sparade referenser. Prova samma behöriga konto, order och laddhistorik på båda värdarna före en flytt. |
+| Laddportalen `/auth/callback`, `/inbjudan`, `/kop`, `/payment-return`, `/payment-cancel`, `/terms/*` och fakturalänkar | Befintlig portalvärd äger inloggning, återställning, inbjudan, betalningsretur och historiska dokument. Prova gamla och nya värdar med sandboxkonto, stödda signerade appar och webbfallback. Jämför OAuth-returer, inbjudningsfragment, dokumentversioner och betalningsreferenser. |
+
+Flexexas kontoingångar väljer fasta portaladresser. Laddportalen äger transaktionsvägarna även när marknadssidorna flyttas. Återgång är den verifierade befintliga vägen för respektive flöde. [Flexexas kontoingång](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/app/konto/route.ts) · [Produktvägen](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/app/produkter/route.ts) · [Portalens adresser](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/lib/customer-portal-entry.ts)
+
+## Verifierade Gridex Web-mål
+
+`/laddning` och `/foretag/flottladdning` provades lokalt vid 320, 390, 1 024 och 1 440 px. Laddningssidan visade katalogens publika priser och stängda köp. Flottsidan har en publikt läsbar kontaktväg. Länken till `/mina-sidor/laddning` exponeras med `GRIDEX_CHARGING_LINK_ENABLED=true`. Aktivera den med den separata kontolänkningsleveransen.
+
+`/energiguide` provades i Chromium mot ett lokalt produktionsbygge vid 320, 390 och 1 440 px. Fyra steg, tangentbordsfokus, utkast, validering och JSON-export fungerade. Guidens normaliserade profil, rekommendationer och saknade underlag överensstämde med Flexexa för 1 000 profiler. Skyddad energiplanering använder sin befintliga kundväg.
+
+Publicera varje verifierad informationssida före omdirigeringsprovet. Kontrollera status, slutadress, kanonisk URL, viktiga ankare, kampanjlänkar och återgång. Kvalificera installerad PWA och transaktionslänkar var för sig före trafikändringar på respektive värd.

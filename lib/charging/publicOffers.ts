@@ -35,6 +35,9 @@ export function parsePublicChargingOffers(payload: unknown) {
       || offer.terms_url !== portalOrigin + '/terms/' + offer.terms_version + '.pdf'
       || offer.url !== destination) return null
 
+    const [initial, renewal, notice] = [offer.initial_binding_months, offer.renewal_binding_months, offer.notice_months]
+    const hasBinding = [initial, renewal, notice].every(months => Number.isSafeInteger(months) && months > 0)
+      && Number.isSafeInteger(offer.amount_minor * initial)
     result.push({
       id: details.id,
       name: details.name,
@@ -43,6 +46,7 @@ export function parsePublicChargingOffers(payload: unknown) {
       availabilityReason: offer.purchase_available ? null : offer.availability_reason as string,
       termsVersion: offer.terms_version as string,
       termsUrl: offer.terms_url as string,
+      binding: hasBinding ? { initial:initial as number, renewal:renewal as number, notice:notice as number } : null,
       destination,
     })
   }
