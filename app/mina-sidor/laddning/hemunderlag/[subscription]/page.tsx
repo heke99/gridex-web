@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { loadChargingHomeSettlements } from '@/lib/charging/accountLink'
+import { chargingHomeInvoiceHref,loadChargingHomeSettlements } from '@/lib/charging/accountLink'
 import { formatChargingFleetAmount, formatChargingFleetEnergy, isChargingMonth, isChargingOverviewId } from '@/packages/mobile-foundation/src/chargingOverview'
 import { ChargingAccountList, type ChargingListSearchParams } from '../../ChargingAccountList'
 
@@ -52,7 +52,7 @@ export default async function ChargingHomeSettlementsPage({ params, searchParams
               </div>
             </dl>
             <Link
-              href={`/mina-sidor/laddning/hemunderlag/${subscription}/${month}/faktura?${new URLSearchParams({account:result.accountId})}`}
+              href={chargingHomeInvoiceHref(result.accountId,subscription,month)}
               prefetch={false}
               aria-label={`Kontrollera laddfakturan för ${month}`}
               className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"

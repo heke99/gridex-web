@@ -10,10 +10,12 @@ import {
 
 export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 export const chargingOverviewPath = '/v1/gridex/charging/overview'
+export const chargingInvoiceStatusLabels = {open:'Öppen',paid:'Betald',uncollectible:'Bedömd som ej indrivningsbar'}
 const chargingOrdersPath = '/v1/gridex/charging/orders'
 const chargingVehiclesPath = '/v1/gridex/charging/vehicles'
 const chargingFleetCostsPath = '/v1/gridex/charging/roaming-cost-periods'
 const chargingHomeSettlementsPath = '/v1/gridex/charging/home-settlements'
+const chargingInvoicesPath = '/v1/gridex/charging/invoices'
 export const chargingLinkCookie = '__Secure-gridex-charging-attempt'
 
 const isChargingId = isChargingOverviewId
@@ -91,7 +93,7 @@ export async function callChargingService(subject: string, op: Operation, target
     const upstreamId = response.headers.get('x-request-id')
     if (upstreamId && traceIdentifier.test(upstreamId)) chargingRequestId = upstreamId
     if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
-    if (response.status === 400 && ([chargingOrdersPath,chargingVehiclesPath].some(path => target.startsWith(path + '?')) ||
+    if (response.status === 400 && ([chargingOrdersPath,chargingVehiclesPath,chargingInvoicesPath].some(path => target.startsWith(path + '?')) ||
       (target.startsWith(chargingFleetCostsPath + '/') && target.includes('/vehicle-totals?')))) {
       const body = await response.json().catch(() => null)
       if (body?.error === 'INVALID_CURSOR') throw new ChargingServiceError(400, 'charging_cursor_invalid')
@@ -206,16 +208,60 @@ export async function loadChargingHomeInvoice(subject: string, requested: {accou
   const query = new URLSearchParams({account})
   const target = `${chargingHomeSettlementsPath}/${subscription}/${month}/invoice?${query}`
   const invoice = record(await callChargingService(subject, 'charging.read', target))
-  const {issuer,invoiceNumber,status} = invoice
+  const details = chargingInvoiceDetails(invoice)
   const pdfUrl = approvedDocumentUrl(invoice.pdfUrl, ['https://pay.stripe.com'])
   if (invoice.accountId !== account.toLowerCase() || invoice.subscriptionId !== subscription.toLowerCase() ||
-    invoice.month !== month || issuer !== 'Trafexa Nordic AB' ||
-    (status !== 'open' && status !== 'paid' && status !== 'uncollectible') ||
-    typeof invoiceNumber !== 'string' || invoiceNumber !== invoiceNumber.trim() || !invoiceNumber || invoiceNumber.length > 100 ||
-    /[\u0000-\u001f\u007f]/.test(invoiceNumber) || !pdfUrl || !/^\/invoice\/(?:[A-Za-z0-9_-]+\/)+pdf$/.test(new URL(pdfUrl).pathname)) {
+    invoice.month !== month || !pdfUrl || !/^\/invoice\/(?:[A-Za-z0-9_-]+\/)+pdf$/.test(new URL(pdfUrl).pathname)) {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }
-  return {issuer,invoiceNumber,status,pdfUrl} as const
+  return {...details,pdfUrl}
+}
+
+function chargingInvoiceDetails(invoice: Record<string, unknown>) {
+  const {issuer,invoiceNumber,status} = invoice
+  if (issuer !== 'Trafexa Nordic AB' || (status !== 'open' && status !== 'paid' && status !== 'uncollectible') ||
+    typeof invoiceNumber !== 'string' || invoiceNumber !== invoiceNumber.trim() || !invoiceNumber || invoiceNumber.length > 100 ||
+    /[\u0000-\u001f\u007f]/.test(invoiceNumber)) throw new ChargingServiceError(503, 'charging_unavailable')
+  return {issuer,invoiceNumber,status} as const
+}
+
+export function isChargingInvoiceCursor(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const [month,subscription,...extra] = value.split('.')
+  return extra.length === 0 && isChargingMonth(month) && isChargingId(subscription) && subscription === subscription.toLowerCase()
+}
+
+export function chargingHomeInvoiceHref(account: string, subscription: string, month: string) {
+  return `/mina-sidor/laddning/hemunderlag/${subscription}/${month}/faktura?${new URLSearchParams({account})}`
+}
+
+export async function loadChargingInvoices(subject: string, {account,cursor}: {account: string | null; cursor: string | null}) {
+  const query = new URLSearchParams()
+  if (account) query.set('account',account)
+  if (cursor) query.set('cursor',cursor)
+  const target = chargingInvoicesPath + (query.size ? '?' + query : '')
+  const page = record(await callChargingService(subject,'charging.read',target))
+  const {accountId,nextCursor,items} = page
+  if ((accountId !== null && !isChargingId(accountId)) || (account && accountId !== account) ||
+    !Array.isArray(items) || items.length > 4 || (accountId === null && (items.length || nextCursor !== null)) ||
+    (nextCursor !== null && (!isChargingInvoiceCursor(nextCursor) || (cursor !== null && nextCursor >= cursor)))) {
+    throw new ChargingServiceError(503,'charging_unavailable')
+  }
+  const invoiceNumbers = new Set<string>()
+  const references = new Set<string>()
+  const invoices = items.map(value => {
+    const row = record(value)
+    const {subscriptionId,month} = row
+    const details = chargingInvoiceDetails(row)
+    if (!isChargingId(subscriptionId) || !isChargingMonth(month) ||
+      invoiceNumbers.has(details.invoiceNumber) || references.has(subscriptionId+'.'+month)) {
+      throw new ChargingServiceError(503,'charging_unavailable')
+    }
+    invoiceNumbers.add(details.invoiceNumber)
+    references.add(subscriptionId+'.'+month)
+    return {...details,subscriptionId,month}
+  })
+  return {accountId,items:invoices,nextCursor}
 }
 
 export async function loadChargingDetail(subject: string, target: ChargingAppTarget, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>) {
