@@ -8,15 +8,28 @@ import { customerAppTarget, customerAppWebPath, isChargingAppTarget } from '@/pa
 import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 export const dynamic = 'force-dynamic'
-export const metadata: Metadata = { title:'Laddning – Mina sidor', robots:{index:false,follow:false} }
 const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 })
 const overview = '/mina-sidor/laddning'
+const detailLabels = { laddsession: 'Laddsession', laddorder: 'Laddorder' }
 
-export default async function ChargingDetailPage({params}: {params:Promise<{kind:string;reference:string}>}) {
+type ChargingDetailProps = { params: Promise<{ kind: string; reference: string }> }
+
+async function chargingTarget({ params }: ChargingDetailProps) {
   const {kind, reference} = await params
   const section = kind === 'sessioner' ? 'laddsession' : kind === 'ordrar' ? 'laddorder' : ''
   const target = customerAppTarget(section, reference)
-  if (!target || !isChargingAppTarget(target)) notFound()
+  return target && isChargingAppTarget(target) ? target : null
+}
+
+export async function generateMetadata(props: ChargingDetailProps): Promise<Metadata> {
+  const target = await chargingTarget(props)
+  const title = target ? detailLabels[target.section] : 'Laddning'
+  return { title: `${title} – Mina sidor`, robots: { index: false, follow: false } }
+}
+
+export default async function ChargingDetailPage(props: ChargingDetailProps) {
+  const target = await chargingTarget(props)
+  if (!target) notFound()
 
   const subject = await getPortalSession().then(({user}) => user.email_confirmed_at && !user.is_anonymous ? user.id : null).catch(error => {
     if (error instanceof CustomerPortalAccessError) redirect('/login?' + new URLSearchParams({next:customerAppWebPath(target)}))
@@ -30,9 +43,9 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
   const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion,agreement.termsDocument) : null
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-10">
+    <div className="mx-auto max-w-3xl px-6 py-10">
       <Link href={overview} className="text-[var(--gx-accent)] underline">Tillbaka till Laddning</Link>
-      <h1 className="my-5 text-3xl font-semibold">{target.section === 'laddsession' ? 'Laddsession' : 'Laddorder'}</h1>
+      <h1 className="my-5 text-3xl font-semibold">{detailLabels[target.section]}</h1>
       {detail instanceof ChargingServiceError ? (
         <p role="status">{detail.status === 409 ? 'Koppla ditt laddkonto för att se uppgifterna.'
           : detail.status === 403 || detail.status === 404 ? 'Uppgiften är inte tillgänglig för ditt laddkonto.'
@@ -104,6 +117,6 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
           </dl>
         </section>
       )}
-    </main>
+    </div>
   )
 }

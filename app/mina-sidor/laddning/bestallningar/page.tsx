@@ -122,9 +122,9 @@ async function OrderHistory({ searchParams }: { searchParams: SearchParams }) {
 
 export default async function ChargingOrdersPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   return (
-    <main className="mx-auto max-w-3xl px-6 py-10">
+    <div className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="mb-6 text-3xl font-semibold">Laddbeställningar</h1>
       <OrderHistory searchParams={await searchParams} />
-    </main>
+    </div>
   )
 }
