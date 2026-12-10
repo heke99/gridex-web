@@ -44,7 +44,8 @@ export function ChargingOrdersPanel({ account, theme, read, openOrder }: {
   return <View style={{ gap: 8 }}>
     <Text accessibilityRole="header" style={[text, { fontWeight: '700' }]}>Beställningar</Text>
     {orders.length ? orders.map(order => {
-      const label = [formatCustomerDate(order.createdAt), order.plate, chargingOrderLabel(order.status, order.checkoutFailure)].filter(Boolean).join(' · ');
+      const status = chargingOrderLabel(order.status, order.checkoutFailure, order.paymentHeldForElectricity);
+      const label = [formatCustomerDate(order.createdAt), order.plate, status].filter(Boolean).join(' · ');
       return openOrder ? <Pressable key={order.id} accessibilityRole="button" style={action} onPress={() => openOrder(order.id)}>
         <Text style={accent}>{label}</Text>
       </Pressable> : <Text key={order.id} style={text}>{label}</Text>;

@@ -230,7 +230,8 @@
       "SignedDecimalInteger": { "type": "string", "pattern": "^(?:0|-?[1-9][0-9]*)$" },
       "Date": { "type": "string", "format": "date-time" },
       "OrderStatus": { "enum": ["pending", "paid", "blocked", "refunded"] },
-      "CheckoutFailure": { "enum": ["expired", "async_payment_failed"], "description": "A stored payment-provider result for a pending order. An absent value keeps the ordinary pending status." },
+      "CheckoutFailure": { "enum": ["expired", "async_payment_failed"], "description": "A stored payment-provider result for a pending order." },
+      "PaymentHeldForElectricity": { "type": "boolean", "const": true, "description": "The pending charging payment is waiting for Gridex to confirm the associated electricity agreement." },
       "SessionStatus": { "enum": ["pending", "uncertain", "charging", "stopping", "completed", "failed"] },
       "ActiveSessionStatus": { "enum": ["pending", "uncertain", "charging", "stopping"] },
       "EnergyWh": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
@@ -286,13 +287,19 @@
       },
       "Order": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt"], "additionalProperties": false,
-        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" } },
-        "dependentSchemas": { "checkoutFailure": { "properties": { "status": { "const": "pending" } } } }
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" }, "paymentHeldForElectricity": { "$ref": "#/components/schemas/PaymentHeldForElectricity" } },
+        "dependentSchemas": {
+          "checkoutFailure": { "properties": { "status": { "const": "pending" } } },
+          "paymentHeldForElectricity": { "properties": { "status": { "const": "pending" }, "checkoutFailure": false } }
+        }
       },
       "OrderDetail": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,
-        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" }, "agreement": { "$ref": "#/components/schemas/ChargingOrderAgreement" }, "withdrawal": { "$ref": "#/components/schemas/ChargingWithdrawal" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" } },
-        "dependentSchemas": { "checkoutFailure": { "properties": { "status": { "const": "pending" } } } }
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" }, "agreement": { "$ref": "#/components/schemas/ChargingOrderAgreement" }, "withdrawal": { "$ref": "#/components/schemas/ChargingWithdrawal" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" }, "paymentHeldForElectricity": { "$ref": "#/components/schemas/PaymentHeldForElectricity" } },
+        "dependentSchemas": {
+          "checkoutFailure": { "properties": { "status": { "const": "pending" } } },
+          "paymentHeldForElectricity": { "properties": { "status": { "const": "pending" }, "checkoutFailure": false } }
+        }
       },
       "ChargingWithdrawal": {
         "type": "object", "required": ["status", "receivedAt"], "additionalProperties": false,

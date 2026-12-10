@@ -61,15 +61,16 @@ test('the private web order renders verified terms evidence with only the publis
     assert.ok(markup.includes('href="'+productionUrl+'"'));
   }
 
-  await t.test('order history and details report only confirmed checkout failures',async () => {
+  await t.test('order history and details distinguish stored payment holds and checkout failures',async () => {
     const {default:History} = await import('../app/mina-sidor/laddning/bestallningar/page.tsx');
     const historyPath = `/mina-sidor/laddning/bestallningar?account=${accountId}`;
     const historyRequest = new Request('https://web.fixture.invalid'+historyPath,{headers:target.headers});
-    for (const [status,checkoutFailure,label] of [
+    for (const [status,checkoutFailure,label,paymentHeldForElectricity] of [
       ['pending','expired','Betalningslänken har gått ut'],
       ['pending','async_payment_failed','Betalningen misslyckades'],
       ['pending','unknown','Betalning behandlas'],
       ['pending',undefined,'Betalning behandlas'],
+      ['pending',undefined,'Laddbetalningen väntar på Gridex',true],
       ['paid','expired','Betald'],
       ['refunded','async_payment_failed','Återbetald'],
     ]) {
@@ -77,7 +78,7 @@ test('the private web order renders verified terms evidence with only the publis
         const url = new URL(input);
         assert.equal(url.origin,api);
         assert.equal(options.cache,'no-store');
-        const order = {id:reference,accountId,vehicleId:null,plate:null,status,createdAt:at,checkoutFailure,
+        const order = {id:reference,accountId,vehicleId:null,plate:null,status,createdAt:at,checkoutFailure,paymentHeldForElectricity,
           checkoutUrl:'https://payments.fixture.invalid/private'};
         if (url.pathname === '/v1/gridex/charging/orders') {
           assert.equal(url.search,'?account='+accountId);
@@ -96,6 +97,7 @@ test('the private web order renders verified terms evidence with only the publis
       for (const markup of [history,renderToStaticMarkup(detail)]) {
         assert.ok(markup.includes(label),label);
         assert.doesNotMatch(markup,/payments\.fixture\.invalid/);
+        if (paymentHeldForElectricity) assert.doesNotMatch(markup,/Betalning behandlas/);
       }
     }
   });

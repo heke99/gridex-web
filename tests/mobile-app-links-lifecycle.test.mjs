@@ -213,7 +213,7 @@ test('the native charging order shows only verified document evidence and the al
   assert.deepEqual(opened,['https://ladda.flexexa.com'+productionTermsEvidence.path]);
 });
 
-test('native order history and detail distinguish saved checkout failures without checkout actions', async t => {
+test('native order history and detail distinguish payment holds and saved checkout failures', async t => {
   const accountId = '11111111-1111-4111-8111-111111111111';
   const at = '2026-12-10T12:00:00.000Z';
   const orders = [
@@ -221,6 +221,7 @@ test('native order history and detail distinguish saved checkout failures withou
     {status:'pending',checkoutFailure:'async_payment_failed'},
     {status:'pending',checkoutFailure:'unknown'},
     {status:'paid',checkoutFailure:'async_payment_failed'},
+    {status:'pending',paymentHeldForElectricity:true},
   ].map((order,index)=>({...order,accountId,id:`66666666-6666-4666-8666-00000000000${index}`,vehicleId:null,plate:null,createdAt:at,
     checkoutUrl:'https://payments.fixture.invalid/private',
   }));
@@ -251,7 +252,7 @@ test('native order history and detail distinguish saved checkout failures withou
   const rendered = () => JSON.stringify(view.toJSON());
   await press(/^Laddning$/);
   await press(/^Visa beställningar$/);
-  assert.match(rendered(),/Betalningslänken har gått ut.*Betalningen misslyckades.*Betalning behandlas.*Betald/);
+  assert.match(rendered(),/Betalningslänken har gått ut.*Betalningen misslyckades.*Betalning behandlas.*Betald.*Laddbetalningen väntar på Gridex/);
   await press(/Betalningslänken har gått ut/);
   assert.match(rendered(),/Laddorder.*Betalningslänken har gått ut/);
   await act(async () => send(`${chargingOrigin}/app-lank/laddorder/${orders[1].id}`));
@@ -259,6 +260,9 @@ test('native order history and detail distinguish saved checkout failures withou
   await act(async () => send(`${chargingOrigin}/app-lank/laddorder/${orders[3].id}`));
   assert.match(rendered(),/Laddorder.*Betald/);
   assert.doesNotMatch(rendered(),/Betalningen misslyckades|payments\.fixture\.invalid/);
+  await act(async () => send(`${chargingOrigin}/app-lank/laddorder/${orders[4].id}`));
+  assert.match(rendered(),/Laddorder.*Laddbetalningen väntar på Gridex/);
+  assert.doesNotMatch(rendered(),/Betalning behandlas|payments\.fixture\.invalid/);
 });
 
 function setupChargingFallback(t, mobileConfig, open) {
