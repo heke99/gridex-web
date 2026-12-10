@@ -11,7 +11,7 @@ Gamla vägar i tabellen hör till Flexexas webbvärd. Flexexas sitemap annonsera
 | Gammal väg | Motsvarighet och krav före omdirigering |
 | --- | --- |
 | `/` | `/laddning` är kandidat för den publika laddstartsidan. Roten fungerar även som startadress för installerad PWA. Kvalificera företag, support, juridik och PWA-start före en omdirigering. |
-| `/ladda` | `/laddning` är kandidat efter prov i avsedd webbmiljö med katalog, portal och väg till ladddemon på gamla `/app`. |
+| `/ladda` | `/laddning` länkar till Energiguiden och den befintliga ladddemon på `https://flexexa.com/app`. Verifiera katalog, portal och demolänk i avsedd webbmiljö före omdirigering. |
 | `/elbilsabonnemang` | `/laddning` innehåller abonnemangspriser, köpstatus och länkar till rätt villkors-PDF. Målsidan behåller `#erbjudanden` och `#fragor`. Första bindningsperiodens minsta fasta kostnad och uppsägning visas från katalogen när hela bindningsinformationen finns. Frågor om ånger, ersättning och energitillägg leder till gällande underlag och befintlig beställning har en egen portalväg. Verifiera i avsedd miljö före omdirigering. |
 | `/energy-wizard`, `/energioptimering` | `/energiguide` har kartläggning, lokalt utkast och JSON-export. Den gamla `/energioptimering` visar samma guide som `/energy-wizard`. Kvalificera vanliga länkar först. Bevara både företagsvägen vidare och kampanjhänvisningen för partnerlänkar. Utkast är bundna till respektive webbvärd. |
 | `/energi` | `/foretag/flottladdning` täcker flottkontakt. Fastighetslösningar, smart energistyrning och väg vidare till behörig planering behöver täckning innan hela sidan flyttas. |
@@ -53,6 +53,8 @@ Flexexas kontoingångar väljer fasta portaladresser. Laddportalen äger transak
 ## Verifierade Gridex Web-mål
 
 `/laddning` och `/foretag/flottladdning` provades lokalt vid 320, 390, 1 024 och 1 440 px. Laddningssidan visade katalogens publika priser och stängda köp. Flottsidan har en publikt läsbar kontaktväg. Länken till `/mina-sidor/laddning` exponeras med `GRIDEX_CHARGING_LINK_ENABLED=true`. Aktivera den med den separata kontolänkningsleveransen.
+
+Energiguidens och ladddemons länkar på `/laddning` verifierades i Chromium mot ett lokalt produktionsbygge vid 320, 390 och 1 440 px. Båda var synliga och hade rätt adresser och tangentbordsfokus. [Flexexas ladddemoingång](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/ladda/page.tsx#L41)
 
 `/energiguide` provades i Chromium mot ett lokalt produktionsbygge vid 320, 390 och 1 440 px. Fyra steg, tangentbordsfokus, utkast, validering och JSON-export fungerade. Guidens normaliserade profil, rekommendationer och saknade underlag överensstämde med Flexexa för 1 000 profiler. Skyddad energiplanering använder sin befintliga kundväg.
 
