@@ -1,0 +1,66 @@
+const catalogUrl = 'https://www.flexexa.com/api/v1/partners/gridex/offers'
+const portalOrigin = 'https://ladda.flexexa.com'
+
+const offerDetails = [
+  {
+    id: 'flexexa',
+    name: 'Gridex Laddabonnemang',
+    path: '/elbilsabonnemang/flexexa/orderoversikt',
+  },
+  {
+    id: 'flexexa-gridex',
+    name: 'Gridex El + Laddning',
+    path: '/elbilsabonnemang/flexexa-gridex',
+  },
+] as const
+
+export function parsePublicChargingOffers(payload: unknown) {
+  if (typeof payload !== 'object' || payload === null) return null
+  const { version, partner_code, offers } = payload as Record<string, unknown>
+  if (typeof version !== 'string' || !/^flexexa-partner-offers-\d{4}-\d{2}-\d{2}-v[1-9]\d*$/.test(version)
+    || partner_code !== 'gridex' || !Array.isArray(offers)) return null
+
+  const result = []
+  for (const details of offerDetails) {
+    const matches = offers.filter((offer) => offer?.id === details.id)
+    if (matches.length !== 1) return null
+
+    const offer = matches[0]
+    const destination = portalOrigin + details.path + '?partner=gridex'
+    if (offer.currency !== 'SEK' || offer.interval !== 'month' || offer.vat_included !== true
+      || !Number.isSafeInteger(offer.amount_minor) || offer.amount_minor <= 0
+      || typeof offer.purchase_available !== 'boolean'
+      || (!offer.purchase_available && (typeof offer.availability_reason !== 'string' || !offer.availability_reason.trim()))
+      || typeof offer.terms_version !== 'string' || !/^privat-\d{4}-\d{2}-\d{2}-v[1-9]\d*$/.test(offer.terms_version)
+      || offer.terms_url !== portalOrigin + '/terms/' + offer.terms_version + '.pdf'
+      || offer.url !== destination) return null
+
+    result.push({
+      id: details.id,
+      name: details.name,
+      amountMinor: offer.amount_minor as number,
+      purchaseAvailable: offer.purchase_available as boolean,
+      availabilityReason: offer.purchase_available ? null : offer.availability_reason as string,
+      termsVersion: offer.terms_version as string,
+      termsUrl: offer.terms_url as string,
+      destination,
+    })
+  }
+  return { version, offers: result }
+}
+
+export async function loadPublicChargingOffers() {
+  try {
+    const response = await fetch(catalogUrl, {
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(2500),
+    })
+    return response.ok ? parsePublicChargingOffers(await response.json()) : null
+  } catch {
+    return null
+  }
+}
+
+const priceFormatter = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 })
+export const formatChargingPrice = (amountMinor: number) => priceFormatter.format(amountMinor / 100)
