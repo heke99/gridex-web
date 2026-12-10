@@ -49,7 +49,7 @@ export default async function ChargingFleetVehicleCostsPage({ params, searchPara
   const { month } = await params
   const validMonth = isChargingFleetMonth(month)
   return (
-    <main className="mx-auto max-w-4xl px-6 py-10">
+    <div className="mx-auto max-w-4xl px-6 py-10">
       <h1 className="mb-6 text-3xl font-semibold">
         Flottkostnader per fordon{validMonth && <> <time dateTime={month}>{month}</time></>}
       </h1>
@@ -85,6 +85,6 @@ export default async function ChargingFleetVehicleCostsPage({ params, searchPara
           </ul>
         )}
       />
-    </main>
+    </div>
   )
 }

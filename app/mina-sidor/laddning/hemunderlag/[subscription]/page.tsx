@@ -18,7 +18,7 @@ export default async function ChargingHomeSettlementsPage({ params, searchParams
   if (!isChargingOverviewId(reference)) notFound()
   const subscription = reference.toLowerCase()
   return (
-    <main className="mx-auto max-w-3xl px-6 py-10">
+    <div className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="mb-6 text-3xl font-semibold">Beräknat hemunderlag</h1>
       <ChargingAccountList
         path={`/mina-sidor/laddning/hemunderlag/${subscription}`}
@@ -53,6 +53,6 @@ export default async function ChargingHomeSettlementsPage({ params, searchParams
           </li>)}
         </ul>}
       />
-    </main>
+    </div>
   )
 }
