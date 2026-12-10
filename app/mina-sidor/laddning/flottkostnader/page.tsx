@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import { loadChargingFleetCosts } from '@/lib/charging/accountLink'
 import { formatCustomerDate } from '@/packages/mobile-foundation/src/customerDate'
 import { formatChargingFleetAmount, formatChargingFleetEnergy, isChargingFleetMonth } from '@/packages/mobile-foundation/src/chargingOverview'
@@ -21,7 +22,7 @@ export default async function ChargingFleetCostsPage({ searchParams }: { searchP
         emptyMessage="Inga avslutade kostnadsperioder på laddkontot."
         nextLabel="Visa äldre perioder"
         validateCursor={isChargingFleetMonth}
-        renderItems={periods => (
+        renderItems={(periods, { accountId }) => (
           <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[var(--gx-surface)]">
             <table className="w-full text-left">
               <caption className="px-4 py-3 text-left">Avslutade perioder för publik laddning</caption>
@@ -38,7 +39,14 @@ export default async function ChargingFleetCostsPage({ searchParams }: { searchP
                 {periods.map(period => (
                   <tr key={period.month}>
                     <th scope="row" className="whitespace-nowrap px-4 py-3 font-medium">
-                      <time dateTime={period.month}>{period.month}</time>
+                      {period.vehicleTotalsAvailable ? (
+                        <Link
+                          href={`/mina-sidor/laddning/flottkostnader/${period.month}?${new URLSearchParams({ account: accountId })}`}
+                          prefetch={false}
+                          aria-label={`Visa fordonskostnader för ${period.month}`}
+                          className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+                        ><time dateTime={period.month}>{period.month}</time></Link>
+                      ) : <time dateTime={period.month}>{period.month}</time>}
                     </th>
                     <td className="whitespace-nowrap px-4 py-3">{formatCustomerDate(period.closedAt)}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{period.documentCount}</td>

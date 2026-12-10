@@ -47,11 +47,27 @@ type ChargingFleetCostPeriod = {
   publicEnergyWh: string
   publicCostExcludingVatMinor: string
   currency: 'SEK'
+  vehicleTotalsAvailable?: boolean
 }
 
 export type ChargingFleetCosts = {
   accountId: string
   items: ChargingFleetCostPeriod[]
+  nextCursor: string | null
+}
+
+type ChargingFleetVehicleCost = {
+  documentCount: string
+  publicEnergyWh: string
+  publicCostExcludingVatMinor: string
+  weightedPublicCostExcludingVatMinorPerKwh: string | null
+}
+
+export type ChargingFleetVehicleCosts = {
+  accountId: string
+  month: string
+  items: ({vehicleId: string; plate: string | null} & ChargingFleetVehicleCost)[]
+  unassigned: ChargingFleetVehicleCost
   nextCursor: string | null
 }
 
@@ -206,6 +222,7 @@ export function parseChargingFleetCosts(payload: unknown, requestedAccount: stri
       month:row.month,closedAt:date(row.closedAt),currency:row.currency,
       documentCount:decimalInteger(row.documentCount),publicEnergyWh:decimalInteger(row.publicEnergyWh),
       publicCostExcludingVatMinor:decimalInteger(row.publicCostExcludingVatMinor,true),
+      ...(row.vehicleTotalsAvailable === undefined ? {} : {vehicleTotalsAvailable:boolean(row.vehicleTotalsAvailable)}),
     }
   })
   const nextCursor = result.nextCursor
@@ -214,6 +231,36 @@ export function parseChargingFleetCosts(payload: unknown, requestedAccount: stri
     throw new Error('Invalid charging fleet cost page')
   }
   return {accountId,items,nextCursor}
+}
+
+function parseFleetVehicleCost(row: Record<string,unknown>): ChargingFleetVehicleCost {
+  const publicEnergyWh = decimalInteger(row.publicEnergyWh)
+  const weighted = row.weightedPublicCostExcludingVatMinorPerKwh
+  if ((publicEnergyWh === '0') !== (weighted === null)) throw new Error('Invalid average charging cost')
+  return {
+    documentCount:decimalInteger(row.documentCount),publicEnergyWh,
+    publicCostExcludingVatMinor:decimalInteger(row.publicCostExcludingVatMinor,true),
+    weightedPublicCostExcludingVatMinorPerKwh:weighted === null ? null : decimalInteger(weighted,true),
+  }
+}
+
+export function parseChargingFleetVehicleCosts(payload: unknown, requestedAccount: string, requestedMonth: string): ChargingFleetVehicleCosts {
+  const result = record(payload)
+  const accountId = id(result.accountId)
+  const month = result.month
+  if (accountId !== requestedAccount || !isChargingFleetMonth(month) || month !== requestedMonth) {
+    throw new Error('Invalid charging fleet cost scope')
+  }
+  if (!Array.isArray(result.items) || result.items.length > 25) throw new Error('Invalid charging fleet vehicle page')
+  const items = rows(result.items,row => ({
+    vehicleId:id(row.vehicleId),plate:row.plate === null ? null : string(row.plate),...parseFleetVehicleCost(row),
+  }))
+  const nextCursor = result.nextCursor
+  if (items.some((item,index) => index > 0 && items[index - 1].vehicleId >= item.vehicleId) ||
+    (nextCursor !== null && (!isChargingCursor(nextCursor) || items.length !== 25))) {
+    throw new Error('Invalid charging fleet vehicle page')
+  }
+  return {accountId,month,items,unassigned:parseFleetVehicleCost(record(result.unassigned)),nextCursor}
 }
 
 export function parseChargingOrders(payload: unknown, requestedAccount: string): ChargingOrders {

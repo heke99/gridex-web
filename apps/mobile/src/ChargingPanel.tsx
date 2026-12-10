@@ -5,7 +5,8 @@ import { chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSessi
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
 import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPanel';
-import { ChargingFleetCostsPanel, ChargingVehiclesPanel, type ChargingFleetCostsRead, type ChargingVehiclesRead } from './ChargingFleetPanels';
+import { ChargingFleetCostsPanel, ChargingVehiclesPanel, type ChargingFleetCostsRead, type ChargingFleetVehicleCostsRead,
+  type ChargingVehiclesRead } from './ChargingFleetPanels';
 import { chargingWebUrl } from './customerEndpoint';
 
 export type ChargingReadError = 'link' | 'denied' | 'unavailable';
@@ -14,9 +15,9 @@ export type ChargingRead = (query: {account?:string; cursor?:string}, signal:Abo
 
 const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 });
 
-export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,openSession,openOrder}: {
+export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,openSession,openOrder}: {
   theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
-  readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead;
+  readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead; readFleetVehicleCosts:ChargingFleetVehicleCostsRead;
   openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
@@ -111,6 +112,6 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     </Pressable>}
     <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />
     {account?.canReadRoamingCostPeriods === true && <ChargingFleetCostsPanel key={`costs:${overview.accountId}`}
-      account={overview.accountId} theme={theme} read={readFleetCosts} />}
+      account={overview.accountId} theme={theme} read={readFleetCosts} readVehicleCosts={readFleetVehicleCosts} />}
   </View>;
 }

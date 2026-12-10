@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gridex kundapp – Laddning",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
   },
   "security": [{ "gridexSession": [] }],
@@ -99,6 +99,28 @@
         }
       }
     },
+    "/api/mobile/customer/charging/roaming-cost-periods/{month}/vehicle-totals": {
+      "get": {
+        "operationId": "getMobileChargingFleetVehicleCosts",
+        "summary": "Read vehicle costs and unassigned totals for a sealed period",
+        "description": "Requires current owner or billing membership in the selected business charging account. The selected month must be sealed. Follow the cursor with the same account and month. Public charging amounts in minor SEK exclude VAT. The weighted average is rounded to the nearest minor unit per kWh, with absolute half units rounded away from zero. The unassigned total covers the full period on every page.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/RequiredAccount" }, { "$ref": "#/components/parameters/FleetMonth" }, { "$ref": "#/components/parameters/FleetVehicleCursor" }],
+        "responses": {
+          "200": {
+            "description": "A page of sealed vehicle totals and the selected month's unassigned total.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FleetVehicleCostsResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/mobile/customer/charging/orders/{reference}": {
       "get": {
         "operationId": "getMobileChargingOrder",
@@ -145,9 +167,11 @@
     "parameters": {
       "Installation": { "name": "X-Gridex-App", "in": "header", "required": true, "description": "platform/channel/applicationId/version/build/os of the installation", "schema": { "type": "string", "maxLength": 200 } },
       "SelectedAccount": { "name": "account", "in": "query", "description": "Select an already eligible charging account.", "schema": { "$ref": "#/components/schemas/Id" } },
-      "RequiredAccount": { "name": "account", "in": "query", "required": true, "description": "The selected charging account for this order page.", "schema": { "$ref": "#/components/schemas/Id" } },
+      "RequiredAccount": { "name": "account", "in": "query", "required": true, "description": "The selected eligible charging account for this read.", "schema": { "$ref": "#/components/schemas/Id" } },
       "Cursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same operation and account.", "schema": { "$ref": "#/components/schemas/Cursor" } },
       "FleetMonthCursor": { "name": "cursor", "in": "query", "description": "Read periods earlier than this month in the selected business account.", "schema": { "$ref": "#/components/schemas/FleetMonth" } },
+      "FleetMonth": { "name": "month", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/FleetMonth" } },
+      "FleetVehicleCursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same selected business account and month.", "schema": { "$ref": "#/components/schemas/Cursor" } },
       "Reference": { "name": "reference", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" } }
     },
     "responses": {
@@ -257,12 +281,39 @@
           "documentCount": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
           "publicEnergyWh": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
           "publicCostExcludingVatMinor": { "$ref": "#/components/schemas/SignedDecimalInteger" },
-          "currency": { "const": "SEK" }
+          "currency": { "const": "SEK" },
+          "vehicleTotalsAvailable": { "type": "boolean", "description": "When true, the client can open the period's vehicle totals." }
         }
       },
       "FleetCosts": {
         "type": "object", "required": ["accountId", "items", "nextCursor"], "additionalProperties": false,
         "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetCostPeriod" } }, "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/FleetMonth" }, { "type": "null" }] } }
+      },
+      "FleetCostTotal": {
+        "type": "object", "required": ["documentCount", "publicEnergyWh", "publicCostExcludingVatMinor", "weightedPublicCostExcludingVatMinorPerKwh"],
+        "properties": {
+          "documentCount": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicEnergyWh": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicCostExcludingVatMinor": { "$ref": "#/components/schemas/SignedDecimalInteger" },
+          "weightedPublicCostExcludingVatMinorPerKwh": { "description": "Weighted public charging cost in minor SEK per kWh, null when energy is zero.", "anyOf": [{ "$ref": "#/components/schemas/SignedDecimalInteger" }, { "type": "null" }] }
+        }
+      },
+      "FleetVehicleCost": {
+        "type": "object", "$ref": "#/components/schemas/FleetCostTotal", "required": ["vehicleId", "plate"], "unevaluatedProperties": false,
+        "properties": {
+          "vehicleId": { "$ref": "#/components/schemas/Id" },
+          "plate": { "description": "Current registration when available in the selected account.", "type": ["string", "null"], "minLength": 1, "maxLength": 200 }
+        }
+      },
+      "FleetVehicleCosts": {
+        "type": "object", "required": ["accountId", "month", "items", "unassigned", "nextCursor"], "additionalProperties": false,
+        "properties": {
+          "accountId": { "$ref": "#/components/schemas/Id" },
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetVehicleCost" } },
+          "unassigned": { "type": "object", "$ref": "#/components/schemas/FleetCostTotal", "unevaluatedProperties": false },
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] }
+        }
       },
       "OverviewResponse": {
         "type": "object", "required": ["data"], "additionalProperties": false,
@@ -279,6 +330,10 @@
       "FleetCostsResponse": {
         "type": "object", "required": ["data"], "additionalProperties": false,
         "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetCosts" } } } }
+      },
+      "FleetVehicleCostsResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetVehicleCosts" } } } }
       },
       "OrderDetailResponse": {
         "type": "object", "required": ["data"], "additionalProperties": false,

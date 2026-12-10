@@ -1258,6 +1258,7 @@ test('native current charging uses the independent account-scoped list and prese
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: noFleetRead, readFleetCosts: noFleetRead,
+      readFleetVehicleCosts: noFleetRead,
       openSession: id => opened.push(id),
     })); });
     const initial = rendered();
@@ -1285,6 +1286,7 @@ test('native charging history keeps the existing view when an older server omits
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: noFleetRead, readFleetCosts: noFleetRead,
+      readFleetVehicleCosts: noFleetRead,
     })); });
     const rendered = JSON.stringify(view.toJSON());
     assert.match(rendered, /Laddhistorik.*HIST123.*Pågår/);
@@ -1298,6 +1300,13 @@ const fleetCostFixture = month => ({
   month, closedAt: '2026-12-10T12:00:00.000Z', documentCount: '9007199254740993',
   publicEnergyWh: '1234', publicCostExcludingVatMinor: '-9007199254740993', currency: 'SEK',
 });
+const fleetVehicleCostsFixture = (accountId, month) => ({
+  accountId, month, nextCursor: null,
+  items: [{ vehicleId:activeChargeVehicle,plate:'OWN123',documentCount:'1',publicEnergyWh:'1234',
+    publicCostExcludingVatMinor:'123',weightedPublicCostExcludingVatMinorPerKwh:'100' }],
+  unassigned: {documentCount:'12',publicEnergyWh:'0',publicCostExcludingVatMinor:'-9007199254740993',
+    weightedPublicCostExcludingVatMinorPerKwh:null },
+});
 
 test('native fleet requests scope pagination to the selected charging account and reject mismatched results', async () => {
   const subject = '11111111-1111-4111-8111-111111111111';
@@ -1306,25 +1315,36 @@ test('native fleet requests scope pagination to the selected charging account an
     const calls = [];
     const vehicles = { accountId: chargingOrderAccount, items: [{ id: activeChargeVehicle, plate: 'OWN123', verified: true }], nextCursor: null };
     const fleetCosts = { accountId: chargingOrderAccount, items: [fleetCostFixture('2026-11')], nextCursor: null };
+    const breakdown = fleetVehicleCostsFixture(chargingOrderAccount, '2026-11');
     handler = async (target, init) => {
       const url = new URL(target);
       calls.push([url.pathname, Object.fromEntries(url.searchParams)]);
       assert.equal(new Headers(init.headers).get('authorization'), 'Bearer remembered-token');
       assert.equal(init.cache, 'no-store');
-      return Response.json({ data: { charging: url.pathname.endsWith('/vehicles') ? vehicles : fleetCosts } });
+      const charging = url.pathname.endsWith('/vehicles') ? vehicles : url.pathname.endsWith('/vehicle-totals') ? breakdown : fleetCosts;
+      return Response.json({ data: { charging } });
     };
     const account = chargingOrderAccount;
     const signal = new AbortController().signal;
     assert.deepEqual(await current.readChargingVehicles({ account, cursor: 'older_vehicles' }, signal), { data: vehicles });
     assert.deepEqual(await current.readChargingFleetCosts({ account, cursor: '2026-12' }, signal), { data: fleetCosts });
+    const month = '2026-11';
+    assert.deepEqual(await current.readChargingFleetVehicleCosts({ account, month, cursor: 'older_vehicles' }, signal), {data:breakdown});
+    await assert.rejects(current.readChargingFleetVehicleCosts({account, month:'2026/11'}, signal), /Invalid charging fleet cost period/);
     assert.deepEqual(calls, [
       ['/api/mobile/customer/charging/vehicles', { account, cursor: 'older_vehicles' }],
       ['/api/mobile/customer/charging/roaming-cost-periods', { account, cursor: '2026-12' }],
+      ['/api/mobile/customer/charging/roaming-cost-periods/2026-11/vehicle-totals', { account, cursor: 'older_vehicles' }],
     ]);
     handler = async () => Response.json({ data: { charging: { ...fleetCosts, accountId: otherChargingOrderAccount } } });
     await assert.rejects(current.readChargingFleetCosts({ account }, signal), /Invalid charging fleet cost account/);
+    for (const wrongScope of [{ accountId: otherChargingOrderAccount }, { month: '2026-10' }]) {
+      handler = async () => Response.json({ data: { charging: { ...breakdown, ...wrongScope } } });
+      await assert.rejects(current.readChargingFleetVehicleCosts({ account, month }, signal), /Invalid charging fleet cost scope/);
+    }
     handler = async () => Response.json({ code: 'charging_access_denied' }, { status: 403 });
     assert.deepEqual(await current.readChargingFleetCosts({ account }, signal), { error: 'denied' });
+    assert.deepEqual(await current.readChargingFleetVehicleCosts({ account, month }, signal), { error: 'denied' });
     assert.equal(current.authenticated, true);
   } finally {
     await unmount();
@@ -1354,6 +1374,7 @@ test('native charging fleet paging keeps vehicle and cost views separate and ret
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: pending(vehicles), readFleetCosts: pending(costs),
+      readFleetVehicleCosts: noFleetRead,
     })); });
     assert.deepEqual([vehicles.length, costs.length], [0, 0]);
     assert.match(rendered(), /PREVIEWA.*Väntar på verifiering/);
@@ -1390,6 +1411,70 @@ test('native charging fleet paging keeps vehicle and cost views separate and ret
     assert.match(rendered(), /PREVIEWB.*Visa alla bilar/);
     assert.doesNotMatch(rendered(), /OWN0|STALEA|Visa flottkostnader/);
     assert.equal(costs.length, 2);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test('native fleet vehicle breakdown is opened on demand, rechecks the period list on back and clears denied or stale details', async () => {
+  const account = chargingOrderAccount, otherAccount = otherChargingOrderAccount, month = '2024-10';
+  const accounts = [account, otherAccount].map((id, index) => ({
+    id, kind: 'business', name: `Fleet ${index}`, canReadRoamingCostPeriods: true,
+  }));
+  const overview = async ({ account: selected = account }) => ({ data: { ...activeChargeOverview, accounts, accountId:selected } });
+  const periods = [], details = [];
+  const pending = calls => (query, signal) => new Promise(resolve => calls.push({ query, signal, resolve }));
+  let view;
+  const rendered = () => view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
+  const press = pattern => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node => pattern.test(node.props.accessibilityLabel ?? '') ||
+      node.findAllByType('Text').some(text => pattern.test(String(text.props.children))));
+    assert.ok(button, String(pattern));
+    button.props.onPress();
+  });
+  const page = { accountId:account, items:[{...fleetCostFixture(month),vehicleTotalsAvailable:true},fleetCostFixture('2024-09')], nextCursor:null };
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
+      theme:gridexBrand.theme,read:overview,readOrders:noOrderRead,readVehicles:noFleetRead,
+      readFleetCosts:pending(periods),readFleetVehicleCosts:pending(details),
+    })); });
+    assert.deepEqual([periods.length, details.length], [0, 0]);
+    await press(/^Visa flottkostnader$/);
+    const first = Array.from({ length: 25 }, (_, index) => fleetCostFixture(new Date(Date.UTC(2026, 10 - index, 1)).toISOString().slice(0, 7)));
+    const cursor = first.at(-1).month;
+    await act(async () => periods[0].resolve({ data: {accountId:account,items:first,nextCursor:cursor} }));
+    await press(/^Visa äldre perioder$/);
+    assert.deepEqual(periods[1].query, { account, cursor });
+    await act(async () => periods[1].resolve({ data: page }));
+    assert.equal(details.length, 0);
+    assert.deepEqual(view.root.findAllByType('Pressable').map(node => node.props.accessibilityLabel)
+      .filter(label => label?.startsWith('Visa fordonsfördelning')), [`Visa fordonsfördelning för ${month}`]);
+
+    await press(/^Visa fordonsfördelning för 2024-10$/);
+    assert.deepEqual(details[0].query, { account, month });
+    const breakdown = fleetVehicleCostsFixture(account, month);
+    await act(async () => details[0].resolve({ data: { ...breakdown, nextCursor:'vehicle_page_two',
+      items:Array.from({ length:25 }, (_, index) => ({ ...breakdown.items[0],vehicleId:activeChargeId(index),plate:index ? `OWN${index}` : null })),
+    } }));
+    assert.match(rendered(), /Fordonsfördelning 2024-10.*Oallokerat.*12 underlag.*−90\s071\s992\s547\s409,93\skr exkl\. moms.*Vägt snittpris saknas/);
+    assert.match(rendered(), /Registreringsnummer saknas.*1,234\skWh.*1,23\skr exkl\. moms.*Vägt snittpris 1,00\skr\/kWh exkl\. moms/);
+    await press(/^Visa fler fordon$/);
+    assert.deepEqual(details[1].query, { account, month, cursor: 'vehicle_page_two' });
+    await act(async () => details[1].resolve({ error:'denied' }));
+    assert.match(rendered(), /Du har inte åtkomst/);
+    assert.doesNotMatch(rendered(), /Oallokerat|OWN24/);
+
+    await press(/^Tillbaka till kostnadsperioderna$/);
+    assert.deepEqual(periods[2].query, { account, cursor });
+    assert.doesNotMatch(rendered(), /2024-10|OWN24/);
+    await act(async () => periods[2].resolve({ data:page }));
+    await press(/^Visa fordonsfördelning för 2024-10$/);
+    await press(/^Fleet 1$/);
+    assert.equal(details[2].signal.aborted, true);
+    await act(async () => details[2].resolve({ data:breakdown }));
+    assert.match(rendered(), /Fleet 1.*Visa flottkostnader/);
+    assert.doesNotMatch(rendered(), /Fordonsfördelning|Oallokerat|OWN123/);
+    assert.equal(periods.length, 3);
   } finally {
     if (view) await act(async () => view.unmount());
   }

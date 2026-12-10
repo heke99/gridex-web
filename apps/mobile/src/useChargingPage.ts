@@ -5,12 +5,12 @@ type Query = { account: string; cursor?: string };
 type PageResult<T> = { data: T } | { error: ChargingReadError };
 export type ChargingPageRead<T> = (query: Query, signal: AbortSignal) => Promise<PageResult<T>>;
 
-export function useChargingPage<T extends { accountId: string }>(account: string, read: ChargingPageRead<T>) {
-  const [page, setPage] = useState<{ account: string; query: Query | null; value: PageResult<T> | null }>({
-    account, query: null, value: null,
-  });
+export function useChargingPage<T extends { accountId: string }>(account: string, read: ChargingPageRead<T>, startsOpen = false) {
+  const [page, setPage] = useState<{ account: string; query: Query | null; value: PageResult<T> | null }>(() => ({
+    account, query: startsOpen ? { account } : null, value: null,
+  }));
   const accountChanged = page.account !== account;
-  if (accountChanged) setPage({ account, query: null, value: null });
+  if (accountChanged) setPage({ account, query: startsOpen ? { account } : null, value: null });
   const query = accountChanged ? null : page.query;
 
   useEffect(() => {

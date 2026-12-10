@@ -9,6 +9,8 @@ const listLink = 'inline-flex min-h-11 items-center text-[var(--gx-accent)] unde
 
 export type ChargingListSearchParams = Record<string, string | string[] | undefined>
 
+type ChargingListPage = { accountId: string; items: unknown[]; nextCursor: string | null }
+
 function accountHref(path: string, account: string, cursor?: string | null) {
   const query = new URLSearchParams({ account })
   if (cursor) query.set('cursor', cursor)
@@ -28,18 +30,20 @@ function ListNotice({ message, href = overviewPath, label = 'Tillbaka till Laddn
   )
 }
 
-export async function ChargingAccountList<Item>({ path, searchParams, load, renderItems, emptyMessage, nextLabel, validateCursor }: {
+export async function ChargingAccountList<Result extends ChargingListPage>({
+  path, searchParams, load, renderItems, renderSummary, emptyMessage, nextLabel, validateCursor,
+  backTo = { path: overviewPath, label: 'Tillbaka till Laddning' }, notFoundMessage,
+}: {
   path: string
   searchParams: ChargingListSearchParams
-  load: (subject: string, options: { account: string; cursor: string | null }) => Promise<{
-    accountId: string
-    items: Item[]
-    nextCursor: string | null
-  }>
-  renderItems: (items: Item[]) => ReactNode
+  load: (subject: string, options: { account: string; cursor: string | null }) => Promise<Result>
+  renderItems: (items: Result['items'], result: Result) => ReactNode
+  renderSummary?: (result: Result) => ReactNode
   emptyMessage: string
   nextLabel: string
   validateCursor?: (cursor: string) => boolean
+  backTo?: { path: string; label: string }
+  notFoundMessage?: string
 }) {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(searchParams)) {
@@ -77,6 +81,9 @@ export async function ChargingAccountList<Item>({ path, searchParams, load, rend
   if (result instanceof ChargingServiceError) {
     if (result.status === 403) return <ListNotice message="Du har inte åtkomst till uppgifterna för det här laddkontot." />
     if (result.status === 409) return <ListNotice message="Koppla ditt laddkonto för att se uppgifterna." />
+    if (result.status === 404 && notFoundMessage) return <ListNotice
+      message={notFoundMessage} href={accountHref(backTo.path, account)} label={backTo.label}
+    />
     if (result.status === 400 && cursor) return <ListNotice
       message="Den här sidan kan inte öppnas."
       href={accountHref(path, account)} label="Visa första sidan"
@@ -89,7 +96,8 @@ export async function ChargingAccountList<Item>({ path, searchParams, load, rend
 
   return (
     <div className="space-y-4">
-      {result.items.length ? renderItems(result.items) : <p>{cursor ? 'Inga uppgifter på den här sidan.' : emptyMessage}</p>}
+      {renderSummary?.(result)}
+      {result.items.length ? renderItems(result.items, result) : <p>{cursor ? 'Inga uppgifter på den här sidan.' : emptyMessage}</p>}
       <nav className="flex flex-wrap gap-x-5" aria-label="Sidnavigering">
         {result.nextCursor && <Link
           href={accountHref(path, result.accountId, result.nextCursor)} prefetch={false} className={listLink}
@@ -97,7 +105,7 @@ export async function ChargingAccountList<Item>({ path, searchParams, load, rend
         {cursor && <Link href={accountHref(path, result.accountId)} prefetch={false} className={listLink}>
           Visa första sidan
         </Link>}
-        <Link href={accountHref(overviewPath, result.accountId)} prefetch={false} className={listLink}>Tillbaka till Laddning</Link>
+        <Link href={accountHref(backTo.path, result.accountId)} prefetch={false} className={listLink}>{backTo.label}</Link>
       </nav>
     </div>
   )

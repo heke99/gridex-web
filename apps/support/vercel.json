@@ -10,7 +10,8 @@
       "codex/gridex-web-charging-order-history": false,
       "codex/gridex-web-charging-request-trace": false,
       "codex/gridex-web-charging-active-sessions": false,
-      "codex/gridex-web-charging-fleet-read": false
+      "codex/gridex-web-charging-fleet-read": false,
+      "codex/gridex-web-charging-cost-breakdown": false
     }
   }
 }
