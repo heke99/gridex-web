@@ -28,6 +28,9 @@ const installation = 'ios/preview/se.gridex.fixture/1.2.3/4/18.0';
 const token = 'isolated_customer_token_0123456';
 const secret = Buffer.alloc(32,7);
 const createdAt = '2026-12-01T10:00:00.000Z';
+const uuid4 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const chargingRequestId = '95dd3ee3-4ad0-419e-8e90-458fc0506dc0';
+const untrustedRequestId = '00949a68-dc54-4026-bf82-ead708bb5d7a';
 const order = { accountId:account,id:reference,vehicleId:null,plate:null,status:'paid',createdAt };
 const session = { id:reference,vehicleId:vehicle,status:'completed',createdAt,energyWh:4000 };
 const overview = {
@@ -50,6 +53,7 @@ test('charging OpenAPI documents four private read operations and validates the 
     assert.deepEqual(Object.keys(route.get.responses),['200','400','401','403','404','409','426','503']);
   }
   assert.equal(spec.components.parameters.RequiredAccount.required,true);
+  assert.equal(spec.components.headers.RequestId.schema.format,'uuid');
   assertSchema('OrdersResponse',spec.paths[path+'/orders'].get.responses['200'].content['application/json'].example);
 });
 
@@ -67,9 +71,16 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
   };
   const prior = Object.fromEntries(Object.keys(environment).map(key => [key,process.env[key]]));
   const priorFetch = globalThis.fetch;
+  const priorInfo = console.info;
+  const traces = [];
+  console.info = (message,...args) => {
+    if (typeof message === 'string' && message.startsWith('{"event":"gridex_charging_upstream"')) traces.push(JSON.parse(message));
+    else priorInfo(message,...args);
+  };
   Object.assign(process.env,environment);
   t.after(() => {
     globalThis.fetch = priorFetch;
+    console.info = priorInfo;
     for (const [key,value] of Object.entries(prior)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -96,6 +107,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     assert.equal(assertion.op,'charging.read');
     assert.equal(assertion.target,url.pathname+url.search);
     assert.equal(request.headers.get('origin'),null);
+    assert.equal(request.headers.get('x-request-id'),null);
     return signedResponse(url);
   };
   const orderRoute = (await import('../app/api/mobile/customer/charging/orders/route.ts')).GET;
@@ -104,6 +116,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
   const reply = async (response, status, schema) => {
     assert.equal(response.status,status);
     assert.equal(response.headers.get('cache-control'),'private, no-store');
+    assert.match(response.headers.get('x-request-id'),uuid4);
     const body = await response.json();
     assertSchema(schema,body);
     return body;
@@ -163,5 +176,32 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     const detail = (kind) => detailRoute(mobileRequest('/'+kind+'/'+reference),{params:Promise.resolve({kind,reference})});
     assert.deepEqual((await reply(await detail('orders'),200,'OrderDetailResponse')).data.charging,{...order,energyWh:null});
     await reply(await detail('sessions'),200,'SessionDetailResponse');
+  });
+
+  await t.test('joins server-issued trace IDs and drops client and malformed provider values', async () => {
+    const traceRequest = () => mobileRequest('/orders?account='+account,{
+      authorization:'Bearer '+token,'X-Gridex-App':installation,'X-Request-ID':untrustedRequestId,
+    });
+    const seen = new Set();
+    async function checkTrace(response, status, upstreamId, upstreamStatus) {
+      const requestId = response.headers.get('x-request-id');
+      assert.notEqual(requestId,untrustedRequestId);
+      assert.notEqual(requestId,chargingRequestId);
+      assert.ok(!seen.has(requestId));
+      seen.add(requestId);
+      await reply(response,status,status === 200 ? 'OrdersResponse' : 'Error');
+      assert.deepEqual(traces.at(-1),{
+        event:'gridex_charging_upstream',requestId,chargingRequestId:upstreamId,operation:'charging.read',status:upstreamStatus,
+      });
+    }
+
+    signedResponse = () => Response.json(orders,{headers:{'X-Request-ID':chargingRequestId}});
+    await checkTrace(await orderRoute(traceRequest()),200,chargingRequestId,200);
+    signedResponse = () => Response.json({error:'charging_access_denied'},{status:403,headers:{'X-Request-ID':chargingRequestId}});
+    await checkTrace(await orderRoute(traceRequest()),403,chargingRequestId,403);
+    signedResponse = () => Response.json({error:'charging_access_denied'},{status:403,headers:{'X-Request-ID':'recipient@example.invalid'}});
+    await checkTrace(await orderRoute(traceRequest()),403,null,403);
+    signedResponse = () => { throw Error('private upstream transport failure'); };
+    await checkTrace(await orderRoute(traceRequest()),503,null,null);
   });
 });
