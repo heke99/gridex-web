@@ -8,6 +8,7 @@ import { invoiceId, caseId, invoicePayload, supportPayload, messagesPayload } fr
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { act } = Renderer;
 const origin = 'https://links.fixture.invalid';
+const chargingOrigin = 'https://charging-links.fixture.invalid';
 const storage = new Map();
 const linkListeners = new Set();
 const stateListeners = new Set();
@@ -62,6 +63,16 @@ async function setup(t, initialUrl = null, account = null) {
   t.after(async () => { if (view) await act(async () => view.unmount()); view = null; globalThis.fetch = fetch; });
 }
 const mount = () => act(async () => { view = Renderer.create(React.createElement(Probe)); });
+async function mountApp(t) {
+  for (const [name, value] of Object.entries({ EXPO_PUBLIC_APP_LINK_ORIGIN:origin, EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN:chargingOrigin })) {
+    const previous = process.env[name];
+    if (previous === value) continue;
+    process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  const { default: App } = await import('../apps/mobile/App.tsx');
+  await act(async () => { view = Renderer.create(React.createElement(App)); });
+}
 
 test('cold link waits for login, binds through an interrupted read and opens only the new warm target', async t => {
   await setup(t, linkTo('faktura', invoiceId));
@@ -103,16 +114,10 @@ test('an app restart preserves the bound account and keeps a different account f
 });
 
 test('a cold charging link waits for login and keeps its bound session away from a different account on restart', async t => {
-  const chargingOrigin = 'https://charging-links.fixture.invalid';
   const chargingSession = '33333333-3333-4333-8333-333333333333';
   const address = `${chargingOrigin}/app-lank/laddsession/${chargingSession}`;
   const detailPath = `/api/mobile/customer/charging/sessions/${chargingSession}`;
   const plate = 'OWN123';
-  for (const [name, value] of Object.entries({ EXPO_PUBLIC_APP_LINK_ORIGIN:origin, EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN:chargingOrigin })) {
-    const previous = process.env[name];
-    process.env[name] = value;
-    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
-  }
   await setup(t, address);
   stub = async (input, options) => {
     const url = new URL(input);
@@ -126,11 +131,9 @@ test('a cold charging link waits for login and keeps its bound session away from
     assert.fail(`Unexpected synthetic customer path: ${url.pathname}`);
   };
 
-  const { default: App } = await import('../apps/mobile/App.tsx');
-  const mountApp = () => act(async () => { view = Renderer.create(React.createElement(App)); });
   const content = () => JSON.stringify(view.toJSON());
   const detailReads = () => requests.filter(({ path }) => path === detailPath);
-  await mountApp();
+  await mountApp(t);
   assert.match(content(), /Logga in för att öppna länken/);
   assert.doesNotMatch(content(), new RegExp(plate));
   assert.equal(detailReads().length, 0);
@@ -151,11 +154,80 @@ test('a cold charging link waits for login and keeps its bound session away from
   await act(async () => view.unmount());
   view = null;
   session = customer('customer-b');
-  await mountApp();
+  await mountApp(t);
   assert.match(content(), /Länken kunde inte öppnas för det aktuella kundkontot/);
   assert.doesNotMatch(content(), new RegExp(plate));
   assert.deepEqual(detailReads().map(({ auth }) => auth), ['Bearer session-for-customer-a']);
   assert.equal(JSON.parse(storage.get(key)).account, 'customer-a');
+});
+
+function setupChargingFallback(t, mobileConfig, open) {
+  const fixture = globalThis.__customerAppLinkFixture;
+  fixture.mobileConfig = mobileConfig;
+  fixture.open = open;
+  t.after(() => { delete fixture.mobileConfig; delete fixture.open; });
+}
+
+const chargingFallbackButton = () => view.root.findAllByType('Pressable').find(node =>
+  node.props.accessibilityRole === 'link' && node.findAllByType('Text').some(text => text.props.children === 'Öppna Laddning på webben'));
+
+test('a saved expired charging link uses the generic web fallback in a required update', async t => {
+  const order = '44444444-4444-4444-8444-444444444444';
+  const sessionId = '55555555-5555-4555-8555-555555555555';
+  const opened = [];
+  await setup(t);
+  setupChargingFallback(t, {
+    config:{charging:'available'},
+    update:{status:'required',target:{version:'2.0.0',build:'100'},storeUrl:'https://testflight.apple.com/join/fixture'},
+  }, async url => { opened.push(url); });
+  restored('customer-a',`${chargingOrigin}/app-lank/laddorder/${order}`,Date.now()-1_000);
+  await mountApp(t);
+  assert.match(JSON.stringify(view.toJSON()), /Uppdatera Gridex-appen.*Länken har gått ut/);
+  await act(async () => chargingFallbackButton().props.onPress());
+  assert.deepEqual(opened,['https://customer-web.test/mina-sidor/laddning']);
+  assert.equal(storage.has(key),false);
+
+  await act(async () => send(`${chargingOrigin}/app-lank/laddsession/invalid`));
+  assert.equal(chargingFallbackButton(),undefined);
+  await act(async () => send(`${chargingOrigin}/app-lank/laddsession/${sessionId}`));
+  assert.doesNotMatch(JSON.stringify(view.toJSON()),/Länken har gått ut/);
+  await act(async () => chargingFallbackButton().props.onPress());
+  assert.equal(opened[1],`https://customer-web.test/mina-sidor/laddning/sessioner/${sessionId}`);
+  assert.equal(requests.length,0);
+});
+
+test('the disabled charging fallback ignores older callbacks and rechecks the deadline at the tap', async t => {
+  const order = '66666666-6666-4666-8666-666666666666';
+  const sessionId = '77777777-7777-4777-8777-777777777777';
+  const address = `${chargingOrigin}/app-lank/laddorder/${order}`;
+  const opened = [];
+  const delayed = Promise.withResolvers();
+  let now = Date.now();
+  t.mock.method(Date,'now',()=>now);
+  await setup(t,address);
+  setupChargingFallback(t,{config:{features:{contracts:'available',inbox:'available'}}},url=>{
+    opened.push(url);
+    return opened.length === 1 ? delayed.promise : Promise.resolve();
+  });
+  await mountApp(t);
+  const pressOld = chargingFallbackButton().props.onPress;
+  let firstOpen;
+  await act(async () => { firstOpen = pressOld(); });
+  assert.deepEqual(opened,[`https://customer-web.test/mina-sidor/laddning/ordrar/${order}`]);
+  await act(async () => send(`${chargingOrigin}/app-lank/laddsession/${sessionId}`));
+  const pressCurrent = chargingFallbackButton().props.onPress;
+  await act(async () => {
+    await pressOld();
+    delayed.reject(new Error('Synthetic native browser failure'));
+    await firstOpen;
+  });
+  assert.equal(opened.length,1);
+  assert.doesNotMatch(JSON.stringify(view.toJSON()),/Mina sidor kunde inte öppnas/);
+  now += 30*60_000;
+  await act(async () => pressCurrent());
+  assert.equal(opened[1],'https://customer-web.test/mina-sidor/laddning');
+  assert.equal(chargingFallbackButton(),undefined);
+  assert.equal(requests.length,0);
 });
 
 test('an exact matching agreement opens through a restored session, and expiry or a missing case opens inbox', async t => {

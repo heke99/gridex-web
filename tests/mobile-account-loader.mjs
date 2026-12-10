@@ -6,7 +6,7 @@ const chargingPushStubs = {
   './src/MarketPrices': 'export const MarketPrices = () => null;',
   './src/PushSettings': 'export const PushSettings = () => null;',
   './src/useGridexOta': "export const useGridexOta = () => ({status:'idle'});",
-  './src/useMobileConfig': "export const useMobileConfig = () => ({config:{charging:'available',features:{contracts:'available',inbox:'available'}}});",
+  './src/useMobileConfig': "export const useMobileConfig = () => globalThis.__customerAppLinkFixture?.mobileConfig ?? ({config:{charging:'available',features:{contracts:'available',inbox:'available'}}});",
   './CustomerDetailPanels': 'export const InvoicePanel = () => null, SupportPanel = () => null;',
   './CustomerExtraPanel': 'export const CustomerExtraPanel = () => null;',
   './SupportComposer': 'export const SupportComposer = () => null;',
