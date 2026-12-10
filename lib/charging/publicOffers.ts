@@ -1,5 +1,9 @@
 const catalogUrl = 'https://www.flexexa.com/api/v1/partners/gridex/offers'
-const portalOrigin = 'https://ladda.flexexa.com'
+const portalOrigins = ['https://ladda.flexexa.com', 'https://ladda.gridex.se'] as const
+
+function isPublishedPortalUrl(value: unknown, path: string): value is string {
+  return portalOrigins.some(origin => value === origin + path)
+}
 
 const offerDetails = [
   {
@@ -26,14 +30,15 @@ export function parsePublicChargingOffers(payload: unknown) {
     if (matches.length !== 1) return null
 
     const offer = matches[0]
-    const destination = portalOrigin + details.path + '?partner=gridex'
+    const destination: unknown = offer.url
+    const termsUrl: unknown = offer.terms_url
     if (offer.currency !== 'SEK' || offer.interval !== 'month' || offer.vat_included !== true
       || !Number.isSafeInteger(offer.amount_minor) || offer.amount_minor <= 0
       || typeof offer.purchase_available !== 'boolean'
       || (!offer.purchase_available && (typeof offer.availability_reason !== 'string' || !offer.availability_reason.trim()))
       || typeof offer.terms_version !== 'string' || !/^privat-\d{4}-\d{2}-\d{2}-v[1-9]\d*$/.test(offer.terms_version)
-      || offer.terms_url !== portalOrigin + '/terms/' + offer.terms_version + '.pdf'
-      || offer.url !== destination) return null
+      || !isPublishedPortalUrl(termsUrl, '/terms/' + offer.terms_version + '.pdf')
+      || !isPublishedPortalUrl(destination, details.path + '?partner=gridex')) return null
 
     const [initial, renewal, notice] = [offer.initial_binding_months, offer.renewal_binding_months, offer.notice_months]
     const hasBinding = [initial, renewal, notice].every(months => Number.isSafeInteger(months) && months > 0)
@@ -45,7 +50,7 @@ export function parsePublicChargingOffers(payload: unknown) {
       purchaseAvailable: offer.purchase_available as boolean,
       availabilityReason: offer.purchase_available ? null : offer.availability_reason as string,
       termsVersion: offer.terms_version as string,
-      termsUrl: offer.terms_url as string,
+      termsUrl,
       binding: hasBinding ? { initial:initial as number, renewal:renewal as number, notice:notice as number } : null,
       destination,
     })
