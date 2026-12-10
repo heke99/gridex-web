@@ -105,6 +105,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
   const value = result.value;
   const text = {color:theme.text};
   if ('error' in value) {
+    const otherAccounts = value.error === 'denied' && selection.account !== undefined;
     return <View style={{gap:8}}>
       <Text accessibilityRole="alert" style={text}>{value.error === 'link' ? 'Koppla ditt befintliga laddkonto i Mina sidor.'
         : value.error === 'denied' ? 'Du har inte åtkomst till det här laddkontot.' : 'Laddningen kan inte hämtas just nu.'}</Text>
@@ -112,7 +113,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
         <Text style={{color:theme.accent}}>{value.error === 'link' ? 'Koppla ditt laddkonto' : 'Öppna Laddning på webben'}</Text>
       </Pressable>}
       <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview({});setRevision(previous => previous+1);}}>
-        <Text style={{color:theme.accent}}>Försök igen</Text>
+        <Text style={{color:theme.accent}}>{otherAccounts ? 'Visa andra laddkonton' : 'Försök igen'}</Text>
       </Pressable>
       {webError && <Text accessibilityRole="alert" style={text}>Mina sidor kunde inte öppnas.</Text>}
     </View>;
