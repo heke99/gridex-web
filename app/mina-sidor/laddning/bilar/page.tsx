@@ -16,6 +16,7 @@ export default async function ChargingVehiclesPage({ searchParams }: { searchPar
         path="/mina-sidor/laddning/bilar"
         searchParams={await searchParams}
         load={loadChargingVehicles}
+        listLabel="Bilar på laddkontot"
         emptyMessage="Inga bilar på laddkontot."
         nextLabel="Visa fler bilar"
         renderItems={vehicles => (
