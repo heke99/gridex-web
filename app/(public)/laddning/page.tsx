@@ -80,7 +80,17 @@ export default function ChargingPage() {
         <div className="grid gap-7 border-y border-white/10 py-6 md:grid-cols-3">
           <div><h3 className="mb-2 text-lg font-semibold">Hemmaladdning</h3><p className="leading-7 text-[var(--gx-text-muted)]">En kompatibel laddbox behöver kunna mäta energin för rätt bil. Ersättning för verifierad laddning visas på laddfakturan enligt abonnemangsvillkoren.</p></div>
           <div><h3 className="mb-2 text-lg font-semibold">Publik laddning</h3><p className="leading-7 text-[var(--gx-text-muted)]">Stationer och kontakter behöver ingå i det avtalade partnernätverket. Kontrollera aktuell täckning och kompatibilitet före beställning.</p></div>
-          <div><h3 className="mb-2 text-lg font-semibold">Smartladdning</h3><p className="leading-7 text-[var(--gx-text-muted)]">Planera när bilen behöver vara klar och hur mycket energi den behöver. <Link className="text-[var(--gx-accent)] underline underline-offset-4" href="/energiguide">Öppna Energiguiden</Link>.</p></div>
+          <div>
+            <h3 className="mb-2 text-lg font-semibold">Smartladdning</h3>
+            <p className="leading-7 text-[var(--gx-text-muted)]">
+              Planera när bilen behöver vara klar och hur mycket energi den behöver.{' '}
+              <Link className="text-[var(--gx-accent)] underline underline-offset-4" href="/energiguide">Öppna Energiguiden</Link>.
+            </p>
+            <p className="mt-2 leading-7 text-[var(--gx-text-muted)]">
+              Se hur laddmål och avresetid påverkar en laddplan.{' '}
+              <a className="text-[var(--gx-accent)] underline underline-offset-4" href="https://flexexa.com/app">Prova ladddemon</a>.
+            </p>
+          </div>
         </div>
         <div className="mt-7">
           <h3 className="text-lg font-semibold">Har du redan ett laddabonnemang?</h3>
