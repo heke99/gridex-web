@@ -3,5 +3,10 @@
   "framework": "nextjs",
   "installCommand": "cd ../.. && npm ci --include=dev",
   "buildCommand": "npm run build",
-  "regions": ["arn1"]
+  "regions": ["arn1"],
+  "git": {
+    "deploymentEnabled": {
+      "codex/gridex-web-public-review": false
+    }
+  }
 }
