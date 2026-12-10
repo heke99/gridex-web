@@ -1,9 +1,10 @@
 import type { ChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import {
-  isChargingCursor, isChargingFleetMonth, isChargingOverviewId, parseChargingOverview, chargingDetailResource,
+  isChargingCursor, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingOverview, chargingDetailResource,
   parseChargingDetail, parseChargingOrders, parseChargingVehicles, parseChargingFleetCosts, parseChargingFleetVehicleCosts,
-  type ChargingOverview, type ChargingOrders, type ChargingVehicles, type ChargingFleetCosts, type ChargingFleetVehicleCosts,
+  parseChargingHomeSettlements, type ChargingOverview, type ChargingOrders, type ChargingVehicles,
+  type ChargingFleetCosts, type ChargingFleetVehicleCosts, type ChargingHomeSettlements,
 } from '@/packages/mobile-foundation/src/chargingOverview'
 
 export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
@@ -11,6 +12,7 @@ export const chargingOverviewPath = '/v1/gridex/charging/overview'
 const chargingOrdersPath = '/v1/gridex/charging/orders'
 const chargingVehiclesPath = '/v1/gridex/charging/vehicles'
 const chargingFleetCostsPath = '/v1/gridex/charging/roaming-cost-periods'
+const chargingHomeSettlementsPath = '/v1/gridex/charging/home-settlements'
 export const chargingLinkCookie = '__Secure-gridex-charging-attempt'
 
 const isChargingId = isChargingOverviewId
@@ -172,6 +174,21 @@ export async function loadChargingFleetVehicleCosts(subject: string, options: {a
   const payload = await callChargingService(subject, 'charging.read', target, undefined, signal, requestId)
   try {
     return parseChargingFleetVehicleCosts(payload, options.account, options.month)
+  } catch {
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
+
+export async function loadChargingHomeSettlements(subject: string, options: {account: string; subscription: string; cursor: string | null}, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>): Promise<ChargingHomeSettlements> {
+  const { account, subscription, cursor } = options
+  if (!isChargingOverviewId(subscription) || (cursor !== null && !isChargingMonth(cursor))) {
+    throw new ChargingServiceError(404, 'charging_item_not_found')
+  }
+  const query = new URLSearchParams({account,subscription})
+  if (cursor) query.set('cursor',cursor)
+  const payload = await callChargingService(subject, 'charging.read', chargingHomeSettlementsPath + '?' + query, undefined, signal, requestId)
+  try {
+    return parseChargingHomeSettlements(payload, account, subscription)
   } catch {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }

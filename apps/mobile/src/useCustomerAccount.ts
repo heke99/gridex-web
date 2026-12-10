@@ -1,8 +1,8 @@
 import {
-  chargingDetailResource, isChargingFleetMonth, parseChargingDetail, parseChargingFleetCosts, parseChargingFleetVehicleCosts,
-  parseChargingOrders, parseChargingOverview, parseChargingVehicles,
+  chargingDetailResource, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingDetail, parseChargingFleetCosts,
+  parseChargingFleetVehicleCosts, parseChargingHomeSettlements, parseChargingOrders, parseChargingOverview, parseChargingVehicles,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
-import type { ChargingRead, ChargingReadError } from './ChargingPanel';
+import type { ChargingHomeSettlementsRead, ChargingRead, ChargingReadError } from './ChargingPanel';
 import type { ChargingDetailRead } from './ChargingDetailPanel';
 import type { ChargingOrdersRead } from './ChargingOrdersPanel';
 import type { ChargingFleetCostsRead, ChargingFleetVehicleCostsRead, ChargingVehiclesRead } from './ChargingFleetPanels';
@@ -794,7 +794,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setBindingProblem(null);
     return body;
   }, [client, clear, clearDetails, signOut, authCall]);
-  const readPrivateCharging = useCallback(async (resource: string, query: {account?:string; cursor?:string}, signal: AbortSignal):
+  const readPrivateCharging = useCallback(async (resource: string, query: {account?:string; cursor?:string; subscription?:string}, signal: AbortSignal):
     Promise<{data:unknown} | {error:ChargingReadError}> => {
     const account = verifiedAccount.current;
     const epoch = generation.current;
@@ -805,6 +805,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     if (!session || session.user.id !== account || !current()) throw new Error('Login required');
     const url = new URL(customerEndpoint(customerApi, resource, query.cursor, process.env.EXPO_PUBLIC_CUSTOMER_API_PATH));
     if (query.account) url.searchParams.set('account', query.account);
+    if (query.subscription) url.searchParams.set('subscription', query.subscription);
     const response = await abortable(fetchMobileCustomer(url.href, {
       headers: { Authorization: `Bearer ${session.access_token}` }, cache: 'no-store', signal,
     }), signal);
@@ -853,6 +854,13 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     return 'data' in result ? {data:parseChargingFleetVehicleCosts(result.data, query.account, query.month)} : result;
   }, [readPrivateCharging]);
 
+  const readChargingHomeSettlements = useCallback<ChargingHomeSettlementsRead>(async (query, signal) => {
+    if (!isChargingOverviewId(query.account) || !isChargingOverviewId(query.subscription) ||
+      (query.cursor !== undefined && !isChargingMonth(query.cursor))) throw new Error('Invalid home settlement query');
+    const result = await readPrivateCharging('charging/home-settlements', query, signal);
+    return 'data' in result ? {data:parseChargingHomeSettlements(result.data, query.account, query.subscription)} : result;
+  }, [readPrivateCharging]);
+
   const readChargingDetail = useCallback<ChargingDetailRead>(async (target, signal) => {
     const result = await readPrivateCharging(chargingDetailResource(target), {}, signal);
     return 'data' in result ? {data:parseChargingDetail(result.data, target)} : result;
@@ -874,5 +882,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }
