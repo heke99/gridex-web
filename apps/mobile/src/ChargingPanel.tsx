@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
@@ -14,7 +14,9 @@ import { chargingWebUrl } from './customerEndpoint';
 import { useChargingPage, type ChargingPageRead } from './useChargingPage';
 
 export type ChargingReadError = 'link' | 'denied' | 'unavailable';
-export type ChargingRead = (query: {account?:string; cursor?:string}, signal:AbortSignal) =>
+type ChargingSelection = {account?:string; cursor?:string};
+type OverviewRequest = {selection:ChargingSelection; accessChanged?:boolean};
+export type ChargingRead = (query: ChargingSelection, signal:AbortSignal) =>
   Promise<{ data:ChargingOverview } | { error:ChargingReadError | 'invalid_cursor' }>;
 export type ChargingHomeSettlementsRead = (query: {account:string; subscription:string; cursor?:string}, signal:AbortSignal) =>
   ReturnType<ChargingPageRead<ChargingHomeSettlements>>;
@@ -26,6 +28,16 @@ const homeSettlementErrors: Record<ChargingReadError, string> = {
   denied:'Du har inte åtkomst till hemunderlaget för det här abonnemanget.',
   unavailable:'Hemunderlaget kan inte hämtas just nu.',
 };
+
+function recheckOnAccessChange<Query extends {account:string}, Result extends {data:unknown} | {error:ChargingReadError}>(
+  read: (query:Query, signal:AbortSignal) => Promise<Result>, recheck: (account:string) => void,
+) {
+  return async (query:Query, signal:AbortSignal): Promise<Result> => {
+    const result = await read(query, signal);
+    if (!signal.aborted && 'error' in result && (result.error === 'denied' || result.error === 'link')) recheck(query.account);
+    return result;
+  };
+}
 
 function HomeSettlementPanel({account,subscription,theme,read,back}: {
   account:string; subscription:string; theme:MobileBrand['theme']; read:ChargingHomeSettlementsRead; back:() => void;
@@ -71,29 +83,36 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
   readHomeSettlements:ChargingHomeSettlementsRead;
   openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
-  const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
-  const [revision,setRevision] = useState(0);
-  const [result,setResult] = useState<{key:string; value:Awaited<ReturnType<ChargingRead>>} | null>(null);
+  const [request,setRequest] = useState<OverviewRequest>({selection:{}});
+  const [result,setResult] = useState<{request:OverviewRequest; value:Awaited<ReturnType<ChargingRead>>} | null>(null);
   const [webError,setWebError] = useState(false);
-  const [homeSettlement,setHomeSettlement] = useState<string | null>(null);
-  const key = JSON.stringify([selection,revision]);
-  const selectOverview = (next: typeof selection) => {
-    setHomeSettlement(null);
-    setSelection(next);
-  };
+  const [homeSettlement,setHomeSettlement] = useState<{request:OverviewRequest; subscription:string} | null>(null);
+  const {selection} = request;
+  const selectOverview = (next:ChargingSelection) => setRequest({selection:next});
+  const scopedReads = useMemo(() => {
+    // A reply from an older request must never change the account now shown.
+    const recheck = (account:string) => setRequest(current => current === request ? {selection:{account},accessChanged:true} : current);
+    return {
+      orders:recheckOnAccessChange(readOrders,recheck),
+      vehicles:recheckOnAccessChange(readVehicles,recheck),
+      fleetCosts:recheckOnAccessChange(readFleetCosts,recheck),
+      fleetVehicleCosts:recheckOnAccessChange(readFleetVehicleCosts,recheck),
+      homeSettlements:recheckOnAccessChange(readHomeSettlements,recheck),
+    };
+  }, [request,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readHomeSettlements]);
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => {
       controller.abort();
-      setResult({key,value:{error:'unavailable'}});
+      setResult({request,value:{error:'unavailable'}});
     },15000);
-    void read(selection,controller.signal).then(value => {
-      if (!controller.signal.aborted) setResult({key,value});
+    void read(request.selection,controller.signal).then(value => {
+      if (!controller.signal.aborted) setResult({request,value});
     }).catch(() => {
-      if (!controller.signal.aborted) setResult({key,value:{error:'unavailable'}});
+      if (!controller.signal.aborted) setResult({request,value:{error:'unavailable'}});
     }).finally(() => clearTimeout(timeout));
     return () => { controller.abort(); clearTimeout(timeout); };
-  },[key,read,selection]);
+  },[read,request]);
 
   const openWeb = async () => {
     setWebError(false);
@@ -101,7 +120,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
       await Linking.openURL(chargingWebUrl(customerWebOrigin));
     } catch { setWebError(true); }
   };
-  if (result?.key !== key) return <ActivityIndicator accessibilityLabel="Hämtar laddningen" color={theme.accent} />;
+  if (result?.request !== request) return <ActivityIndicator accessibilityLabel="Hämtar laddningen" color={theme.accent} />;
   const value = result.value;
   const text = {color:theme.text};
   if ('error' in value) {
@@ -115,7 +134,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
       {(value.error === 'link' || value.error === 'denied') && <Pressable accessibilityRole="link" style={action} onPress={() => void openWeb()}>
         <Text style={{color:theme.accent}}>{value.error === 'link' ? 'Koppla ditt laddkonto' : 'Öppna Laddning på webben'}</Text>
       </Pressable>}
-      <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview(retrySelection);setRevision(previous => previous+1);}}>
+      <Pressable accessibilityRole="button" style={action} onPress={() => selectOverview(retrySelection)}>
         <Text style={{color:theme.accent}}>{otherAccounts ? 'Visa andra laddkonton' : invalidHistory ? 'Visa första sidan av laddhistoriken' : 'Försök igen'}</Text>
       </Pressable>
       {webError && <Text accessibilityRole="alert" style={text}>Mina sidor kunde inte öppnas.</Text>}
@@ -139,6 +158,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     </Pressable> : <Text style={text} key={session.id}>{label}</Text>;
   };
   return <View style={{gap:12}}>
+    {request.accessChanged && <Text accessibilityRole="alert" style={text}>Åtkomsten till laddfunktionen ändrades. Laddkontot har lästs om.</Text>}
     {overview.accounts.length > 1 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={text}>Laddkonton</Text>
       {overview.accounts.map(item => <Pressable key={item.id} accessibilityRole="button" style={action}
@@ -147,7 +167,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
       </Pressable>)}
     </View>}
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
-      hasMore={overview.vehiclesHasMore} read={readVehicles} />
+      hasMore={overview.vehiclesHasMore} read={scopedReads.vehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>
     {overview.subscriptions.length ? overview.subscriptions.map(subscription => {
       const { cancellation } = subscription;
@@ -164,10 +184,10 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
           {cancellation.requestedEndAt && <Text style={text}>Begärt slutdatum {formatCustomerDate(cancellation.requestedEndAt)}</Text>}
           {cancellation.confirmedEndAt && <Text style={text}>Bekräftat slutdatum {formatCustomerDate(cancellation.confirmedEndAt)}</Text>}
         </View>}
-        {subscription.homeSettlementAvailable === true && (homeSettlement === subscription.id ?
+        {subscription.homeSettlementAvailable === true && (homeSettlement?.request === request && homeSettlement.subscription === subscription.id ?
           <HomeSettlementPanel key={`${overview.accountId}:${subscription.id}`} account={overview.accountId}
-            subscription={subscription.id} theme={theme} read={readHomeSettlements} back={() => setHomeSettlement(null)} />
-          : <Pressable accessibilityRole="button" style={action} onPress={() => setHomeSettlement(subscription.id)}
+            subscription={subscription.id} theme={theme} read={scopedReads.homeSettlements} back={() => setHomeSettlement(null)} />
+          : <Pressable accessibilityRole="button" style={action} onPress={() => setHomeSettlement({request,subscription:subscription.id})}
             accessibilityLabel={plate ? `Visa beräknat hemunderlag för ${plate}` : undefined}>
             <Text style={{color:theme.accent}}>Visa beräknat hemunderlag</Text>
           </Pressable>)}
@@ -177,10 +197,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
       <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Aktuell laddning</Text>
       {active.items.map(session => sessionRow(session, session.plate))}
       {active.hasMore && <Text style={text}>Fler aktuella laddningar finns.</Text>}
-      <Pressable accessibilityRole="button" style={action} onPress={() => {
-        selectOverview({account:overview.accountId,cursor:selection.cursor});
-        setRevision(previous => previous + 1);
-      }}>
+      <Pressable accessibilityRole="button" style={action} onPress={() => selectOverview({account:overview.accountId,cursor:selection.cursor})}>
         <Text style={{color:theme.accent}}>Uppdatera laddning</Text>
       </Pressable>
     </View>}
@@ -190,8 +207,8 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
       onPress={() => selectOverview({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>
     </Pressable>}
-    <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />
+    <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={scopedReads.orders} openOrder={openOrder} />
     {account?.canReadRoamingCostPeriods === true && <ChargingFleetCostsPanel key={`costs:${overview.accountId}`}
-      account={overview.accountId} theme={theme} read={readFleetCosts} readVehicleCosts={readFleetVehicleCosts} />}
+      account={overview.accountId} theme={theme} read={scopedReads.fleetCosts} readVehicleCosts={scopedReads.fleetVehicleCosts} />}
   </View>;
 }
