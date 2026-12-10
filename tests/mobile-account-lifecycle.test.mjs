@@ -1230,6 +1230,7 @@ const activeChargeOverview = {
 };
 const noOrderRead = async () => assert.fail('Opening the charging overview must leave order history lazy');
 const noFleetRead = async () => assert.fail('The charging overview must leave fleet reads lazy');
+const noHomeSettlementRead = async () => assert.fail('Opening the charging overview must leave home settlement reads lazy');
 
 test('native current charging uses the independent account-scoped list and preserves the history cursor on refresh', async () => {
   const statuses = ['pending', 'uncertain', 'charging', 'stopping'];
@@ -1259,7 +1260,7 @@ test('native current charging uses the independent account-scoped list and prese
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: noFleetRead, readFleetCosts: noFleetRead,
-      readFleetVehicleCosts: noFleetRead,
+      readFleetVehicleCosts: noFleetRead, readHomeSettlements: noHomeSettlementRead,
       openSession: id => opened.push(id),
     })); });
     const initial = rendered();
@@ -1287,7 +1288,7 @@ test('native charging history keeps the existing view when an older server omits
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: noFleetRead, readFleetCosts: noFleetRead,
-      readFleetVehicleCosts: noFleetRead,
+      readFleetVehicleCosts: noFleetRead, readHomeSettlements: noHomeSettlementRead,
     })); });
     const rendered = JSON.stringify(view.toJSON());
     assert.match(rendered, /Laddhistorik.*HIST123.*Pågår/);
@@ -1375,7 +1376,7 @@ test('native charging fleet paging keeps vehicle and cost views separate and ret
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme: gridexBrand.theme, read, readOrders: noOrderRead, readVehicles: pending(vehicles), readFleetCosts: pending(costs),
-      readFleetVehicleCosts: noFleetRead,
+      readFleetVehicleCosts: noFleetRead, readHomeSettlements: noHomeSettlementRead,
     })); });
     assert.deepEqual([vehicles.length, costs.length], [0, 0]);
     assert.match(rendered(), /PREVIEWA.*Väntar på verifiering/);
@@ -1437,7 +1438,7 @@ test('native fleet vehicle breakdown is opened on demand, rechecks the period li
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme:gridexBrand.theme,read:overview,readOrders:noOrderRead,readVehicles:noFleetRead,
-      readFleetCosts:pending(periods),readFleetVehicleCosts:pending(details),
+      readFleetCosts:pending(periods),readFleetVehicleCosts:pending(details),readHomeSettlements:noHomeSettlementRead,
     })); });
     assert.deepEqual([periods.length, details.length], [0, 0]);
     await press(/^Visa flottkostnader$/);
@@ -1481,6 +1482,115 @@ test('native fleet vehicle breakdown is opened on demand, rechecks the period li
   }
 });
 
+const homeSettlementFixture = month => ({
+  month,currency:'SEK',
+  reimbursement:{status:'calculated',amountIncludingVatMinor:'0'},
+  surcharge:{status:'pending'},
+});
+
+test('native home settlement requests use private account and subscription scope and reject mismatched results', async () => {
+  const subject = '11111111-1111-4111-8111-111111111111';
+  const account = chargingOrderAccount, subscription = activeChargeId(1), cursor = '2026-11';
+  const unmount = await mount(subject,true);
+  try {
+    const calls = [];
+    const settlement = {accountId:account,subscriptionId:subscription,items:[homeSettlementFixture('2026-10')],nextCursor:null};
+    handler = async (target,init) => {
+      const url = new URL(target);
+      calls.push([url.pathname,Object.fromEntries(url.searchParams)]);
+      assert.equal(new Headers(init.headers).get('authorization'),'Bearer remembered-token');
+      assert.equal(init.cache,'no-store');
+      return Response.json({data:{charging:settlement}});
+    };
+    const signal = new AbortController().signal;
+    const read = query => current.readChargingHomeSettlements({account,subscription,...query},signal);
+    assert.deepEqual(await read({cursor}),{data:settlement});
+    for (const invalid of [{account:'bad'},{subscription:'bad'},{cursor:'2026/11'}]) {
+      await assert.rejects(read(invalid),/Invalid home settlement query/);
+    }
+    assert.deepEqual(calls,[['/api/mobile/customer/charging/home-settlements',{account,subscription,cursor}]]);
+    for (const wrongScope of [{accountId:otherChargingOrderAccount},{subscriptionId:activeChargeId(2)}]) {
+      handler = async () => Response.json({data:{charging:{...settlement,...wrongScope}}});
+      await assert.rejects(read(),/Invalid home settlement scope/);
+    }
+    handler = async () => Response.json({code:'charging_access_denied'},{status:403});
+    assert.deepEqual(await read(),{error:'denied'});
+    assert.equal(current.authenticated,true);
+  } finally {
+    await unmount();
+  }
+});
+
+test('native home settlement is opened by subscription and clears pages on denial, close and account change', async () => {
+  const a = chargingOrderAccount, b = otherChargingOrderAccount;
+  const accounts = [{id:a,kind:'personal',name:'Laddkonto A'},{id:b,kind:'personal',name:'Laddkonto B'}];
+  const vehicles = [activeChargeVehicle,activeChargeId(20),activeChargeId(30)].map((id,index) => ({
+    id,plate:`BIL${index + 1}`,verified:true,
+  }));
+  const subscriptions = vehicles.map(({id},index) => ({
+    id:activeChargeId(index + 1),vehicleId:id,contract:'ended',billing:'paid',endsAt:'2026-10-10T00:00:00.000Z',
+    ...(index < 2 ? {homeSettlementAvailable:true} : {}),
+  }));
+  const read = async ({account = a}) => ({data:{...activeChargeOverview,accountId:account,accounts,vehicles,
+    subscriptions:account === a ? subscriptions : [subscriptions[2]],
+  }});
+  const reads = [];
+  const readHomeSettlements = (query,signal) => new Promise(resolve => reads.push({query,signal,resolve}));
+  const first = Array.from({length:25},(_,index) => homeSettlementFixture(new Date(Date.UTC(2026,10 - index,1)).toISOString().slice(0,7)));
+  first[0].surcharge = {status:'calculated',amountExcludingVatMinor:'0',amountIncludingVatMinor:'0'};
+  first[0].reimbursement = {status:'calculated',amountIncludingVatMinor:'-9007199254740993',energyWh:'1234'};
+  first[2].surcharge = {status:'not_applicable'};
+  const page = {accountId:a,subscriptionId:subscriptions[0].id,items:first,nextCursor:first.at(-1).month};
+  let view;
+  const rendered = () => view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
+  const press = label => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node => (node.props.accessibilityLabel ?? node.findByType('Text').props.children) === label);
+    assert.ok(button,label);
+    button.props.onPress();
+  });
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel,{
+      theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+      readFleetVehicleCosts:noFleetRead,readHomeSettlements,
+    })); });
+    assert.deepEqual(reads,[]);
+    assert.deepEqual(view.root.findAllByType('Pressable').map(node => node.props.accessibilityLabel)
+      .filter(label => label?.startsWith('Visa beräknat hemunderlag')),
+    ['Visa beräknat hemunderlag för BIL1','Visa beräknat hemunderlag för BIL2']);
+    await press('Visa beräknat hemunderlag för BIL1');
+    assert.deepEqual(reads[0].query,{account:a,subscription:subscriptions[0].id});
+    await act(async () => reads[0].resolve({data:page}));
+    assert.match(rendered(),/Beräknat hemunderlag.*2026-11.*Beräknad hemmaersättning −90\s071\s992\s547\s409,93\skr inkl\. moms.*Energi 1,234\skWh/);
+    assert.match(rendered(),/Beräknat energitillägg 0,00\skr exkl\. moms · 0,00\skr inkl\. moms.*Energitillägget beräknas\..*Energitillägg är inte tillämpligt\./);
+    assert.equal(rendered().match(/Energi /g)?.length,1);
+    await press('Visa äldre hemunderlag');
+    assert.deepEqual(reads[1].query,{account:a,subscription:subscriptions[0].id,cursor:page.nextCursor});
+    await act(async () => reads[1].resolve({error:'denied'}));
+    assert.match(rendered(),/Du har inte åtkomst till hemunderlaget/);
+    assert.doesNotMatch(rendered(),/547|Energitillägget beräknas/);
+    await press('Stäng hemunderlaget');
+    await press('Visa beräknat hemunderlag för BIL1');
+    await press('Visa beräknat hemunderlag för BIL2');
+    assert.equal(reads[2].signal.aborted,true);
+    assert.deepEqual(reads[3].query,{account:a,subscription:subscriptions[1].id});
+    await act(async () => {
+      reads[2].resolve({data:page});
+      reads[3].resolve({data:{...page,subscriptionId:subscriptions[1].id,items:[],nextCursor:null}});
+    });
+    assert.match(rendered(),/Inget beräknat hemunderlag kan visas för abonnemanget\./);
+    assert.doesNotMatch(rendered(),/547/);
+    await press('Visa beräknat hemunderlag för BIL1');
+    await press('Laddkonto B');
+    assert.equal(reads[4].signal.aborted,true);
+    await act(async () => reads[4].resolve({data:page}));
+    assert.doesNotMatch(rendered(),/beräknat hemunderlag|547/i);
+    await press('Laddkonto A');
+    assert.equal(reads.length,5);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
 test('native subscriptions label requested and confirmed cancellation dates separately', async () => {
   const subscriptions = [
     { status:'pending',requestedAt:'2026-12-10T23:15:00.000Z',requestedEndAt:'2027-01-31T23:00:00.000Z' },
@@ -1496,7 +1606,7 @@ test('native subscriptions label requested and confirmed cancellation dates sepa
   try {
     await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
       theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
-      readFleetVehicleCosts:noFleetRead,
+      readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,
     })); });
     const text = view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
     assert.match(text, /Uppsägningen är mottagen.*Begäran registrerad 2026-12-11 00:15.*Begärt slutdatum 2027-02-01/);

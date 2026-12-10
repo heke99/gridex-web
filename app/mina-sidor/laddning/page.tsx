@@ -146,6 +146,14 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
                   </dl>
                 </div>
               )}
+              {subscription.homeSettlementAvailable === true && <div>
+                <Link
+                  href={`${path}/hemunderlag/${subscription.id}?${accountQuery}`}
+                  prefetch={false}
+                  aria-label={`Visa beräknat hemunderlag${plate.has(subscription.vehicleId) ? ` för ${plate.get(subscription.vehicleId)}` : ''}`}
+                  className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+                >Beräknat hemunderlag</Link>
+              </div>}
             </li>
           })}</ul> : <p>Inga abonnemang på kontot.</p>}
         </section>

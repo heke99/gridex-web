@@ -3,7 +3,8 @@ import type { ChargingAppTarget } from './customerAppLink'
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export const isChargingOverviewId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value)
 export const isChargingCursor = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(value)
-export const isChargingFleetMonth = (value: unknown): value is string => typeof value === 'string' && /^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(value)
+export const isChargingMonth = (value: unknown): value is string => typeof value === 'string' && /^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(value)
+export const isChargingFleetMonth = isChargingMonth
 
 const activeChargingStatuses = ['pending','uncertain','charging','stopping'] as const
 const chargingSessionStatuses = [...activeChargingStatuses,'completed','failed']
@@ -64,7 +65,10 @@ export type ChargingOverview = {
   accountId: string
   vehicles: ChargingVehicle[]
   vehiclesHasMore?: boolean
-  subscriptions: {id:string; vehicleId:string; contract:string; billing:string; endsAt:string; cancellation?:ChargingCancellation}[]
+  subscriptions: {
+    id:string; vehicleId:string; contract:string; billing:string; endsAt:string
+    cancellation?:ChargingCancellation; homeSettlementAvailable?:boolean
+  }[]
   sessions: {id:string; vehicleId:string; status:string; createdAt:string; energyWh:number|null}[]
   activeSessions?: {items:ActiveChargingSession[]; hasMore:boolean}
   page: { hasMore:boolean; nextCursor:string|null }
@@ -106,6 +110,21 @@ export type ChargingFleetVehicleCosts = {
   month: string
   items: ({vehicleId: string; plate: string | null} & ChargingFleetVehicleCost)[]
   unassigned: ChargingFleetVehicleCost
+  nextCursor: string | null
+}
+
+type ChargingHomeSettlementPeriod = {
+  month: string
+  currency: 'SEK'
+  reimbursement: {status:'calculated'; amountIncludingVatMinor:string; energyWh?:string}
+  surcharge: {status:'calculated'; amountExcludingVatMinor:string; amountIncludingVatMinor:string}
+    | {status:'pending'|'not_applicable'}
+}
+
+export type ChargingHomeSettlements = {
+  accountId: string
+  subscriptionId: string
+  items: ChargingHomeSettlementPeriod[]
   nextCursor: string | null
 }
 
@@ -245,6 +264,7 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
     subscriptions: rows(result.subscriptions,row => ({
       id:id(row.id),vehicleId:id(row.vehicleId),contract:member(row.contract,['pending','active','ended']),billing:member(row.billing,['pending','paid','past_due','blocked']),endsAt:date(row.endsAt),
       ...(row.cancellation === undefined ? {} : {cancellation:parseChargingCancellation(row.cancellation)}),
+      ...(row.homeSettlementAvailable === undefined ? {} : {homeSettlementAvailable:boolean(row.homeSettlementAvailable)}),
     })),
     sessions: rows(result.sessions,row => ({
       id:id(row.id),vehicleId:id(row.vehicleId),status:member(row.status,chargingSessionStatuses),createdAt:date(row.createdAt),
@@ -316,6 +336,44 @@ export function parseChargingFleetCosts(payload: unknown, requestedAccount: stri
     throw new Error('Invalid charging fleet cost page')
   }
   return {accountId,items,nextCursor}
+}
+
+function parseHomeSettlementPeriod(row: Record<string,unknown>): ChargingHomeSettlementPeriod {
+  const reimbursement = record(row.reimbursement)
+  const surcharge = record(row.surcharge)
+  const credit = decimalInteger(reimbursement.amountIncludingVatMinor,true)
+  if (!isChargingMonth(row.month) || row.currency !== 'SEK' ||
+    reimbursement.status !== 'calculated' || (credit !== '0' && !credit.startsWith('-'))) {
+    throw new Error('Invalid calculated home settlement')
+  }
+  const surchargeStatus = member(surcharge.status,['calculated','pending','not_applicable'])
+  return {
+    month:row.month,currency:row.currency,
+    reimbursement:{
+      status:'calculated',amountIncludingVatMinor:credit,
+      ...(reimbursement.energyWh === undefined ? {} : {energyWh:decimalInteger(reimbursement.energyWh)}),
+    },
+    surcharge:surchargeStatus === 'calculated' ? {
+      status:'calculated',
+      amountExcludingVatMinor:decimalInteger(surcharge.amountExcludingVatMinor),
+      amountIncludingVatMinor:decimalInteger(surcharge.amountIncludingVatMinor),
+    } : {status:surchargeStatus as 'pending'|'not_applicable'},
+  }
+}
+
+export function parseChargingHomeSettlements(payload: unknown, requestedAccount: string, requestedSubscription: string): ChargingHomeSettlements {
+  const result = record(payload)
+  const accountId = id(result.accountId)
+  const subscriptionId = id(result.subscriptionId)
+  if (accountId !== requestedAccount || subscriptionId !== requestedSubscription ||
+    !Array.isArray(result.items) || result.items.length > 25) throw new Error('Invalid home settlement scope')
+  const items = rows(result.items,parseHomeSettlementPeriod)
+  const nextCursor = result.nextCursor
+  if (items.some((item,index) => index > 0 && items[index - 1].month <= item.month) ||
+    (nextCursor !== null && (!isChargingMonth(nextCursor) || items.length !== 25 || nextCursor !== items.at(-1)?.month))) {
+    throw new Error('Invalid home settlement page')
+  }
+  return {accountId,subscriptionId,items,nextCursor}
 }
 
 function parseFleetVehicleCost(row: Record<string,unknown>): ChargingFleetVehicleCost {

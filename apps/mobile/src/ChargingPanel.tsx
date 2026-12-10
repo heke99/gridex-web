@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
-  chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession, type ChargingOverview,
+  chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, formatChargingFleetAmount, formatChargingFleetEnergy,
+  isActiveChargingSession, type ChargingHomeSettlements, type ChargingOverview,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
@@ -10,23 +11,76 @@ import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPa
 import { ChargingFleetCostsPanel, ChargingVehiclesPanel, type ChargingFleetCostsRead, type ChargingFleetVehicleCostsRead,
   type ChargingVehiclesRead } from './ChargingFleetPanels';
 import { chargingWebUrl } from './customerEndpoint';
+import { useChargingPage, type ChargingPageRead } from './useChargingPage';
 
 export type ChargingReadError = 'link' | 'denied' | 'unavailable';
 export type ChargingRead = (query: {account?:string; cursor?:string}, signal:AbortSignal) =>
   Promise<{ data:ChargingOverview } | { error:ChargingReadError }>;
+export type ChargingHomeSettlementsRead = (query: {account:string; subscription:string; cursor?:string}, signal:AbortSignal) =>
+  ReturnType<ChargingPageRead<ChargingHomeSettlements>>;
 
 const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 });
+const action = {minHeight:48,justifyContent:'center' as const};
+const homeSettlementErrors: Record<ChargingReadError, string> = {
+  link:'Koppla ditt laddkonto för att se hemunderlaget.',
+  denied:'Du har inte åtkomst till hemunderlaget för det här abonnemanget.',
+  unavailable:'Hemunderlaget kan inte hämtas just nu.',
+};
 
-export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,openSession,openOrder}: {
+function HomeSettlementPanel({account,subscription,theme,read,back}: {
+  account:string; subscription:string; theme:MobileBrand['theme']; read:ChargingHomeSettlementsRead; back:() => void;
+}) {
+  const readSubscription = useCallback<ChargingPageRead<ChargingHomeSettlements>>(async (query, signal) => {
+    const result = await read({...query,subscription}, signal);
+    return 'data' in result && result.data.subscriptionId !== subscription ? {error:'unavailable'} : result;
+  }, [read,subscription]);
+  const {query,value,loadPage} = useChargingPage(account,readSubscription,true);
+  const text = {color:theme.text};
+  const accent = {color:theme.accent};
+  const nextCursor = value && 'data' in value ? value.data.nextCursor : null;
+  return <View style={{gap:8}}>
+    <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Beräknat hemunderlag</Text>
+    <Pressable accessibilityRole="button" style={action} onPress={back}><Text style={accent}>Stäng hemunderlaget</Text></Pressable>
+    {!value ? <ActivityIndicator accessibilityLabel="Hämtar hemunderlaget" color={theme.accent} /> : 'error' in value ? <>
+      <Text accessibilityRole="alert" style={text}>{homeSettlementErrors[value.error]}</Text>
+      {value.error === 'unavailable' && <Pressable accessibilityRole="button" style={action} onPress={() => loadPage(query?.cursor)}>
+        <Text style={accent}>Försök hämta hemunderlaget igen</Text>
+      </Pressable>}
+    </> : <>
+      {value.data.items.length ? value.data.items.map(({month,reimbursement,surcharge}) => <View key={month} style={{gap:4}}>
+        <Text accessibilityRole="header" style={[text,{fontWeight:'600'}]}>{month}</Text>
+        <Text style={text}>Beräknad hemmaersättning {formatChargingFleetAmount(reimbursement.amountIncludingVatMinor)} inkl. moms</Text>
+        {reimbursement.energyWh !== undefined && <Text style={text}>Energi {formatChargingFleetEnergy(reimbursement.energyWh)}</Text>}
+        {surcharge.status === 'calculated' ? <Text style={text}>
+          Beräknat energitillägg {formatChargingFleetAmount(surcharge.amountExcludingVatMinor)} exkl. moms · {formatChargingFleetAmount(surcharge.amountIncludingVatMinor)} inkl. moms
+        </Text> : <Text style={text}>{surcharge.status === 'pending' ? 'Energitillägget beräknas.' : 'Energitillägg är inte tillämpligt.'}</Text>}
+      </View>) : <Text style={text}>Inget beräknat hemunderlag kan visas för abonnemanget.</Text>}
+      {nextCursor && <Pressable accessibilityRole="button" style={action} onPress={() => loadPage(nextCursor)}>
+        <Text style={accent}>Visa äldre hemunderlag</Text>
+      </Pressable>}
+      {query?.cursor && <Pressable accessibilityRole="button" style={action} onPress={() => loadPage()}>
+        <Text style={accent}>Visa nyaste hemunderlaget</Text>
+      </Pressable>}
+    </>}
+  </View>;
+}
+
+export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readHomeSettlements,openSession,openOrder}: {
   theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
   readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead; readFleetVehicleCosts:ChargingFleetVehicleCostsRead;
+  readHomeSettlements:ChargingHomeSettlementsRead;
   openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
   const [revision,setRevision] = useState(0);
   const [result,setResult] = useState<{key:string; value:Awaited<ReturnType<ChargingRead>>} | null>(null);
   const [webError,setWebError] = useState(false);
+  const [homeSettlement,setHomeSettlement] = useState<string | null>(null);
   const key = JSON.stringify([selection,revision]);
+  const selectOverview = (next: typeof selection) => {
+    setHomeSettlement(null);
+    setSelection(next);
+  };
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => {
@@ -49,7 +103,6 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
   };
   if (result?.key !== key) return <ActivityIndicator accessibilityLabel="Hämtar laddningen" color={theme.accent} />;
   const value = result.value;
-  const action = {minHeight:48,justifyContent:'center' as const};
   const text = {color:theme.text};
   if ('error' in value) {
     return <View style={{gap:8}}>
@@ -58,7 +111,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
       {value.error !== 'unavailable' && <Pressable accessibilityRole="link" style={action} onPress={() => void openWeb()}>
         <Text style={{color:theme.accent}}>{value.error === 'link' ? 'Koppla ditt laddkonto' : 'Öppna Laddning på webben'}</Text>
       </Pressable>}
-      <Pressable accessibilityRole="button" style={action} onPress={() => {setSelection({});setRevision(previous => previous+1);}}>
+      <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview({});setRevision(previous => previous+1);}}>
         <Text style={{color:theme.accent}}>Försök igen</Text>
       </Pressable>
       {webError && <Text accessibilityRole="alert" style={text}>Mina sidor kunde inte öppnas.</Text>}
@@ -85,7 +138,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     {overview.accounts.length > 1 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={text}>Laddkonton</Text>
       {overview.accounts.map(item => <Pressable key={item.id} accessibilityRole="button" style={action}
-        accessibilityState={{selected:item.id === overview.accountId}} onPress={() => setSelection({account:item.id})}>
+        accessibilityState={{selected:item.id === overview.accountId}} onPress={() => selectOverview({account:item.id})}>
         <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
       </Pressable>)}
     </View>}
@@ -94,9 +147,10 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>
     {overview.subscriptions.length ? overview.subscriptions.map(subscription => {
       const { cancellation } = subscription;
+      const plate = plates.get(subscription.vehicleId);
       return <View style={{gap:6}} key={subscription.id}>
         <Text style={text}>
-          {plates.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)}
+          {plate ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)}
           {!cancellation?.confirmedEndAt && ` · till ${formatCustomerDate(subscription.endsAt)}`}
         </Text>
         {cancellation && <View style={{gap:4}}>
@@ -106,6 +160,13 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
           {cancellation.requestedEndAt && <Text style={text}>Begärt slutdatum {formatCustomerDate(cancellation.requestedEndAt)}</Text>}
           {cancellation.confirmedEndAt && <Text style={text}>Bekräftat slutdatum {formatCustomerDate(cancellation.confirmedEndAt)}</Text>}
         </View>}
+        {subscription.homeSettlementAvailable === true && (homeSettlement === subscription.id ?
+          <HomeSettlementPanel key={`${overview.accountId}:${subscription.id}`} account={overview.accountId}
+            subscription={subscription.id} theme={theme} read={readHomeSettlements} back={() => setHomeSettlement(null)} />
+          : <Pressable accessibilityRole="button" style={action} onPress={() => setHomeSettlement(subscription.id)}
+            accessibilityLabel={plate ? `Visa beräknat hemunderlag för ${plate}` : undefined}>
+            <Text style={{color:theme.accent}}>Visa beräknat hemunderlag</Text>
+          </Pressable>)}
       </View>;
     }) : <Text style={text}>Inga abonnemang på kontot.</Text>}
     {active && active.items.length > 0 && <View style={{gap:6}}>
@@ -113,7 +174,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
       {active.items.map(session => sessionRow(session, session.plate))}
       {active.hasMore && <Text style={text}>Fler aktuella laddningar finns.</Text>}
       <Pressable accessibilityRole="button" style={action} onPress={() => {
-        setSelection({account:overview.accountId,cursor:selection.cursor});
+        selectOverview({account:overview.accountId,cursor:selection.cursor});
         setRevision(previous => previous + 1);
       }}>
         <Text style={{color:theme.accent}}>Uppdatera laddning</Text>
@@ -122,7 +183,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Laddhistorik</Text>
     {history.length ? history.map(session => sessionRow(session,plates.get(session.vehicleId),session.energyWh)) : <Text style={text}>{historyEmpty}</Text>}
     {overview.page.nextCursor && <Pressable accessibilityRole="button" style={action}
-      onPress={() => setSelection({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
+      onPress={() => selectOverview({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>
     </Pressable>}
     <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />

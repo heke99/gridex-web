@@ -54,3 +54,12 @@ Ett lokalt omprov begränsade Node, PostgreSQL och lastgeneratorn till 2, 4, 4 o
 | B1 | 4 | 0 | 7 200 | 1 817,5 ms | 604,92 ms | `ef1e93ef08a51ce6240b4eccf17954770d7850926c5c3a629546174277061ee0` |
 | B2 | 4 | 0 | 7 200 | 908,0 ms | 303,91 ms | `ea859e0ce429d2e7ec8b94f5a25327228a378ca6d1cd617d35a1189a33666460` |
 | A2 | 2 | 1 414 | 6 875 | 4 230,1 ms | 1 496,75 ms | `7cd04d6991b020bb5d995abb20370ee91484ed669c7d2da741d44e8053a3facc` |
+
+På laddrevision `6f0005ba972537cd0316d764ee24dea4d6fb7312` kördes samma koncentrerade 12-sekunderslast på fyra tillgängliga kärnor med profileringen av, på, på och av. Alla körningar sparade 7 200 telemetriobservationer och stämde på 531 457 200 Wh. Annan CPU-belastning före första körningen begränsar jämförelsen av profileringens kostnad. Den sista körningen slutförde alla HTTP-anrop och överskred ändå svarstidsgränsen.
+
+| Körning | Profilering | Tappade HTTP-anrop av 3 600 | Partnerläsning p95 | Rårapportens SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| A1 | Av | 169 | 2 434,5 ms | `39c3296ead7f8964f1c13919b6b2f20695bd07760417d30d55a17f9b8daf9148` |
+| B1 | På | 427 | 2 635,2 ms | `84266475c2bea10816163e491ca7cf3d86f67193b98bb1aec3356563a8429121` |
+| B2 | På | 411 | 2 596,7 ms | `2f13a6a226b615a069400620b05baec9893c6ed6a6ded4b52ff69971e161d2a7` |
+| A2 | Av | 0 | 1 688,3 ms | `8273b90d1bcfc0b13fa8f1ba5d79bdd1826d1189988aa02aaf582200a65a80fd` |

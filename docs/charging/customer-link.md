@@ -20,6 +20,8 @@ Betalda och återbetalda laddordrar med sparad avtalsaccept kan visa kundens urs
 
 Ägare och ekonomibehöriga ser sparad uppsägningsstatus på abonnemanget, med begärt och bekräftat slutdatum när respektive datum finns. Ägaren kan följa ett sparat ångerärende på ordern. Utbetalt belopp visas först när ärendet har avslutats med en verifierad återbetalning. [Kundappens laddkontrakt](mobile-v1.openapi.json)
 
+Ägaren till ett privat laddkonto kan öppna **Beräknat hemunderlag** för ett behörigt abonnemang med accepterade v5-villkor. Vyn visar sparade belopp för stängda svenska kalendermånader. Hemmaersättning inklusive moms och energitillägg visas var för sig. Ett väntande energitillägg visas utan belopp. Verifierad laddenergi visas när den finns i den sparade ersättningsraden. Perioder med senare rättelser hanteras i avstämningen. Utställaren ansvarar för fakturabelopp och krediter. [Kundappens laddkontrakt](mobile-v1.openapi.json)
+
 ## Spårbarhet
 
 Svaren från kundappens ladd-API innehåller ett `X-Request-ID` som Gridex Web skapar. Logghändelsen `gridex_charging_upstream` innehåller det ID:t och, när laddplattformen har lämnat ett giltigt `X-Request-ID`, motsvarande `chargingRequestId`. Sök efter det senare ID:t i laddplattformens `gridex_charging_request`. Båda loggposterna innehåller fast operationsnamn och HTTP-status. Loggfälten är avgränsade till tekniska ID:n, operation och status. När inget svar nådde Gridex Web är laddplattformens ID och HTTP-status tomma. [Kundappens laddkontrakt](mobile-v1.openapi.json)

@@ -159,6 +159,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
             : <ActivityIndicator accessibilityLabel="Verifierar kundkontot" color={t.accent} />
       ) : <ChargingPanel key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
         readVehicles={a.readChargingVehicles} readFleetCosts={a.readChargingFleetCosts} readFleetVehicleCosts={a.readChargingFleetVehicleCosts}
+        readHomeSettlements={a.readChargingHomeSettlements}
         openSession={customerLinks ? reference => openChargingTarget('laddsession', reference) : undefined}
         openOrder={customerLinks ? reference => openChargingTarget('laddorder', reference) : undefined} />)}
       {!consumption && !charging && <>
