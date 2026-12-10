@@ -1,3 +1,5 @@
+import type { ChargingAppTarget } from './customerAppLink'
+
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export const isChargingOverviewId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value)
 export const isChargingCursor = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(value)
@@ -64,6 +66,44 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
     })),
     page:{hasMore:page.hasMore === true,nextCursor:isChargingCursor(page.nextCursor) ? page.nextCursor : null},
   }
+}
+
+export type ChargingDetail = {
+  accountId: string
+  id: string
+  vehicleId: string | null
+  plate: string | null
+  status: string
+  createdAt: string
+  energyWh: number | null
+}
+
+export function parseChargingDetail(payload: unknown, target: ChargingAppTarget): ChargingDetail {
+  const row = record(payload)
+  if (row.id !== target.reference) throw new Error('Invalid charging detail reference')
+  const session = target.section === 'laddsession'
+  const energyWh = session ? row.energyWh : null
+  if (energyWh !== null && (typeof energyWh !== 'number' || !Number.isSafeInteger(energyWh) || energyWh < 0)) {
+    throw new Error('Invalid charging energy')
+  }
+  return {
+    id: target.reference,
+    accountId: id(row.accountId),
+    vehicleId: row.vehicleId === null && !session ? null : id(row.vehicleId),
+    plate: row.plate === null ? null : string(row.plate),
+    status: member(row.status, session ? ['pending','uncertain','charging','stopping','completed','failed'] : ['pending','paid','blocked','refunded']),
+    createdAt: date(row.createdAt),
+    energyWh,
+  }
+}
+
+export function chargingDetailLabel(target: ChargingAppTarget, detail: ChargingDetail) {
+  const orderLabels: Record<string,string> = {pending:'Betalning behandlas',paid:'Betald',blocked:'Beställningen är spärrad',refunded:'Återbetald'}
+  return (target.section === 'laddsession' ? chargingSessionLabels : orderLabels)[detail.status] ?? 'Status saknas'
+}
+
+export function chargingDetailResource(target: ChargingAppTarget) {
+  return `charging/${target.section === 'laddsession' ? 'sessions' : 'orders'}/${target.reference}`
 }
 
 const subscriptionLabels: Record<string,string> = {pending:'Väntar',active:'Aktivt',ended:'Avslutat'}

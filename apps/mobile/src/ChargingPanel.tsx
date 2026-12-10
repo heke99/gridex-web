@@ -6,11 +6,14 @@ import { formatCustomerDate } from '../../../packages/mobile-foundation/src/cust
 import { customerWebOrigin } from './accountClient';
 import { customerEndpoint } from './customerEndpoint';
 
+export type ChargingReadError = 'link' | 'denied' | 'unavailable';
 export type ChargingRead = (query: {account?:string; cursor?:string}, signal:AbortSignal) =>
-  Promise<{ data:ChargingOverview } | { error:'link'|'denied'|'unavailable' }>;
+  Promise<{ data:ChargingOverview } | { error:ChargingReadError }>;
 
 
-export function ChargingPanel({theme,read}: {theme:MobileBrand['theme'];read:ChargingRead}) {
+export function ChargingPanel({theme,read,openSession}: {
+  theme:MobileBrand['theme']; read:ChargingRead; openSession?: (reference: string) => void;
+}) {
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
   const [revision,setRevision] = useState(0);
   const [result,setResult] = useState<{key:string; value:Awaited<ReturnType<ChargingRead>>} | null>(null);
@@ -74,11 +77,14 @@ export function ChargingPanel({theme,read}: {theme:MobileBrand['theme'];read:Cha
       {plates.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)} · till {formatCustomerDate(subscription.endsAt)}
     </Text>) : <Text style={text}>Inga abonnemang på kontot.</Text>}
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Laddhistorik</Text>
-    {overview.sessions.length ? overview.sessions.map(session => <Text style={text} key={session.id}>
-      {[formatCustomerDate(session.createdAt),plates.get(session.vehicleId),chargingSessionLabels[session.status] ?? 'Status saknas',
+    {overview.sessions.length ? overview.sessions.map(session => {
+      const label = [formatCustomerDate(session.createdAt),plates.get(session.vehicleId),chargingSessionLabels[session.status] ?? 'Status saknas',
         session.energyWh === null ? null : new Intl.NumberFormat('sv-SE',{maximumFractionDigits:2}).format(session.energyWh / 1000) + ' kWh'
-      ].filter(Boolean).join(' · ')}
-    </Text>) : <Text style={text}>Inga laddningar ännu.</Text>}
+      ].filter(Boolean).join(' · ');
+      return openSession ? <Pressable key={session.id} accessibilityRole="button" style={action} onPress={() => openSession(session.id)}>
+        <Text style={{color:theme.accent}}>{label}</Text>
+      </Pressable> : <Text style={text} key={session.id}>{label}</Text>;
+    }) : <Text style={text}>Inga laddningar ännu.</Text>}
     {overview.page.nextCursor && <Pressable accessibilityRole="button" style={action}
       onPress={() => setSelection({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>

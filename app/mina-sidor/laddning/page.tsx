@@ -96,7 +96,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
       <section>
         <h2 className="mb-3 text-xl font-semibold">Laddhistorik</h2>
         {overview.sessions.length ? <ul className="divide-y divide-white/10">{overview.sessions.map(session => <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
-          <span>{date.format(new Date(session.createdAt))}</span>
+          <Link href={`${path}/sessioner/${session.id}`} aria-label={`Visa laddsession ${date.format(new Date(session.createdAt))}`} className="underline">{date.format(new Date(session.createdAt))}</Link>
           {plate.has(session.vehicleId) && <span>{plate.get(session.vehicleId)}</span>}
           <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
           {session.energyWh !== null && <span>{energy.format(session.energyWh / 1000)} kWh</span>}

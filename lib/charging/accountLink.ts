@@ -1,5 +1,6 @@
+import type { ChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 import { createHash, createHmac } from 'node:crypto'
-import { isChargingCursor, isChargingOverviewId, parseChargingOverview, type ChargingOverview } from '@/packages/mobile-foundation/src/chargingOverview'
+import { isChargingCursor, isChargingOverviewId, parseChargingOverview, chargingDetailResource, parseChargingDetail, type ChargingOverview } from '@/packages/mobile-foundation/src/chargingOverview'
 
 export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 export const chargingOverviewPath = '/v1/gridex/charging/overview'
@@ -11,8 +12,12 @@ export const isLinkCode = (value: unknown): value is string => typeof value === 
 type Operation = 'link.begin' | 'link.finish' | 'link.revoke' | 'charging.read'
 
 export class ChargingServiceError extends Error {
-  constructor(public readonly status: number, public readonly code: string) {
+  readonly status: number
+  readonly code: string
+  constructor(status: number, code: string) {
     super(code)
+    this.status = status
+    this.code = code
   }
 }
 
@@ -73,6 +78,10 @@ export async function callChargingService(subject: string, op: Operation, target
       const code = op === 'charging.read' ? 'charging_link_required' : 'charging_link_attempt_unavailable'
       throw new ChargingServiceError(409, code)
     }
+    if (response.status === 404 && op === 'charging.read') {
+      const body = await response.json().catch(() => null)
+      if (body?.error === 'charging_item_not_found') throw new ChargingServiceError(404, body.error)
+    }
     if (!response.ok) throw new Error('Charging provider returned an unsupported status')
     return response.status === 204 ? null : await response.json() as unknown
   } catch (error) {
@@ -96,6 +105,15 @@ export async function loadChargingOverview(subject: string, options: NonNullable
   const payload = await callChargingService(subject,'charging.read',target,undefined,signal)
   try {
     return parseChargingOverview(payload,options.account)
+  } catch {
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
+
+export async function loadChargingDetail(subject: string, target: ChargingAppTarget, signal?: AbortSignal) {
+  const payload = await callChargingService(subject, 'charging.read', '/v1/gridex/' + chargingDetailResource(target), undefined, signal)
+  try {
+    return parseChargingDetail(payload, target)
   } catch {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }

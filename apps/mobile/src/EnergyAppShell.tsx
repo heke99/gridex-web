@@ -15,11 +15,11 @@ const copy: Record<Tab, { title: string; body: string }> = {
 };
 
 /** Presentation-only shell. Never treats a chosen brand as authorization. */
-export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel, notice, customerLinkSequence, chargingEnabled = false }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode; notice?: React.ReactNode; customerLinkSequence?: number; chargingEnabled?: boolean }) {
-  const [navigation, setNavigation] = useState<{ tab: Tab; link?: number }>(() => ({ tab: customerLinkSequence ? 'Mer' : 'Hem', link: customerLinkSequence }));
+export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel, notice, customerLinkSequence, customerLinkTab = 'Mer', chargingEnabled = false }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode; notice?: React.ReactNode; customerLinkSequence?: number; customerLinkTab?: 'Mer' | 'Laddning'; chargingEnabled?: boolean }) {
+  const [navigation, setNavigation] = useState<{ tab: Tab; link?: number }>(() => ({ tab: customerLinkSequence !== undefined ? customerLinkTab : 'Hem', link: customerLinkSequence }));
   const followLink = customerLinkSequence !== undefined && navigation.link !== customerLinkSequence;
-  const active = followLink ? 'Mer' : navigation.tab === 'Laddning' && !chargingEnabled ? 'Hem' : navigation.tab;
-  if (followLink) setNavigation({ tab: 'Mer', link: customerLinkSequence });
+  const active = followLink ? customerLinkTab : navigation.tab === 'Laddning' && !chargingEnabled ? 'Hem' : navigation.tab;
+  if (followLink) setNavigation({ tab: customerLinkTab, link: customerLinkSequence });
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const openTab = (tab: Tab) => {
     setNavigation(current => ({ ...current, tab }));
