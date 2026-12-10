@@ -1,0 +1,34 @@
+# Gridex Laddning – pilotunderlag den 10 december 2026
+
+## Granskningsordning och revisionsbevis
+
+Utgångspunkten är [Flexexa #89](https://github.com/heke99/flexexa/pull/89). PR-kedjorna följer respektive basgren. Granska den publika webben och portalprofilen med delad katalog före kontolänken. Granska därefter orderhistorik, spårbarhet och avgränsade trafikändringar.
+
+| Kedja | PR-revisioner |
+| --- | --- |
+| Publik webb och PWA | [Web #74](https://github.com/heke99/gridex-web/pull/74) `db91af6` → [Web #76](https://github.com/heke99/gridex-web/pull/76) `7ba8eaa` |
+| Kundwebb och kundapp | [Web #75](https://github.com/heke99/gridex-web/pull/75) `5fdd626` → [Web #77](https://github.com/heke99/gridex-web/pull/77) `68c2176` → [Web #78](https://github.com/heke99/gridex-web/pull/78) `c313bb5` → aktuell laddning |
+| Portalprofil och ladd-API | [Ladd #123](https://github.com/heke99/charging-subscription/pull/123) `179ec6c` → [Ladd #124](https://github.com/heke99/charging-subscription/pull/124) `73d2f06` → [Ladd #126](https://github.com/heke99/charging-subscription/pull/126) `16fda3f` → [Ladd #127](https://github.com/heke99/charging-subscription/pull/127) `388b73b` → [Ladd #128](https://github.com/heke99/charging-subscription/pull/128) `29e3fcf` |
+| Bevarade transaktionslänkar | [Ladd #124](https://github.com/heke99/charging-subscription/pull/124) `73d2f06` → [Ladd #125](https://github.com/heke99/charging-subscription/pull/125) `1d3c9c9` |
+
+- **Integrerad lokal baslinje.** Web `ee1ddc70bc6b2263ce60adfe3a19d48951c5567a` förenar #78 och #76. Ladd `d0f2148bfc3cd20bdedca70ce3819b064e8836b5` förenar #127 och #125. Next.js-produktionsbygge, lokala webbläsarprov och paketering i ett isolerat Commerce Sandbox-arkiv utan nätåtkomst passerade med Node 24.19.0. Webbs hanterade byggprov återstår på den deklarerade Node-versionen 22.x.
+- **Mina sidor och kundappens API.** Web #78 mot Ladd #127 använde två lokala HTTPS-värdar, verkliga länknings- och läsrutter, laddplattformens HTTP-router och PGlite. Auth och samtycke använde syntetiska fixturer. Provet visade rätt bil, abonnemang och laddhistorik för laddkund och kombikund, nekade fel konto, sessionsbyte och återkallad länk samt följde samma läsning från kundappens begärande-ID till ladd-API:ts logg. Det hanterade provet behöver avsett Auth-projekt och disponibla användare. [Körbeskrivning](customer-link.md#lokalt-prov-med-två-https-värdar)
+- **Publik webb, PWA och portal.** Lokala bygg- och Chromium-prov täckte laddkatalog, Energiguide, äldre länkar, installerbar webbapp och offlinebesked. Testet av gamla och nya portalvärdar täckte inloggning, inbjudan och betalretur med simulerade leverantörssvar. Testerna av bakgrundsjobben provade tappad kvittens och återanvändning av redan valt länkursprung. [Ruttinventering](https://github.com/heke99/gridex-web/blob/db91af6cff0ae6814d3bc5a224f747c1cc517b16/docs/charging/public-route-migration.md) · [Domänflytt](https://github.com/heke99/charging-subscription/blob/1d3c9c9973f28bea35bf7f64e6cbe5eed377e54c/docs/web/GRIDEX_PORTAL_DOMAIN_TRANSITION.md)
+- **Driftsverifiering.** Web #74–#78 har noll registrerade GitHub-kontroller på de angivna revisionerna. Ladd #123–#127 har godkänd Vercel-status. GitHub Actions rapporterar att kontots betalning eller utgiftsgräns hindrade jobb från att starta. Repoägaren behöver lösa spärren och godkänna vilka releasekontroller som kan köras inom uppdraget. [GitHubs körbesked för Ladd #127](https://github.com/heke99/charging-subscription/actions/runs/48576668335/job/149258924588)
+
+## Underlag som releaseägaren behöver tillhandahålla
+
+| Prov | Externt underlag |
+| --- | --- |
+| Hanterat kundflöde | Godkänd separat Commerce Sandbox med kundwebb, portal, Auth och ladddatabas. Bekräfta `charging_subscription_sandbox`, körande revision och arkivhash. Tillhandahåll godkänd migrationsanslutning, verifierad återställningsreferens, HTTPS-origins, Auth-utfärdare, nyckel-ID och miljöns servernyckel via hemlighetshantering. Förbered disponibla ladd- och kombikunder samt konton för fel konto och återkallelse. Den historiska stagingmallen har livebetalning aktiverad. [Sandboxkonfiguration](https://github.com/heke99/charging-subscription/blob/388b73b2cf4cc49e9351659db6d6f8146d383618/docs/web/STAGING_DEPLOYMENT.md#isolated-gridex-customer-link-pilot) |
+| Värdar och signerade klienter | Godkända DNS- och TLS-ägare, exakta Auth-returer och CORS-origins, EAS-projekt, signerade iOS- och Android-versioner, rätt appidentiteter och installerade testenheter. Läs tillbaka domänassociationer och kvalificera äldre app, webbväg och gammal samt ny PWA. [App- och länkprov](customer-link.md#isolerad-pilot) |
+| Laddaviseringar | Verifierad laddhändelseavsändare och mottagarkoppling mellan Gridex-identitet och laddsession. Tillhandahåll godkända sandboxuppgifter för push, opt-in och signerade enheter för prov vid kallstart, i öppen app och efter återkallelse. [Aviseringsprov](customer-link.md#laddaviseringar) |
+| Betalning, fysisk laddning och kapacitet | Godkänd Stripe Sandbox med verklig signerad kvittens, exakt en förlängning, omspel och städning. Separat operatörsmandat, två verifierade EVSE, avtalade kvoter och oberoende mätning från laddsession till faktura. Två godkända ordinarie R51-kortprov före koncentrerat och fördelat dygnsprov med 12 000 bilar på samma kandidat. [Kvarstående laddprov](https://github.com/heke99/charging-subscription/blob/388b73b2cf4cc49e9351659db6d6f8146d383618/docs/audit/2026-12-08-flexexa-leveransstatus.md#kvarstående-prov-per-fynd) |
+
+## Reversibel releaseordning
+
+1. Fastställ godkända revisioner, sandboxmiljö och återställningsreferens. Kör migration 166 före API och underhållsjobb. Aktivera kontolänken i sandbox efter migrations- och Auth-prov och spara utfallet för kontomatrisen, inklusive signerad appversion och miljö-ID. [Pilotsteg](customer-link.md#isolerad-pilot)
+2. Publicera målsidor före omdirigeringstest. Verifiera båda värdarna, Auth- och betalreturer, associationer samt installerade klienter och PWA. Uppdatera bakgrundsjobben, låt äldre processer avsluta sina jobb och stäm av äldre omförsök innan portalens utfärdandeadress ändras. [Domänväxling](https://github.com/heke99/charging-subscription/blob/1d3c9c9973f28bea35bf7f64e6cbe5eed377e54c/docs/web/GRIDEX_PORTAL_DOMAIN_TRANSITION.md#villkor-för-växling)
+3. Flytta godkända rutter en i taget. Använd senast verifierad portaladress och version vid fel. Behåll utgivna transaktionslänkar, mottagning av betalhändelser och tillgång till tidigare beställningar under återgång. [Ruttinventering och återgång](https://github.com/heke99/gridex-web/blob/db91af6cff0ae6814d3bc5a224f747c1cc517b16/docs/charging/public-route-migration.md#verifierade-gridex-web-mål)
+
+Beroenden som förutsätter Gridex Ops hanteras separat av respektive ägare utanför det här uppdraget.

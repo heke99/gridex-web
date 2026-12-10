@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
-import { chargingSessionLabels, chargingSubscriptionLabel, type ChargingOverview } from '../../../packages/mobile-foundation/src/chargingOverview';
+import { chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession, type ChargingOverview } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
 import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPanel';
@@ -11,6 +11,7 @@ export type ChargingReadError = 'link' | 'denied' | 'unavailable';
 export type ChargingRead = (query: {account?:string; cursor?:string}, signal:AbortSignal) =>
   Promise<{ data:ChargingOverview } | { error:ChargingReadError }>;
 
+const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 });
 
 export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
   theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
@@ -61,6 +62,19 @@ export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
 
   const overview = value.data;
   const plates = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]));
+  const active = overview.activeSessions;
+  const activeIds = new Set(active?.items.map(session => session.id));
+  const history = active ? overview.sessions.filter(session => !isActiveChargingSession(session.status) && !activeIds.has(session.id)) : overview.sessions;
+  const historyEmpty = active && (selection.cursor || overview.page.hasMore) ? 'Inga avslutade laddningar på den här sidan.'
+    : active && (active.items.length || overview.sessions.length) ? 'Inga avslutade laddningar ännu.' : 'Inga laddningar ännu.';
+  const sessionRow = (session: {id:string; createdAt:string; status:string}, plate?:string|null, energyWh:number|null = null) => {
+    const label = [formatCustomerDate(session.createdAt),plate,chargingSessionLabels[session.status] ?? 'Status saknas',
+      energyWh === null ? null : energy.format(energyWh / 1000) + ' kWh'
+    ].filter(Boolean).join(' · ');
+    return openSession ? <Pressable key={session.id} accessibilityRole="button" style={action} onPress={() => openSession(session.id)}>
+      <Text style={{color:theme.accent}}>{label}</Text>
+    </Pressable> : <Text style={text} key={session.id}>{label}</Text>;
+  };
   return <View style={{gap:12}}>
     {overview.accounts.length > 1 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={text}>Laddkonton</Text>
@@ -77,15 +91,19 @@ export function ChargingPanel({theme,read,readOrders,openSession,openOrder}: {
     {overview.subscriptions.length ? overview.subscriptions.map(subscription => <Text style={text} key={subscription.id}>
       {plates.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)} · till {formatCustomerDate(subscription.endsAt)}
     </Text>) : <Text style={text}>Inga abonnemang på kontot.</Text>}
+    {active && active.items.length > 0 && <View style={{gap:6}}>
+      <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Aktuell laddning</Text>
+      {active.items.map(session => sessionRow(session, session.plate))}
+      {active.hasMore && <Text style={text}>Fler aktuella laddningar finns.</Text>}
+      <Pressable accessibilityRole="button" style={action} onPress={() => {
+        setSelection({account:overview.accountId,cursor:selection.cursor});
+        setRevision(previous => previous + 1);
+      }}>
+        <Text style={{color:theme.accent}}>Uppdatera laddning</Text>
+      </Pressable>
+    </View>}
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Laddhistorik</Text>
-    {overview.sessions.length ? overview.sessions.map(session => {
-      const label = [formatCustomerDate(session.createdAt),plates.get(session.vehicleId),chargingSessionLabels[session.status] ?? 'Status saknas',
-        session.energyWh === null ? null : new Intl.NumberFormat('sv-SE',{maximumFractionDigits:2}).format(session.energyWh / 1000) + ' kWh'
-      ].filter(Boolean).join(' · ');
-      return openSession ? <Pressable key={session.id} accessibilityRole="button" style={action} onPress={() => openSession(session.id)}>
-        <Text style={{color:theme.accent}}>{label}</Text>
-      </Pressable> : <Text style={text} key={session.id}>{label}</Text>;
-    }) : <Text style={text}>Inga laddningar ännu.</Text>}
+    {history.length ? history.map(session => sessionRow(session,plates.get(session.vehicleId),session.energyWh)) : <Text style={text}>{historyEmpty}</Text>}
     {overview.page.nextCursor && <Pressable accessibilityRole="button" style={action}
       onPress={() => setSelection({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>

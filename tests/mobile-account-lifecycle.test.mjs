@@ -27,6 +27,7 @@ globalThis.__mobileFixture = fixture;
 const { useCustomerAccount } = await import('../apps/mobile/src/useCustomerAccount.ts');
 const { ConsumptionPanel, consumptionPeriod } = await import('../apps/mobile/src/ConsumptionPanel.tsx');
 const { ChargingOrdersPanel } = await import('../apps/mobile/src/ChargingOrdersPanel.tsx');
+const { ChargingPanel } = await import('../apps/mobile/src/ChargingPanel.tsx');
 const { useChargingLinkExpired } = await import('../apps/mobile/src/useChargingLinkExpired.ts');
 function Probe({ consumption = false } = {}) { current = useCustomerAccount('test-brand', consumption); return null; }
 async function mount(saved = false, consumption = false) {
@@ -1212,6 +1213,78 @@ test('a native charging detail expires while it stays open and rechecks replaced
     assert.equal(expired, false);
     await act(async () => view.update(React.createElement(ProbeLink, { deadline: 1000 })));
     assert.equal(expired, true);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+const activeChargeAccount = '22222222-2222-4222-8222-222222222222';
+const activeChargeVehicle = '33333333-3333-4333-8333-333333333333';
+const activeChargeDate = '2026-11-13T10:00:00.000Z';
+const activeChargeId = number => `44444444-4444-4444-8444-${String(number).padStart(12, '0')}`;
+const activeChargeOverview = {
+  accounts: [{ id: activeChargeAccount, name: 'Laddkonto', kind: 'personal' }], accountId: activeChargeAccount,
+  vehicles: [{ id: activeChargeVehicle, plate: 'HIST123', verified: true }], subscriptions: [],
+  sessions: [], page: { hasMore: false, nextCursor: null },
+};
+const noOrderRead = async () => assert.fail('Opening the charging overview must leave order history lazy');
+
+test('native current charging uses the independent account-scoped list and preserves the history cursor on refresh', async () => {
+  const statuses = ['pending', 'uncertain', 'charging', 'stopping'];
+  const items = Array.from({ length: 25 }, (_, index) => ({
+    id: activeChargeId(index), plate: `ACTIVE${index}`, vehicleId: activeChargeVehicle,
+    status: statuses[index % statuses.length], createdAt: activeChargeDate,
+  }));
+  const terminal = { id: activeChargeId(26), vehicleId: activeChargeVehicle, status: 'completed', createdAt: activeChargeDate, energyWh: 2000 };
+  const unnamedActive = { id: activeChargeId(27), vehicleId: activeChargeVehicle, status: 'charging', createdAt: activeChargeDate, energyWh: null };
+  const queries = [], opened = [];
+  const read = async query => {
+    queries.push(query);
+    if (queries.length > 2) return { error: 'denied' };
+    return { data: { ...activeChargeOverview, activeSessions: { items, hasMore: true },
+      sessions: query.cursor ? [unnamedActive] : [terminal, unnamedActive],
+      page: { hasMore: true, nextCursor: query.cursor ? 'third_page' : 'older_page' },
+    } };
+  };
+  let view;
+  const rendered = () => JSON.stringify(view.toJSON());
+  const press = pattern => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node =>
+      node.findAllByType('Text').some(text => pattern.test(String(text.props.children))));
+    assert.ok(button, String(pattern));
+    button.props.onPress();
+  });
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
+      theme: gridexBrand.theme, read, readOrders: noOrderRead, openSession: id => opened.push(id),
+    })); });
+    const initial = rendered();
+    assert.match(initial, /Aktuell laddning.*ACTIVE0.*Start begärd.*ACTIVE1.*Status kontrolleras.*ACTIVE2.*Pågår.*ACTIVE3.*Stopp begärt.*Fler aktuella laddningar finns/);
+    assert.match(initial, /Laddhistorik.*HIST123.*Slutförd.*2 kWh/);
+    assert.doesNotMatch(initial.slice(initial.indexOf('Laddhistorik')), /Pågår|ACTIVE/);
+    await press(/ACTIVE2 · Pågår/);
+    assert.deepEqual(opened, [activeChargeId(2)]);
+    await press(/^Visa äldre laddningar$/);
+    assert.match(rendered(), /Aktuell laddning.*ACTIVE0.*Laddhistorik.*Inga avslutade laddningar på den här sidan.*Visa äldre laddningar/);
+    await press(/^Uppdatera laddning$/);
+    assert.deepEqual(queries, [{}, { account: activeChargeAccount, cursor: 'older_page' }, { account: activeChargeAccount, cursor: 'older_page' }]);
+    assert.match(rendered(), /Du har inte åtkomst/);
+    assert.doesNotMatch(rendered(), /ACTIVE0|HIST123/);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test('native charging history keeps the existing view when an older server omits active sessions', async () => {
+  let view;
+  const read = async () => ({ data: { ...activeChargeOverview, sessions: [{
+    id: activeChargeId(1), vehicleId: activeChargeVehicle, status: 'charging', createdAt: activeChargeDate, energyWh: null,
+  }] } });
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, { theme: gridexBrand.theme, read, readOrders: noOrderRead })); });
+    const rendered = JSON.stringify(view.toJSON());
+    assert.match(rendered, /Laddhistorik.*HIST123.*Pågår/);
+    assert.doesNotMatch(rendered, /Aktuell laddning|Uppdatera laddning/);
   } finally {
     if (view) await act(async () => view.unmount());
   }
