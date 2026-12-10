@@ -3,13 +3,15 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { ChargingServiceError, chargingLinkEnabled, chargingOptions, loadChargingOrders } from '@/lib/charging/accountLink'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
-import { chargingOrderLabel } from '@/packages/mobile-foundation/src/chargingOverview'
+import { chargingOrderLabel, isChargingCursor } from '@/packages/mobile-foundation/src/chargingOverview'
 import { customerAppWebPath } from '@/packages/mobile-foundation/src/customerAppLink'
 import { formatCustomerDate } from '@/packages/mobile-foundation/src/customerDate'
+import ChargingHistoryNavigation from '../ChargingHistoryNavigation'
 
 const overviewPath = '/mina-sidor/laddning'
 const ordersPath = `${overviewPath}/bestallningar`
 const historyLink = 'inline-flex min-h-11 items-center text-[var(--gx-accent)] underline'
+const historyFocusTarget = { tabIndex: -1, 'data-charging-history-focus': true }
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
@@ -32,7 +34,7 @@ function HistoryNotice({ message, href = overviewPath, label = 'Tillbaka till La
 }) {
   return (
     <div>
-      <p role="status">{message}</p>
+      <p role="status" {...historyFocusTarget}>{message}</p>
       <Link href={href} prefetch={false} className={historyLink}>{label}</Link>
     </div>
   )
@@ -88,7 +90,11 @@ async function OrderHistory({ searchParams }: { searchParams: SearchParams }) {
   return (
     <section className="space-y-4" aria-label="Beställningshistorik">
       {result.orders.length ? (
-        <ul className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-[var(--gx-surface)] px-5">
+        <ul
+          className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-[var(--gx-surface)] px-5"
+          aria-label={cursor ? 'Äldre beställningar' : 'Senaste beställningarna'}
+          {...historyFocusTarget}
+        >
           {result.orders.map(order => {
             const date = formatCustomerDate(order.createdAt)
             const status = chargingOrderLabel(order.status)
@@ -106,7 +112,7 @@ async function OrderHistory({ searchParams }: { searchParams: SearchParams }) {
             )
           })}
         </ul>
-      ) : <p>{cursor ? 'Inga beställningar på den här sidan.' : 'Inga beställningar på laddkontot ännu.'}</p>}
+      ) : <p {...historyFocusTarget}>{cursor ? 'Inga beställningar på den här sidan.' : 'Inga beställningar på laddkontot ännu.'}</p>}
       <nav className="flex flex-wrap gap-x-5" aria-label="Beställningshistorikens sidor">
         {result.page.hasMore && result.page.nextCursor && <Link
           href={ordersHref(result.accountId, result.page.nextCursor)} prefetch={false} className={historyLink}
@@ -121,10 +127,14 @@ async function OrderHistory({ searchParams }: { searchParams: SearchParams }) {
 }
 
 export default async function ChargingOrdersPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const query = await searchParams
+  const cursor = isChargingCursor(query.cursor) ? query.cursor : null
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="mb-6 text-3xl font-semibold">Laddbeställningar</h1>
-      <OrderHistory searchParams={await searchParams} />
+      <ChargingHistoryNavigation cursor={cursor}>
+        <OrderHistory searchParams={query} />
+      </ChargingHistoryNavigation>
     </main>
   )
 }

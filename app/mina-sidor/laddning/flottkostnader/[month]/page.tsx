@@ -59,6 +59,7 @@ export default async function ChargingFleetVehicleCostsPage({ params, searchPara
         load={(subject, options) => loadChargingFleetVehicleCosts(subject, { ...options, month })}
         backTo={{ path: periodsPath, label: 'Tillbaka till flottkostnader' }}
         notFoundMessage="Kostnadsperioden eller dess fordonsfördelning är inte tillgänglig."
+        listLabel="Kostnader per fordon"
         emptyMessage="Inga fordonskopplade kostnader i perioden."
         nextLabel="Visa fler fordon"
         renderSummary={result => {

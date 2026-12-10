@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -38,7 +39,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function loadFleetPages(t) {
+async function chargingSsr(t) {
   const { default: ts } = await import('typescript');
   const { renderToReadableStream } = await import('react-dom/server');
   const routes = new URL('../app/mina-sidor/laddning/', import.meta.url).href;
@@ -60,6 +61,11 @@ async function loadFleetPages(t) {
     },
   });
   t.after(() => hooks.deregister());
+  return renderToReadableStream;
+}
+
+async function loadFleetPages(t) {
+  const renderToReadableStream = await chargingSsr(t);
   const { default: periodList } = await import('../app/mina-sidor/laddning/flottkostnader/page.tsx');
   const { default: periodDetails } = await import('../app/mina-sidor/laddning/flottkostnader/[month]/page.tsx');
   return async (url, month) => {
@@ -74,6 +80,109 @@ async function loadFleetPages(t) {
     return new Response(stream, { headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'private, no-store' } });
   };
 }
+
+test('charging overview SSR retries the signed account and history scope and handles refused scope safely', async t => {
+  const renderToReadableStream = await chargingSsr(t);
+  const { default: chargingOverviewPage } = await import('../app/mina-sidor/laddning/page.tsx');
+  const key = randomBytes(32);
+  const subject = randomUUID();
+  const sessionId = randomUUID();
+  const account = randomUUID();
+  const cursor = 'saved_history_cursor';
+  const sessions = new Map([[sessionId,{
+    user:{id:subject,email_confirmed_at:createdAt,is_anonymous:false},
+    claims:{iss:issuer,sub:subject,session_id:sessionId},
+  }]]);
+  const environment = {
+    NEXT_PUBLIC_SUPABASE_URL: authOrigin,
+    GRIDEX_CHARGING_LINK_ENABLED: 'true', GRIDEX_CHARGING_API_ORIGIN: chargeOrigin,
+    GRIDEX_CHARGING_SERVICE_KEY: key.toString('base64url'), GRIDEX_CHARGING_SERVICE_KEY_ID: 'fixture',
+  };
+  const previous = new Map(Object.keys(environment).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,environment);
+  t.after(() => {
+    for (const [name,value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  let outcome = {status:503,body:{error:'charging_unavailable'}};
+  const requests = [];
+  const upstream = createServer((request,response) => {
+    requests.push({target:request.url,method:request.method,authorization:request.headers.authorization});
+    response.writeHead(outcome.status,{'content-type':'application/json'});
+    response.end(JSON.stringify(outcome.body));
+  });
+  const localOrigin = await listen(upstream);
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+  t.mock.method(globalThis,'fetch',(input,options) => {
+    const url = new URL(input);
+    assert.equal(url.origin,chargeOrigin);
+    return localFetch(localOrigin+url.pathname+url.search,options);
+  });
+  const render = (searchParams,session=sessionId) => withBrowserSession(new Request(localOrigin+overview,{
+    headers:session ? {cookie:`${fixtureSessionCookie}=${session}`} : {},
+  }),sessions,async () => {
+    const content = await chargingOverviewPage({searchParams:Promise.resolve(searchParams)});
+    const stream = await renderToReadableStream(content,{onError:() => {}});
+    return new Response(stream).text();
+  });
+
+  const selected = {account:account.toUpperCase(),cursor};
+  const scopedQuery = new URLSearchParams({account,cursor}).toString();
+  const exactScope = overview+'?'+scopedQuery;
+  const first = await render({...selected,feedback:'unavailable'});
+  assert.match(first, /role="status" tabindex="-1" data-charging-history-focus="true">Laddningen kan inte hämtas just nu/);
+  const retryHref = first.match(/href="([^"]+)">Försök igen<\/a>/)?.[1]?.replaceAll('&amp;','&');
+  assert.equal(retryHref,exactScope);
+  assert.equal(requests.length,1);
+
+  outcome = {status:200,body:{
+    accountId:account,accounts:[{id:account,name:'Valt företag',kind:'business'}],
+    vehicles:[{id:randomUUID(),plate:'RETRY01',verified:true}],subscriptions:[],sessions:[],
+    page:{hasMore:false,nextCursor:null},
+  }};
+  const retryQuery = Object.fromEntries(new URL(retryHref,localOrigin).searchParams);
+  const recovered = await render(retryQuery);
+  assert.match(recovered,/RETRY01/);
+  assert.match(recovered,/tabindex="-1" data-charging-history-focus="true">Äldre laddningar<\/h2>/);
+  assert.equal(requests.length,2);
+
+  outcome = {status:403,body:{error:'charging_access_denied'}};
+  const refused = await render(selected);
+  assert.match(refused,/Du har inte åtkomst till det här laddkontot/);
+  assert.ok(refused.includes(`href="${overview}">Visa mitt laddkonto`));
+  assert.match(refused,/href="mailto:info@flexexa\.com"/);
+  assert.doesNotMatch(refused,/Försök igen|href="\/kundservice"|RETRY01/);
+  assert.equal(requests.length,3);
+
+  outcome = {status:400,body:{error:'INVALID_CURSOR'}};
+  const stale = await render(selected);
+  assert.match(stale, /role="status" tabindex="-1" data-charging-history-focus="true">Den här sidan med laddhistorik/);
+  assert.ok(stale.includes(`href="${overview}?account=${account}">Visa de senaste laddningarna`));
+  assert.doesNotMatch(stale,/Försök igen/);
+  assert.equal(requests.length,4);
+  const invalid = await render({account,cursor:'invalid?cursor'});
+  assert.ok(invalid.includes(`href="${overview}?account=${account}">Visa Laddning`));
+  assert.equal(requests.length,4);
+
+  await assert.rejects(() => render(selected,null),error=>{
+    const login = '/login?'+new URLSearchParams({next:exactScope});
+    return error?.digest?.includes(`;${login};`);
+  });
+  assert.equal(requests.length,4);
+  const expectedTarget = '/v1/gridex/charging/overview?'+scopedQuery;
+  for (const {target,method,authorization} of requests) {
+    assert.equal(target,expectedTarget);
+    assert.equal(method,'GET');
+    const [header,payload,signature] = authorization.slice('Bearer '.length).split('.');
+    assert.equal(createHmac('sha256',key).update(header+'.'+payload).digest('base64url'),signature);
+    const claims = JSON.parse(Buffer.from(payload,'base64url').toString());
+    assert.deepEqual({sub:claims.sub,op:claims.op,target:claims.target,method:claims.method},
+      {sub:subject,op:'charging.read',target:expectedTarget,method:'GET'});
+  }
+});
 
 function registerBrowserCustomer({ claim, token, account }, sessions, tokens) {
   const user = { id: randomUUID(), email: 'same@example.test', email_confirmed_at: createdAt, is_anonymous: false };

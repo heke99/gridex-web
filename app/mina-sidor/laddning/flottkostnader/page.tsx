@@ -19,6 +19,7 @@ export default async function ChargingFleetCostsPage({ searchParams }: { searchP
         path="/mina-sidor/laddning/flottkostnader"
         searchParams={await searchParams}
         load={loadChargingFleetCosts}
+        listLabel="Avslutade kostnadsperioder"
         emptyMessage="Inga avslutade kostnadsperioder på laddkontot."
         nextLabel="Visa äldre perioder"
         validateCursor={isChargingFleetMonth}

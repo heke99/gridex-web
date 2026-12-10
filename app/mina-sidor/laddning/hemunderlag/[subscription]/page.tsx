@@ -25,6 +25,7 @@ export default async function ChargingHomeSettlementsPage({ params, searchParams
         searchParams={await searchParams}
         load={(subject, options) => loadChargingHomeSettlements(subject, { ...options, subscription })}
         validateCursor={isChargingMonth}
+        listLabel="Beräknat hemunderlag per period"
         emptyMessage="Inget beräknat hemunderlag kan visas för abonnemanget."
         notFoundMessage="Hemunderlaget är inte tillgängligt för abonnemanget."
         nextLabel="Visa äldre perioder"

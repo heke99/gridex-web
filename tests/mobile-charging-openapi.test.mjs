@@ -185,6 +185,15 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     await reply(await detail('sessions'),200,'SessionDetailResponse');
   });
 
+  await t.test('an invalid charging overview cursor keeps its typed private failure', async () => {
+    const query = '/overview?account='+account+'&cursor=previous_page';
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+query);
+      return Response.json({error:'INVALID_CURSOR',private:'provider detail'},{status:400});
+    };
+    assert.deepEqual(await reply(await overviewRoute(mobileRequest(query)),400,'Error'),{code:'charging_cursor_invalid'});
+  });
+
   await t.test('exposes stored order agreement and only links exact verified terms versions', async () => {
     const { chargingOrderTermsDocument } = await import('../packages/mobile-foundation/src/chargingOverview.ts');
     const agreement = {
