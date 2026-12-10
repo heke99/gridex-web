@@ -14,6 +14,8 @@ Laddkonton med fler än 100 behöriga bilar kan öppna hela fordonslistan och h�
 
 När kostnadsperioden har en fordonsvy läser webb och kundapp 25 fordon i taget. Hela periodens oallokerade poster visas på varje sida. Kostnader och laddenergi följer den förseglade avräkningen. Vägt pris räknas från kostnad och energi och visas i kronor per kWh exklusive moms. Det avrundas till närmaste öre och utelämnas vid noll laddenergi. Registreringsnumret hämtas från företagets aktuella fordonsregister när uppgiften är tillgänglig. [Kundappens laddkontrakt](mobile-v1.openapi.json)
 
+Betalda och återbetalda laddordrar med sparad avtalsaccept kan visa kundens ursprungliga månadspris, accepterade villkorsversion och tidpunkt. Ordern visar sparad bekräftelsetid när den finns. För tre verifierade privata versioner visas avtalspart och länk till den publicerade PDF:en. Den publika kopian matchade laddportalens arkiv vid kontrollen den 10 december 2026. [v3](https://ladda.flexexa.com/terms/privat-2026-11-11-v3.pdf) · [v4](https://ladda.flexexa.com/terms/privat-2026-11-12-v4.pdf) · [v5](https://ladda.flexexa.com/terms/privat-2026-11-13-v5.pdf)
+
 ## Spårbarhet
 
 Svaren från kundappens ladd-API innehåller ett `X-Request-ID` som Gridex Web skapar. Logghändelsen `gridex_charging_upstream` innehåller det ID:t och, när laddplattformen har lämnat ett giltigt `X-Request-ID`, motsvarande `chargingRequestId`. Sök efter det senare ID:t i laddplattformens `gridex_charging_request`. Båda loggposterna innehåller fast operationsnamn och HTTP-status. Loggfälten är avgränsade till tekniska ID:n, operation och status. När inget svar nådde Gridex Web är laddplattformens ID och HTTP-status tomma. [Kundappens laddkontrakt](mobile-v1.openapi.json)

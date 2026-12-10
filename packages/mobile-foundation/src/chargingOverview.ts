@@ -189,9 +189,19 @@ export type ChargingDetail = {
   status: string
   createdAt: string
   energyWh: number | null
+  agreement?: ChargingOrderAgreement
 }
 
-export type ChargingOrder = Omit<ChargingDetail, 'energyWh'>
+type ChargingOrderAgreement = {
+  name: string
+  amountMinor: string
+  currency: 'SEK'
+  termsVersion: string
+  acceptedAt: string
+  confirmedAt?: string
+}
+
+export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement'>
 
 export type ChargingOrders = {
   accountId: string
@@ -283,6 +293,21 @@ export function parseChargingOrders(payload: unknown, requestedAccount: string):
   return {accountId,orders,page:parsePage(result.page)}
 }
 
+function parseChargingOrderAgreement(value: unknown): ChargingOrderAgreement {
+  const agreement = record(value)
+  const amountMinor = decimalInteger(agreement.amountMinor)
+  if (amountMinor === '0' || agreement.currency !== 'SEK' ||
+    typeof agreement.name !== 'string' || !agreement.name.trim() ||
+    typeof agreement.termsVersion !== 'string' || !agreement.termsVersion.trim()) {
+    throw new Error('Invalid accepted charging agreement')
+  }
+  return {
+    name:agreement.name,amountMinor,currency:agreement.currency,
+    termsVersion:agreement.termsVersion,acceptedAt:date(agreement.acceptedAt),
+    ...(agreement.confirmedAt === undefined ? {} : {confirmedAt:date(agreement.confirmedAt)}),
+  }
+}
+
 export function parseChargingDetail(payload: unknown, target: ChargingAppTarget): ChargingDetail {
   const row = record(payload)
   if (row.id !== target.reference) throw new Error('Invalid charging detail reference')
@@ -299,6 +324,22 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     status: member(row.status, session ? chargingSessionStatuses : chargingOrderStatuses),
     createdAt: date(row.createdAt),
     energyWh,
+    ...(!session && (row.status === 'paid' || row.status === 'refunded') && row.agreement !== undefined
+      ? {agreement:parseChargingOrderAgreement(row.agreement)} : {}),
+  }
+}
+
+const publishedPrivateChargingTerms = new Set([
+  'privat-2026-11-11-v3',
+  'privat-2026-11-12-v4',
+  'privat-2026-11-13-v5',
+])
+
+export function chargingOrderTermsDocument(termsVersion: string) {
+  if (!publishedPrivateChargingTerms.has(termsVersion)) return null
+  return {
+    url:`https://ladda.flexexa.com/terms/${termsVersion}.pdf`,
+    issuerName:'Trafexa Nordic AB',registrationNumber:'556855-4884',
   }
 }
 
