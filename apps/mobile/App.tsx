@@ -14,6 +14,7 @@ import { MobileUpdateNotice } from './src/MobileUpdateNotice';
 import { PushSettings } from './src/PushSettings';
 import { pushConfigured, updateGridexPush, usePushInbox } from './src/gridexPush';
 import { useCustomerAppLinks } from './src/useCustomerAppLinks';
+import { useChargingLinkExpired } from './src/useChargingLinkExpired';
 import { useGridexOta } from './src/useGridexOta';
 import { chargingAppLinkOrigin, customerAppLinkOrigin, isChargingAppTarget } from '../../packages/mobile-foundation/src/customerAppLink';
 
@@ -24,7 +25,7 @@ export default function App() {
   const [marketArea, setMarketArea] = useState<PriceArea>('SE3');
   const [linkError, setLinkError] = useState(false);
   const [dismissedUpdate, setDismissedUpdate] = useState('');
-  const [fallbackError, setFallbackError] = useState(false);
+  const [fallbackErrorSequence, setFallbackErrorSequence] = useState<number | null>(null);
   const origin = customerApi ?? 'https://gridex.se';
   const webOrigin = customerWebOrigin ?? 'https://gridex.se';
   const { config, banner, unavailable, refresh, update, checking, verificationFailed } = useMobileConfig(origin);
@@ -40,15 +41,22 @@ export default function App() {
   const pendingLink = appLinks.pending;
   const chargingTarget = pendingLink && isChargingAppTarget(pendingLink.target) ? pendingLink.target : null;
   const chargingEnabled = config?.charging === 'available' && update?.status !== 'required';
-  const fallback = chargingTarget && !chargingEnabled ? <View style={{gap:6}}>
+  const fallbackLink = chargingTarget && !chargingEnabled ? pendingLink : null;
+  const fallbackExpired = useChargingLinkExpired(fallbackLink?.expiresAt);
+  const fallback = fallbackLink && chargingTarget ? <View style={{gap:6}}>
+    {fallbackExpired && <Text accessibilityRole="alert" style={{color:theme.text}}>Länken har gått ut.</Text>}
     <Pressable accessibilityRole="link" style={{minHeight:48,justifyContent:'center'}} onPress={async () => {
-      setFallbackError(false);
+      if (!appLinks.isCurrent(fallbackLink.sequence)) return;
+      setFallbackErrorSequence(null);
       try {
-        await Linking.openURL(chargingWebUrl(webOrigin, chargingTarget));
-        if (pendingLink) appLinks.resolve(pendingLink.sequence);
-      } catch { setFallbackError(true); }
+        const target = fallbackLink.expiresAt > Date.now() ? chargingTarget : undefined;
+        await Linking.openURL(chargingWebUrl(webOrigin, target));
+        appLinks.resolve(fallbackLink.sequence);
+      } catch {
+        if (appLinks.isCurrent(fallbackLink.sequence)) setFallbackErrorSequence(fallbackLink.sequence);
+      }
     }}><Text style={{color:theme.accent}}>Öppna Laddning på webben</Text></Pressable>
-    {fallbackError && <Text accessibilityRole="alert" style={{color:theme.text}}>Mina sidor kunde inte öppnas.</Text>}
+    {fallbackErrorSequence === fallbackLink.sequence && <Text accessibilityRole="alert" style={{color:theme.text}}>Mina sidor kunde inte öppnas.</Text>}
   </View> : null;
   if (update?.status === 'required') return <SafeAreaProvider>
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.canvas }}>
