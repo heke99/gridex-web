@@ -26,7 +26,6 @@ const localFetch = globalThis.fetch;
 const fleetExportEnabled = process.env.CHARGING_FIXTURE_FLEET_EXPORT === 'true';
 const breakdownEnabled = fleetExportEnabled || process.env.CHARGING_FIXTURE_FLEET_BREAKDOWN === 'true';
 const fleetEnabled = breakdownEnabled || process.env.CHARGING_FIXTURE_FLEET === 'true';
-const fleetExportOrigin = 'https://export.fixture.invalid';
 const vehicleTotalsPath = /^roaming-cost-periods\/([^/]+)\/vehicle-totals$/;
 const fleetPagePath = /^\/mina-sidor\/laddning\/flottkostnader(?:\/([^/]+))?$/;
 
@@ -197,7 +196,6 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
     GRIDEX_CHARGING_SERVICE_KEY: key.toString('base64url'), GRIDEX_CHARGING_SERVICE_KEY_ID: 'fixture',
     GRIDEX_MOBILE_CHARGING_ENABLED: 'true', GRIDEX_MOBILE_CHARGING_BUILDS: 'ios/preview/se.gridex.fixture/1.2.3/4',
     GRIDEX_MOBILE_CONFIG_ENABLED: 'false',
-    GRIDEX_CHARGING_PORTAL_ORIGIN: fleetExportOrigin,
   });
   const { GET: linkGet, POST: linkPost } = await import('../app/api/charging/link/[action]/route.ts');
   const { GET: mobileOverview } = await import('../app/api/mobile/customer/charging/overview/route.ts');
@@ -405,7 +403,7 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
       await approve(page, 204);
       return { page, webSession:customer.webSession };
     };
-    await verifyFleetBrowserFixture(fleet, { connect, browserRequest, fleetExportEnabled, fleetExportOrigin });
+    await verifyFleetBrowserFixture(fleet, { connect, browserRequest, fleetExportEnabled, fleetExportOrigin:sites.portalOrigin });
   });
 
   const revoked = first.page.waitForResponse(response => response.url() === sites.webOrigin + link + 'revoke');
