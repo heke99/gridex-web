@@ -30,7 +30,11 @@ export default async function ChargingOffers({ children }: { children?: ReactNod
             <p className="mb-4 text-sm">Avtalspart för laddabonnemanget är Trafexa Nordic AB.</p>
             {offer.availabilityReason && <p className="mb-4 font-medium text-[var(--gx-accent)]">{offer.availabilityReason}</p>}
             <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-2">
-              {offer.purchaseAvailable && <a className="inline-flex min-h-11 items-center rounded-lg bg-[var(--gx-accent)] px-4 font-semibold text-[var(--gx-accent-ink)]" href={offer.destination}>Till laddportalen</a>}
+              {offer.purchaseAvailable && (
+                <a className="inline-flex min-h-11 items-center rounded-lg bg-[var(--gx-accent)] px-4 font-semibold text-[var(--gx-accent-ink)]" href={offer.destination}>
+                  Till laddportalen<span className="sr-only"> för {offer.name}</span>
+                </a>
+              )}
               <a className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href={offer.termsUrl}>Laddvillkor ({offer.termsVersion})</a>
             </div>
           </article>
