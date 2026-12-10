@@ -6,7 +6,8 @@
   "regions": ["arn1"],
   "git": {
     "deploymentEnabled": {
-      "codex/gridex-web-public-review": false
+      "codex/gridex-web-public-review": false,
+      "codex/gridex-web-partner-campaign": false
     }
   }
 }
