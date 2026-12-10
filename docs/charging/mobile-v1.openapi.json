@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gridex kundapp – Laddning",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
   },
   "security": [{ "gridexSession": [] }],
@@ -121,6 +121,33 @@
         }
       }
     },
+    "/api/mobile/customer/charging/roaming-cost-periods/{month}/unassigned": {
+      "get": {
+        "operationId": "listMobileChargingFleetUnassignedCosts",
+        "summary": "Read unassigned charging entries for a sealed period",
+        "description": "Requires current owner or billing membership in the selected business charging account. Returns up to 25 sealed evidence revisions in evidence ID order. Follow nextCursor with the same account, month and operation. Amounts in minor SEK exclude VAT. Energy and signed costs use exact decimal strings.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Installation" },
+          { "$ref": "#/components/parameters/RequiredAccount" },
+          { "$ref": "#/components/parameters/FleetMonth" },
+          { "$ref": "#/components/parameters/FleetUnassignedCursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of sealed public charging entries without a vehicle assignment.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FleetUnassignedCostsResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/mobile/customer/charging/home-settlements": {
       "get": {
         "operationId": "listMobileChargingHomeSettlements",
@@ -199,6 +226,7 @@
       "FleetMonthCursor": { "name": "cursor", "in": "query", "description": "Read periods earlier than this month in the selected business account.", "schema": { "$ref": "#/components/schemas/FleetMonth" } },
       "FleetMonth": { "name": "month", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/FleetMonth" } },
       "FleetVehicleCursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same selected business account and month.", "schema": { "$ref": "#/components/schemas/Cursor" } },
+      "FleetUnassignedCursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for unassigned entries in the same selected business account and month.", "schema": { "$ref": "#/components/schemas/Cursor" } },
       "HomeSubscription": { "name": "subscription", "in": "query", "required": true, "description": "The selected eligible subscription in the selected personal account.", "schema": { "$ref": "#/components/schemas/Id" } },
       "HomeMonthCursor": { "name": "cursor", "in": "query", "description": "Read earlier months for this account and subscription.", "schema": { "$ref": "#/components/schemas/FleetMonth" } },
       "Reference": { "name": "reference", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" } }
@@ -401,7 +429,28 @@
           "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetVehicleCost" } },
           "unassigned": { "type": "object", "$ref": "#/components/schemas/FleetCostTotal", "unevaluatedProperties": false },
           "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] },
-          "portalExportAvailable": { "type": "boolean", "description": "When true, the charging portal supports a separate authenticated CSV export for this closed month." }
+          "portalExportAvailable": { "type": "boolean", "description": "When true, the charging portal supports a separate authenticated CSV export for this closed month." },
+          "unassignedItemsAvailable": { "type": "boolean", "description": "When true, the client can open the sealed entries behind the unassigned total." }
+        }
+      },
+      "FleetUnassignedCost": {
+        "type": "object", "required": ["evidenceId", "revision", "startsAt", "endsAt", "energyWh", "publicCostExcludingVatMinor"], "additionalProperties": false,
+        "properties": {
+          "evidenceId": { "$ref": "#/components/schemas/Id" },
+          "revision": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "startsAt": { "$ref": "#/components/schemas/NonnegativeDecimalInteger", "description": "Start of the charging entry in Unix epoch milliseconds." },
+          "endsAt": { "$ref": "#/components/schemas/NonnegativeDecimalInteger", "description": "End of the charging entry in Unix epoch milliseconds." },
+          "energyWh": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicCostExcludingVatMinor": { "$ref": "#/components/schemas/SignedDecimalInteger" }
+        }
+      },
+      "FleetUnassignedCosts": {
+        "type": "object", "required": ["accountId", "month", "items", "nextCursor"], "additionalProperties": false,
+        "properties": {
+          "accountId": { "$ref": "#/components/schemas/Id" },
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetUnassignedCost" } },
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] }
         }
       },
       "HomeSettlementPeriod": {
@@ -463,6 +512,10 @@
       "FleetVehicleCostsResponse": {
         "type": "object", "required": ["data"], "additionalProperties": false,
         "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetVehicleCosts" } } } }
+      },
+      "FleetUnassignedCostsResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetUnassignedCosts" } } } }
       },
       "HomeSettlementsResponse": {
         "type": "object", "required": ["data"], "additionalProperties": false,

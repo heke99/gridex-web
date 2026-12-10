@@ -9,7 +9,7 @@ import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mo
 import { customerWebOrigin } from './accountClient';
 import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPanel';
 import { ChargingFleetCostsPanel, ChargingVehiclesPanel, type ChargingFleetCostsRead, type ChargingFleetVehicleCostsRead,
-  type ChargingVehiclesRead } from './ChargingFleetPanels';
+  type ChargingFleetUnassignedCostsRead, type ChargingVehiclesRead } from './ChargingFleetPanels';
 import { chargingWebUrl } from './customerEndpoint';
 import { useChargingPage, type ChargingPageRead } from './useChargingPage';
 
@@ -65,13 +65,16 @@ function HomeSettlementPanel({account,subscription,theme,read,back}: {
   </View>;
 }
 
-export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readHomeSettlements,openSession,openOrder}: {
+export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
+  readHomeSettlements,openSession,openOrder}: {
   theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
   readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead; readFleetVehicleCosts:ChargingFleetVehicleCostsRead;
+  readFleetUnassignedCosts:ChargingFleetUnassignedCostsRead;
   readHomeSettlements:ChargingHomeSettlementsRead;
   openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
+  const [unassignedRecheck,setUnassignedRecheck] = useState<typeof selection | null>(null);
   const [revision,setRevision] = useState(0);
   const [result,setResult] = useState<{key:string; value:Awaited<ReturnType<ChargingRead>>} | null>(null);
   const [webError,setWebError] = useState(false);
@@ -81,6 +84,16 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     setHomeSettlement(null);
     setSelection(next);
   };
+  const readScopedUnassignedCosts = useCallback<ChargingFleetUnassignedCostsRead>(async (query,signal) => {
+    const result = await readFleetUnassignedCosts(query,signal);
+    if (!signal.aborted && 'error' in result && (result.error === 'denied' || result.error === 'link')) {
+      const next = {account:query.account};
+      setHomeSettlement(null);
+      setUnassignedRecheck(next);
+      setSelection(current => current === selection ? next : current);
+    }
+    return result;
+  },[readFleetUnassignedCosts,selection]);
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => {
@@ -139,6 +152,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     </Pressable> : <Text style={text} key={session.id}>{label}</Text>;
   };
   return <View style={{gap:12}}>
+    {unassignedRecheck === selection && <Text accessibilityRole="alert" style={text}>Åtkomsten till laddfunktionen ändrades. Laddkontot har lästs om.</Text>}
     {overview.accounts.length > 1 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={text}>Laddkonton</Text>
       {overview.accounts.map(item => <Pressable key={item.id} accessibilityRole="button" style={action}
@@ -192,6 +206,7 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
     </Pressable>}
     <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />
     {account?.canReadRoamingCostPeriods === true && <ChargingFleetCostsPanel key={`costs:${overview.accountId}`}
-      account={overview.accountId} theme={theme} read={readFleetCosts} readVehicleCosts={readFleetVehicleCosts} />}
+      account={overview.accountId} theme={theme} read={readFleetCosts}
+      readVehicleCosts={readFleetVehicleCosts} readUnassignedCosts={readScopedUnassignedCosts} />}
   </View>;
 }

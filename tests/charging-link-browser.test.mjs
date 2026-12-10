@@ -82,6 +82,94 @@ async function loadFleetPages(t) {
   };
 }
 
+test('fleet finance opens and pages only sealed unassigned rows for its requested account and month', async t => {
+  const renderToReadableStream = await chargingSsr(t);
+  const {default:CostPage} = await import('../app/mina-sidor/laddning/flottkostnader/[month]/page.tsx');
+  const {default:EvidencePage} = await import('../app/mina-sidor/laddning/flottkostnader/[month]/utan-fordon/page.tsx');
+  const key = randomBytes(32);
+  const subject = randomUUID();
+  const account = randomUUID();
+  const sessionId = randomUUID();
+  const month = '2026-10';
+  const environment = {
+    NEXT_PUBLIC_SUPABASE_URL:authOrigin,GRIDEX_CHARGING_LINK_ENABLED:'true',GRIDEX_CHARGING_API_ORIGIN:chargeOrigin,
+    GRIDEX_CHARGING_SERVICE_KEY:key.toString('base64url'),GRIDEX_CHARGING_SERVICE_KEY_ID:'fixture',
+  };
+  const previous = Object.fromEntries(Object.keys(environment).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,environment);
+  t.after(() => {
+    for (const [name,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]; else process.env[name]=value;
+    }
+  });
+  const sessions = new Map([[sessionId,{user:{id:subject,email_confirmed_at:createdAt}}]]);
+  const root = `/mina-sidor/laddning/flottkostnader/${month}`;
+  const listing = `/v1/gridex/charging/roaming-cost-periods/${month}`;
+  const request = new Request(`https://web.fixture.invalid${root}/utan-fordon?account=${account}`,{
+    headers:{cookie:fixtureSessionCookie+'='+sessionId},
+  });
+  const cursor = 'scoped_unassigned_costs';
+  const rows = Array.from({length:26},(_,index) => ({
+    evidenceId:`42f138d8-6d3e-4631-b043-${String(index).padStart(12,'0')}`,revision:2,
+    startsAt:String(Date.parse(month+'-18T10:00:00Z')),endsAt:String(Date.parse(month+'-18T11:00:00Z')),
+    energyWh:'9007199254740991',publicCostExcludingVatMinor:'-82',privateSource:'fixture-private',
+  }));
+  const summary = {accountId:account,month,items:[],nextCursor:null,unassigned:{
+    documentCount:'26',publicEnergyWh:'234187180623265766',publicCostExcludingVatMinor:'-2132',
+    weightedPublicCostExcludingVatMinorPerKwh:'0',
+  }};
+  let outcome = {status:200,body:summary};
+  const requests = [];
+  t.mock.method(globalThis,'fetch',(input,options) => {
+    requests.push({url:new URL(input),headers:options.headers,cache:options.cache});
+    return Response.json(outcome.body,{status:outcome.status});
+  });
+  const render = (Page,query) => withBrowserSession(request,sessions,async () => {
+    const tree = await Page({params:Promise.resolve({month}),searchParams:Promise.resolve(query)});
+    const stream = await renderToReadableStream(tree);
+    await stream.allReady;
+    return new Response(stream).text();
+  });
+  const href = root+'/utan-fordon?account='+account;
+  assert.doesNotMatch(await render(CostPage,{account}),/Visa poster utan fordonskoppling/);
+  outcome = {status:200,body:{...summary,unassignedItemsAvailable:true}};
+  assert.ok((await render(CostPage,{account})).includes('href="'+href+'"'));
+  outcome = {status:200,body:{accountId:account,month,items:rows.slice(0,25),nextCursor:cursor}};
+  const first = await render(EvidencePage,{account});
+  assert.match(first,/2026-10-18T10:00:00.000Z/);
+  assert.match(first,/Underlagsreferens.+Revision/s);
+  assert.ok(first.includes(rows[0].evidenceId));
+  assert.ok(!first.includes(rows[25].evidenceId));
+  assert.doesNotMatch(first,/fixture-private/);
+  assert.match(first,/0,82/);
+  assert.ok(first.includes(`href="${href}&amp;cursor=${cursor}"`));
+  outcome = {status:200,body:{accountId:account,month,items:rows.slice(25),nextCursor:null}};
+  const last = await render(EvidencePage,{account,cursor});
+  assert.ok(last.includes(rows[25].evidenceId));
+  assert.doesNotMatch(last,/Visa fler poster/);
+  assert.ok(last.includes('href="'+root+'?account='+account+'"'));
+  const signed = requests.at(-1);
+  const [header,claims,signature] = signed.headers.authorization.slice('Bearer '.length).split('.');
+  assert.equal(signed.url.origin,chargeOrigin);
+  assert.equal(signed.cache,'no-store');
+  assert.equal(createHmac('sha256',key).update(header+'.'+claims).digest('base64url'),signature);
+  assert.equal(JSON.parse(Buffer.from(claims,'base64url')).sub,subject);
+  assert.equal(JSON.parse(Buffer.from(claims,'base64url')).target,listing+'/unassigned?'+new URLSearchParams({account,cursor}));
+  for (const patch of [{accountId:randomUUID()},{month:'2026-09'},
+    {items:[{...rows[0],endsAt:rows[0].startsAt}]},{items:[rows[0],rows[0]]}]) {
+    outcome = {status:200,body:{accountId:account,month,items:[rows[0]],nextCursor:null,...patch}};
+    const rejected = await render(EvidencePage,{account});
+    assert.match(rejected,/Uppgifterna kan inte hämtas just nu/);
+    assert.doesNotMatch(rejected,/Underlagsreferens/);
+  }
+  outcome = {status:403,body:{error:'charging_access_denied'}};
+  assert.match(await render(EvidencePage,{account}),/Du har inte åtkomst/);
+  outcome = {status:400,body:{error:'INVALID_CURSOR'}};
+  assert.match(await render(EvidencePage,{account,cursor}),/Den här sidan kan inte öppnas/);
+  outcome = {status:404,body:{error:'charging_item_not_found'}};
+  assert.match(await render(EvidencePage,{account}),/Kostnadsperioden är inte tillgänglig/);
+});
+
 test('one customer invoice list shows each issuer and keeps both pagination scopes', async t => {
   const renderToReadableStream = await chargingSsr(t);
   const { default: Page } = await import('../app/dashboard/invoices/page.tsx');

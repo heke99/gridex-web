@@ -49,7 +49,8 @@ function mobileRequest(route, headers = {authorization:'Bearer ' + token,'X-Grid
 test('charging OpenAPI documents the private read operations and validates the order example', () => {
   assert.deepEqual(Object.keys(spec.paths),[
     path+'/overview',path+'/orders',path+'/vehicles',path+'/roaming-cost-periods',
-    path+'/roaming-cost-periods/{month}/vehicle-totals',path+'/home-settlements',path+'/orders/{reference}',path+'/sessions/{reference}',
+    path+'/roaming-cost-periods/{month}/vehicle-totals',path+'/roaming-cost-periods/{month}/unassigned',
+    path+'/home-settlements',path+'/orders/{reference}',path+'/sessions/{reference}',
   ]);
   assert.deepEqual(spec.security,[{gridexSession:[]}]);
   for (const route of Object.values(spec.paths)) {
@@ -103,7 +104,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
       return authUser ? Response.json(authUser) : Response.json({message:'Session missing'},{status:401});
     }
     assert.equal(url.origin,apiOrigin,'the fixture forbids all other network destinations');
-    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|vehicles|roaming-cost-periods(?:\/2026-10\/vehicle-totals)?|home-settlements|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
+    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|vehicles|roaming-cost-periods(?:\/2026-10\/(?:vehicle-totals|unassigned))?|home-settlements|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
     const [header,payload,signature] = request.headers.get('authorization').slice(7).split('.');
     assert.equal(signature,createHmac('sha256',secret).update(header+'.'+payload).digest('base64url'));
     const assertion = JSON.parse(Buffer.from(payload,'base64url').toString());
@@ -118,6 +119,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
   const vehiclesRoute = (await import('../app/api/mobile/customer/charging/vehicles/route.ts')).GET;
   const fleetCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/route.ts')).GET;
   const fleetVehicleCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/[month]/vehicle-totals/route.ts')).GET;
+  const fleetUnassignedCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/[month]/unassigned/route.ts')).GET;
   const homeSettlementsRoute = (await import('../app/api/mobile/customer/charging/home-settlements/route.ts')).GET;
   const overviewRoute = (await import('../app/api/mobile/customer/charging/overview/route.ts')).GET;
   const detailRoute = (await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts')).GET;
@@ -375,10 +377,10 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     assert.deepEqual((await reply(await route(),200,'FleetVehicleCostsResponse')).data.charging,page);
 
     signedResponse = () => Response.json({
-      ...page,portalExportAvailable:true,portalUrl:'https://fixture.invalid/untrusted',
+      ...page,portalExportAvailable:true,unassignedItemsAvailable:true,portalUrl:'https://fixture.invalid/untrusted',
     });
     assert.deepEqual((await reply(await route(),200,'FleetVehicleCostsResponse')).data.charging,{
-      ...page,portalExportAvailable:true,
+      ...page,portalExportAvailable:true,unassignedItemsAvailable:true,
     });
 
     const before = calls.length;
@@ -405,6 +407,70 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     ]) {
       signedResponse = () => Response.json({error,internalNote:'fixture-private'},{status});
       assert.deepEqual(await reply(await route(),status,'Error'),{code});
+    }
+  });
+
+  await t.test('reads only sealed unassigned entries with exact account and month binding', async () => {
+    const month = '2026-10';
+    const cursor = 'previous_page';
+    const endpoint = '/roaming-cost-periods/'+month+'/unassigned';
+    const query = endpoint+'?account='+account+'&cursor='+cursor;
+    const route = (requestedMonth=month, request=mobileRequest(query)) =>
+      fleetUnassignedCostsRoute(request,{params:Promise.resolve({month:requestedMonth})});
+    const item = {evidenceId:reference,revision:7,startsAt:String(Date.parse(month+'-18T10:00:00Z')),
+      endsAt:String(Date.parse(month+'-18T11:00:00Z')),energyWh:'9007199254740991',publicCostExcludingVatMinor:'-9007199254740991'};
+    const fullPage = Array.from({length:25},(_,index) => ({
+      ...item,evidenceId:`44444444-4444-4444-8444-${String(index).padStart(12,'0')}`,
+    }));
+    const page = {accountId:account,month,items:[item],nextCursor:null};
+    const firstQuery = endpoint+'?account='+account;
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+firstQuery);
+      return Response.json({...page,items:fullPage,nextCursor:cursor});
+    };
+    const first = await reply(await route(month,mobileRequest(firstQuery)),200,'FleetUnassignedCostsResponse');
+    assert.deepEqual(first.data.charging,{...page,items:fullPage,nextCursor:cursor});
+
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+query);
+      return Response.json({...page,items:[{...item,privateSource:'fixture-private'}],closeReference:'fixture-private'});
+    };
+    const response = await route();
+    assert.equal(traces.at(-1).requestId,response.headers.get('x-request-id'));
+    assert.deepEqual((await reply(response,200,'FleetUnassignedCostsResponse')).data.charging,page);
+
+    const before = calls.length;
+    await reply(await route('2026-13'),400,'Error');
+    await reply(await route(month,mobileRequest(endpoint)),400,'Error');
+    await reply(await route(month,mobileRequest(query+'&cursor=duplicate')),400,'Error');
+    await reply(await route(month,mobileRequest(query+'&user='+subject)),400,'Error');
+    await reply(await route(month,mobileRequest(query,{authorization:'Bearer '+token})),404,'Error');
+    await reply(await route(month,mobileRequest(query,{'X-Gridex-App':installation})),401,'Error');
+    assert.equal(calls.length,before);
+
+    for (const [status,error,code] of [
+      [400,'INVALID_CURSOR','charging_cursor_invalid'],
+      [403,'charging_access_denied','charging_access_denied'],
+      [404,'charging_item_not_found','charging_item_not_found'],
+      [409,'charging_link_required','charging_link_required'],
+    ]) {
+      signedResponse = () => Response.json({error,internalNote:'fixture-private'},{status});
+      assert.deepEqual(await reply(await route(),status,'Error'),{code});
+    }
+
+    for (const invalid of [
+      {...page,accountId:foreignAccount},
+      {...page,month:'2026-09'},
+      {...page,items:[{...item,endsAt:item.startsAt}]},
+      {...page,items:[{...item,revision:0}]},
+      {...page,items:[{...item,startsAt:'Infinity'}]},
+      {...page,items:[{...item,publicCostExcludingVatMinor:-1}]},
+      {...page,items:[item,item]},
+      {...page,nextCursor:'incomplete_page'},
+      {...page,nextCursor:cursor,items:fullPage},
+    ]) {
+      signedResponse = () => Response.json(invalid);
+      assert.deepEqual(await reply(await route(),503,'Error'),{code:'charging_unavailable'});
     }
   });
 

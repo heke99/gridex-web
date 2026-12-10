@@ -1445,6 +1445,11 @@ const fleetVehicleCostsFixture = (accountId, month) => ({
   unassigned: {documentCount:'12',publicEnergyWh:'0',publicCostExcludingVatMinor:'-9007199254740993',
     weightedPublicCostExcludingVatMinorPerKwh:null },
 });
+const fleetUnassignedRow = (month, index=1) => ({
+  evidenceId:activeChargeId(index),revision:2,
+  startsAt:String(Date.parse(month+'-18T10:00:00Z')),endsAt:String(Date.parse(month+'-18T11:00:00Z')),
+  energyWh:'1234',publicCostExcludingVatMinor:'-82',
+});
 
 test('native fleet requests scope pagination to the selected charging account and reject mismatched results', async () => {
   const subject = '11111111-1111-4111-8111-111111111111';
@@ -1454,12 +1459,14 @@ test('native fleet requests scope pagination to the selected charging account an
     const vehicles = { accountId: chargingOrderAccount, items: [{ id: activeChargeVehicle, plate: 'OWN123', verified: true }], nextCursor: null };
     const fleetCosts = { accountId: chargingOrderAccount, items: [fleetCostFixture('2026-11')], nextCursor: null };
     const breakdown = fleetVehicleCostsFixture(chargingOrderAccount, '2026-11');
+    const unassigned = {accountId:chargingOrderAccount,month:'2026-11',items:[fleetUnassignedRow('2026-11')],nextCursor:null};
     handler = async (target, init) => {
       const url = new URL(target);
       calls.push([url.pathname, Object.fromEntries(url.searchParams)]);
       assert.equal(new Headers(init.headers).get('authorization'), 'Bearer remembered-token');
       assert.equal(init.cache, 'no-store');
-      const charging = url.pathname.endsWith('/vehicles') ? vehicles : url.pathname.endsWith('/vehicle-totals') ? breakdown : fleetCosts;
+      const charging = url.pathname.endsWith('/vehicles') ? vehicles : url.pathname.endsWith('/vehicle-totals') ? breakdown
+        : url.pathname.endsWith('/unassigned') ? unassigned : fleetCosts;
       return Response.json({ data: { charging } });
     };
     const account = chargingOrderAccount;
@@ -1468,21 +1475,26 @@ test('native fleet requests scope pagination to the selected charging account an
     assert.deepEqual(await current.readChargingFleetCosts({ account, cursor: '2026-12' }, signal), { data: fleetCosts });
     const month = '2026-11';
     assert.deepEqual(await current.readChargingFleetVehicleCosts({ account, month, cursor: 'older_vehicles' }, signal), {data:breakdown});
+    assert.deepEqual(await current.readChargingFleetUnassignedCosts({account,month,cursor:'older_evidence'},signal),{data:unassigned});
     await assert.rejects(current.readChargingFleetVehicleCosts({account, month:'2026/11'}, signal), /Invalid charging fleet cost period/);
     assert.deepEqual(calls, [
       ['/api/mobile/customer/charging/vehicles', { account, cursor: 'older_vehicles' }],
       ['/api/mobile/customer/charging/roaming-cost-periods', { account, cursor: '2026-12' }],
       ['/api/mobile/customer/charging/roaming-cost-periods/2026-11/vehicle-totals', { account, cursor: 'older_vehicles' }],
+      ['/api/mobile/customer/charging/roaming-cost-periods/2026-11/unassigned', { account, cursor: 'older_evidence' }],
     ]);
     handler = async () => Response.json({ data: { charging: { ...fleetCosts, accountId: otherChargingOrderAccount } } });
     await assert.rejects(current.readChargingFleetCosts({ account }, signal), /Invalid charging fleet cost account/);
     for (const wrongScope of [{ accountId: otherChargingOrderAccount }, { month: '2026-10' }]) {
       handler = async () => Response.json({ data: { charging: { ...breakdown, ...wrongScope } } });
       await assert.rejects(current.readChargingFleetVehicleCosts({ account, month }, signal), /Invalid charging fleet cost scope/);
+      handler = async () => Response.json({data:{charging:{...unassigned,...wrongScope}}});
+      await assert.rejects(current.readChargingFleetUnassignedCosts({account,month},signal),/Invalid unassigned cost scope/);
     }
     handler = async () => Response.json({ code: 'charging_access_denied' }, { status: 403 });
     assert.deepEqual(await current.readChargingFleetCosts({ account }, signal), { error: 'denied' });
     assert.deepEqual(await current.readChargingFleetVehicleCosts({ account, month }, signal), { error: 'denied' });
+    assert.deepEqual(await current.readChargingFleetUnassignedCosts({account,month},signal),{error:'denied'});
     assert.equal(current.authenticated, true);
   } finally {
     await unmount();
@@ -1613,6 +1625,64 @@ test('native fleet vehicle breakdown is opened on demand, rechecks the period li
     assert.match(rendered(), /Fleet 1.*Visa flottkostnader/);
     assert.doesNotMatch(rendered(), /Fordonsfördelning|Oallokerat|OWN123/);
     assert.equal(periods.length, 3);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test('native fleet unassigned details use the selected period, retry the same page and clear after revoked access', async () => {
+  const account = chargingOrderAccount, month = '2024-10', evidence = fleetUnassignedRow(month);
+  const company = {id:account,kind:'business',name:'Fleet',canReadRoamingCostPeriods:true};
+  const overviewQueries = [];
+  const overview = async query => {
+    overviewQueries.push(query);
+    return {data:{...activeChargeOverview,accounts:[company],accountId:account}};
+  };
+  const details = [];
+  const unassigned = [];
+  const queued = bucket => (query,signal) => new Promise(resolve => bucket.push({query,signal,resolve}));
+  const costs = async () => ({data:{accountId:account,items:[{...fleetCostFixture(month),vehicleTotalsAvailable:true}],nextCursor:null}});
+  let view;
+  const rendered = () => view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
+  const press = pattern => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node => pattern.test(node.props.accessibilityLabel ?? '') ||
+      node.findAllByType('Text').some(text => pattern.test(String(text.props.children))));
+    assert.ok(button,String(pattern));
+    button.props.onPress();
+  });
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel,{
+      theme:gridexBrand.theme,read:overview,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:costs,
+      readFleetVehicleCosts:queued(details),readFleetUnassignedCosts:queued(unassigned),readHomeSettlements:noHomeSettlementRead,
+    })); });
+    await press(/^Visa flottkostnader$/);
+    await press(/^Visa fordonsfördelning för 2024-10$/);
+    const vehicleCosts = fleetVehicleCostsFixture(account,month);
+    await act(async () => details[0].resolve({data:vehicleCosts}));
+    assert.doesNotMatch(rendered(),/Visa poster utan fordonskoppling/);
+    await press(/^Tillbaka till kostnadsperioderna$/);
+    await press(/^Visa fordonsfördelning för 2024-10$/);
+    await act(async () => details[1].resolve({data:{...vehicleCosts,unassignedItemsAvailable:true}}));
+    assert.equal(unassigned.length,0);
+    await press(/^Visa poster utan fordonskoppling$/);
+    assert.deepEqual(unassigned[0].query,{account,month});
+    await act(async () => unassigned[0].resolve({data:{accountId:account,month,items:[evidence],nextCursor:'second_evidence'}}));
+    assert.match(rendered(),/Laddposter utan fordonskoppling 2024-10.*−0,82\skr exkl\. moms.*revision 2/);
+    assert.ok(rendered().includes(evidence.evidenceId));
+    await press(/^Visa fler poster$/);
+    assert.deepEqual(unassigned[1].query,{account,month,cursor:'second_evidence'});
+    await act(async () => unassigned[1].resolve({error:'unavailable'}));
+    await press(/^Försök hämta uppgifterna igen$/);
+    assert.deepEqual(unassigned[2].query,{account,month,cursor:'second_evidence'});
+    await press(/^Tillbaka till fordonsfördelningen$/);
+    assert.equal(unassigned[2].signal.aborted,true);
+    assert.deepEqual(details[2].query,{account,month});
+    await act(async () => details[2].resolve({data:{...vehicleCosts,unassignedItemsAvailable:true}}));
+    await press(/^Visa poster utan fordonskoppling$/);
+    await act(async () => unassigned[3].resolve({error:'denied'}));
+    assert.deepEqual(overviewQueries,[{},{account}]);
+    assert.match(rendered(),/Laddkontot har lästs om/);
+    assert.doesNotMatch(rendered(),/Laddposter utan fordonskoppling|Underlag.*revision 2/);
   } finally {
     if (view) await act(async () => view.unmount());
   }

@@ -31,7 +31,7 @@ function ListNotice({ message, href = overviewPath, label = 'Tillbaka till Laddn
 }
 
 export async function ChargingAccountList<Result extends ChargingListPage>({
-  path, searchParams, load, renderItems, renderSummary, emptyMessage, nextLabel, validateCursor,
+  path, searchParams, load, renderItems, renderSummary, listLabel, emptyMessage, nextLabel, validateCursor,
   backTo = { path: overviewPath, label: 'Tillbaka till Laddning' }, notFoundMessage,
 }: {
   path: string
@@ -39,6 +39,7 @@ export async function ChargingAccountList<Result extends ChargingListPage>({
   load: (subject: string, options: { account: string; cursor: string | null }) => Promise<Result>
   renderItems: (items: Result['items'], result: Result) => ReactNode
   renderSummary?: (result: Result) => ReactNode
+  listLabel?: string
   emptyMessage: string
   nextLabel: string
   validateCursor?: (cursor: string) => boolean
@@ -97,7 +98,10 @@ export async function ChargingAccountList<Result extends ChargingListPage>({
   return (
     <div className="space-y-4">
       {renderSummary?.(result)}
-      {result.items.length ? renderItems(result.items, result) : <p>{cursor ? 'Inga uppgifter på den här sidan.' : emptyMessage}</p>}
+      {result.items.length ? (listLabel
+        ? <section aria-label={listLabel}>{renderItems(result.items, result)}</section>
+        : renderItems(result.items, result)
+      ) : <p>{cursor ? 'Inga uppgifter på den här sidan.' : emptyMessage}</p>}
       <nav className="flex flex-wrap gap-x-5" aria-label="Sidnavigering">
         {result.nextCursor && <Link
           href={accountHref(path, result.accountId, result.nextCursor)} prefetch={false} className={listLink}
