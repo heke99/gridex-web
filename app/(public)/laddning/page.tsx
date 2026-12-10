@@ -90,7 +90,11 @@ export default function ChargingPage() {
         <h2 id="charging-details-heading" className="mb-6 text-3xl font-semibold tracking-tight">Så fungerar laddningen</h2>
         <div className="grid gap-7 border-y border-white/10 py-6 md:grid-cols-3">
           <div><h3 className="mb-2 text-lg font-semibold">Hemmaladdning</h3><p className="leading-7 text-[var(--gx-text-muted)]">En kompatibel laddbox behöver kunna mäta energin för rätt bil. Ersättning för verifierad laddning visas på laddfakturan enligt abonnemangsvillkoren.</p></div>
-          <div><h3 className="mb-2 text-lg font-semibold">Publik laddning</h3><p className="leading-7 text-[var(--gx-text-muted)]">Stationer och kontakter behöver ingå i det avtalade partnernätverket. Kontrollera aktuell täckning och kompatibilitet före beställning.</p></div>
+          <div>
+            <h3 className="mb-2 text-lg font-semibold">Publik laddning</h3>
+            <p className="leading-7 text-[var(--gx-text-muted)]">Stationer och kontakter behöver ingå i det avtalade partnernätverket. Kontrollera täckningen och att din hemmaladdare är kompatibel före beställning.</p>
+            <a className="mt-1 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href="mailto:info@flexexa.com">Fråga om kompatibilitet och täckning</a>
+          </div>
           <div>
             <h3 className="mb-2 text-lg font-semibold">Smartladdning</h3>
             <p className="leading-7 text-[var(--gx-text-muted)]">
