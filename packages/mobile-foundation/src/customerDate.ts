@@ -9,3 +9,11 @@ export function formatCustomerDate(value: string | null | undefined, longMonth =
     month: longMonth ? 'long' : '2-digit', day: longMonth ? 'numeric' : '2-digit',
   }).format(date)
 }
+
+export function formatCustomerDateTime(value: string): string {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return '—'
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Stockholm', dateStyle: 'short', timeStyle: 'short',
+  }).format(date)
+}

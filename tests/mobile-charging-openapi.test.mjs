@@ -184,6 +184,39 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     await reply(await detail('sessions'),200,'SessionDetailResponse');
   });
 
+  await t.test('exposes stored order agreement and only links exact verified terms versions', async () => {
+    const { chargingOrderTermsDocument } = await import('../packages/mobile-foundation/src/chargingOverview.ts');
+    const agreement = {
+      name:'Accepterat laddabonnemang',amountMinor:'166000',currency:'SEK',
+      termsVersion:'privat-2026-11-13-v5',acceptedAt:'2026-11-30T09:00:00.000Z',confirmedAt:createdAt,
+    };
+    const params = Promise.resolve({kind:'orders',reference});
+    const loadOrder = () => detailRoute(mobileRequest('/orders/'+reference),{params});
+    signedResponse = () => Response.json({
+      ...order,agreement:{...agreement,acceptedBy:'fixture-private',stripePriceId:'fixture-private',termsUrl:'https://fixture.invalid'},
+    });
+    const body = await reply(await loadOrder(),200,'OrderDetailResponse');
+    assert.deepEqual(body.data.charging,{...order,energyWh:null,agreement});
+    assert.deepEqual(chargingOrderTermsDocument(agreement.termsVersion),{
+      url:'https://ladda.flexexa.com/terms/privat-2026-11-13-v5.pdf',
+      issuerName:'Trafexa Nordic AB',registrationNumber:'556855-4884',
+    });
+    for (const version of ['sandbox-private-2026-11-13-v5','future-terms','../privat-2026-11-13-v5']) {
+      assert.equal(chargingOrderTermsDocument(version),null);
+    }
+
+    signedResponse = () => Response.json({...order,status:'pending',agreement});
+    assert.deepEqual((await reply(await loadOrder(),200,'OrderDetailResponse')).data.charging,{...order,status:'pending',energyWh:null});
+    signedResponse = () => Response.json({...session,accountId:account,plate:null,agreement});
+    const sessionResponse = await detailRoute(mobileRequest('/sessions/'+reference),{params:Promise.resolve({kind:'sessions',reference})});
+    assert.deepEqual((await reply(sessionResponse,200,'SessionDetailResponse')).data.charging,{...session,accountId:account,plate:null});
+
+    for (const invalid of [{...agreement,acceptedAt:null},{...agreement,amountMinor:166000},{...agreement,termsVersion:' '}]) {
+      signedResponse = () => Response.json({...order,agreement:invalid});
+      assert.deepEqual(await reply(await loadOrder(),503,'Error'),{code:'charging_unavailable'});
+    }
+  });
+
   await t.test('reads scoped vehicles and projects only public vehicle fields', async () => {
     const vehiclePage = {accountId:account,items:[{id:vehicle,plate:'TEST123',verified:true}],nextCursor:null};
     signedResponse = url => {

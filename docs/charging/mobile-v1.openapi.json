@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gridex kundapp – Laddning",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
   },
   "security": [{ "gridexSession": [] }],
@@ -246,7 +246,19 @@
       },
       "OrderDetail": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,
-        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" } }
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" }, "agreement": { "$ref": "#/components/schemas/ChargingOrderAgreement" } }
+      },
+      "ChargingOrderAgreement": {
+        "type": "object", "required": ["name", "amountMinor", "currency", "termsVersion", "acceptedAt"], "additionalProperties": false,
+        "description": "The stored explicitly accepted agreement for a qualifying paid or refunded recurring charging order. The amount is the original monthly price in minor SEK. Older orders without acceptance evidence omit this object.",
+        "properties": {
+          "name": { "type": "string", "pattern": "\\S" },
+          "amountMinor": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+          "currency": { "const": "SEK" },
+          "termsVersion": { "type": "string", "pattern": "\\S" },
+          "acceptedAt": { "$ref": "#/components/schemas/Date" },
+          "confirmedAt": { "$ref": "#/components/schemas/Date" }
+        }
       },
       "SessionDetail": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,

@@ -3,9 +3,9 @@ import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { ChargingServiceError, chargingLinkEnabled, loadChargingDetail } from '@/lib/charging/accountLink'
-import { chargingDetailLabel } from '@/packages/mobile-foundation/src/chargingOverview'
+import { chargingDetailLabel, chargingOrderTermsDocument, formatChargingFleetAmount } from '@/packages/mobile-foundation/src/chargingOverview'
 import { customerAppTarget, customerAppWebPath, isChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
-import { formatCustomerDate } from '@/packages/mobile-foundation/src/customerDate'
+import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title:'Laddning – Mina sidor', robots:{index:false,follow:false} }
@@ -24,6 +24,8 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
   })
   const detail = subject && chargingLinkEnabled() ? await loadChargingDetail(subject,target).catch(error =>
     error instanceof ChargingServiceError ? error : null) : null
+  const agreement = target.section === 'laddorder' && detail && !(detail instanceof ChargingServiceError) ? detail.agreement : undefined
+  const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion) : null
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
@@ -42,6 +44,31 @@ export default async function ChargingDetailPage({params}: {params:Promise<{kind
         </dl>
       ) : (
         <p role="status">{subject ? 'Öppna laddportalen för att läsa dina uppgifter.' : 'Inloggningen kan inte verifieras just nu.'}</p>
+      )}
+      {agreement && (
+        <section aria-labelledby="charging-agreement-title" className="mt-5 space-y-3 rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
+          <h2 id="charging-agreement-title" className="text-xl font-semibold">Avtalsuppgifter</h2>
+          <p className="font-medium [overflow-wrap:anywhere]">{agreement.name}</p>
+          <dl className="grid gap-3 [overflow-wrap:anywhere]">
+            <div><dt className="text-[var(--gx-text-muted)]">Ursprungligt månadspris</dt><dd>{formatChargingFleetAmount(agreement.amountMinor)}</dd></div>
+            <div><dt className="text-[var(--gx-text-muted)]">Villkorsversion</dt><dd>{agreement.termsVersion}</dd></div>
+            <div>
+              <dt className="text-[var(--gx-text-muted)]">Accepterat av kunden</dt>
+              <dd><time dateTime={agreement.acceptedAt}>{formatCustomerDateTime(agreement.acceptedAt)}</time></dd>
+            </div>
+            {agreement.confirmedAt && <div>
+              <dt className="text-[var(--gx-text-muted)]">Bekräftat</dt>
+              <dd><time dateTime={agreement.confirmedAt}>{formatCustomerDateTime(agreement.confirmedAt)}</time></dd>
+            </div>}
+            {termsDocument && <div>
+              <dt className="text-[var(--gx-text-muted)]">Avtalspart</dt>
+              <dd>{termsDocument.issuerName} ({termsDocument.registrationNumber})</dd>
+            </div>}
+          </dl>
+          {termsDocument && <a href={termsDocument.url} className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline">
+            Läs godkända villkor (PDF)
+          </a>}
+        </section>
       )}
     </main>
   )
