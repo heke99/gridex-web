@@ -23,7 +23,10 @@ export async function resolve(specifier, context, next) {
 }
 
 export async function load(url, context, next) {
-  if (!chargingOrderPage(decodeURI(url))) return next(url,context);
+  const sourcePath = decodeURI(url);
+  if (!chargingOrderPage(sourcePath) && !sourcePath.endsWith('/app/mina-sidor/laddning/ChargingHistoryNavigation.tsx')) {
+    return next(url,context);
+  }
   const {default:ts} = await import('typescript');
   const source = await readFile(new URL(url),'utf8');
   return {format:'module',shortCircuit:true,source:ts.transpileModule(source,{
