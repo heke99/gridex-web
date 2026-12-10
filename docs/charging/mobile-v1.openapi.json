@@ -214,7 +214,7 @@
         "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionDetailResponse" } } }
       },
-      "InvalidInput": { "description": "Invalid request parameters or an invalid order or vehicle cursor (charging_cursor_invalid).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "InvalidInput": { "description": "Invalid request parameters or an invalid charging history, order, or vehicle cursor (charging_cursor_invalid).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "Unauthenticated": { "description": "Missing, expired or unconfirmed Gridex customer session.", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "AccessDenied": { "description": "Current scope, link, membership or product access is denied (charging_access_denied).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "NotFound": { "description": "Build or feature unavailable, or detail reference unavailable (charging_item_not_found).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },

@@ -15,7 +15,7 @@ import { useChargingPage, type ChargingPageRead } from './useChargingPage';
 
 export type ChargingReadError = 'link' | 'denied' | 'unavailable';
 export type ChargingRead = (query: {account?:string; cursor?:string}, signal:AbortSignal) =>
-  Promise<{ data:ChargingOverview } | { error:ChargingReadError }>;
+  Promise<{ data:ChargingOverview } | { error:ChargingReadError | 'invalid_cursor' }>;
 export type ChargingHomeSettlementsRead = (query: {account:string; subscription:string; cursor?:string}, signal:AbortSignal) =>
   ReturnType<ChargingPageRead<ChargingHomeSettlements>>;
 
@@ -106,14 +106,17 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
   const text = {color:theme.text};
   if ('error' in value) {
     const otherAccounts = value.error === 'denied' && selection.account !== undefined;
+    const invalidHistory = value.error === 'invalid_cursor';
+    const retrySelection = invalidHistory ? {account:selection.account} : value.error === 'unavailable' ? selection : {};
     return <View style={{gap:8}}>
       <Text accessibilityRole="alert" style={text}>{value.error === 'link' ? 'Koppla ditt befintliga laddkonto i Mina sidor.'
-        : value.error === 'denied' ? 'Du har inte åtkomst till det här laddkontot.' : 'Laddningen kan inte hämtas just nu.'}</Text>
-      {value.error !== 'unavailable' && <Pressable accessibilityRole="link" style={action} onPress={() => void openWeb()}>
+        : value.error === 'denied' ? 'Du har inte åtkomst till det här laddkontot.'
+        : invalidHistory ? 'Laddhistoriken har ändrats. Börja från första sidan.' : 'Laddningen kan inte hämtas just nu.'}</Text>
+      {(value.error === 'link' || value.error === 'denied') && <Pressable accessibilityRole="link" style={action} onPress={() => void openWeb()}>
         <Text style={{color:theme.accent}}>{value.error === 'link' ? 'Koppla ditt laddkonto' : 'Öppna Laddning på webben'}</Text>
       </Pressable>}
-      <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview({});setRevision(previous => previous+1);}}>
-        <Text style={{color:theme.accent}}>{otherAccounts ? 'Visa andra laddkonton' : 'Försök igen'}</Text>
+      <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview(retrySelection);setRevision(previous => previous+1);}}>
+        <Text style={{color:theme.accent}}>{otherAccounts ? 'Visa andra laddkonton' : invalidHistory ? 'Visa första sidan av laddhistoriken' : 'Försök igen'}</Text>
       </Pressable>
       {webError && <Text accessibilityRole="alert" style={text}>Mina sidor kunde inte öppnas.</Text>}
     </View>;

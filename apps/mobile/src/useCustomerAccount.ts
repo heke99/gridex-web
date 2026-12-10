@@ -1,5 +1,5 @@
 import {
-  chargingDetailResource, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingDetail, parseChargingFleetCosts,
+  chargingDetailResource, isChargingCursor, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingDetail, parseChargingFleetCosts,
   parseChargingFleetVehicleCosts, parseChargingHomeSettlements, parseChargingOrders, parseChargingOverview, parseChargingVehicles,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import type { ChargingHomeSettlementsRead, ChargingRead, ChargingReadError } from './ChargingPanel';
@@ -795,7 +795,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     return body;
   }, [client, clear, clearDetails, signOut, authCall]);
   const readPrivateCharging = useCallback(async (resource: string, query: {account?:string; cursor?:string; subscription?:string}, signal: AbortSignal):
-    Promise<{data:unknown} | {error:ChargingReadError}> => {
+    Promise<{data:unknown} | {error:ChargingReadError; invalidCursor?:true}> => {
     const account = verifiedAccount.current;
     const epoch = generation.current;
     const current = () => !signal.aborted && epoch === generation.current
@@ -817,10 +817,13 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     }
     if (response.status === 403) return {error:'denied'};
     if (response.status === 409) return {error:'link'};
-    if (response.status === 404) {
+    const historyPageError = response.status === 400 && resource === 'charging/overview' &&
+      isChargingOverviewId(query.account) && isChargingCursor(query.cursor);
+    if (historyPageError || response.status === 404) {
       const problem = await abortable(response.json().catch(() => null), signal);
       if (!current()) throw new Error('Cancelled');
-      return {error:problem?.code === 'charging_item_not_found' ? 'denied' : 'unavailable'};
+      if (historyPageError && problem?.code === 'charging_cursor_invalid') return {error:'unavailable',invalidCursor:true};
+      return {error:response.status === 404 && problem?.code === 'charging_item_not_found' ? 'denied' : 'unavailable'};
     }
     if (!response.ok) return {error:'unavailable'};
     const body = await abortable(response.json(),signal);
@@ -830,7 +833,8 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
 
   const readCharging = useCallback<ChargingRead>(async (query, signal) => {
     const result = await readPrivateCharging('charging/overview', query, signal);
-    return 'data' in result ? {data:parseChargingOverview(result.data, query.account)} : result;
+    if ('data' in result) return {data:parseChargingOverview(result.data, query.account)};
+    return result.invalidCursor ? {error:'invalid_cursor'} : result;
   }, [readPrivateCharging]);
 
   const readChargingOrders = useCallback<ChargingOrdersRead>(async (query, signal) => {
