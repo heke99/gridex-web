@@ -1075,3 +1075,29 @@ test('view switching stays blocked during an account write', async () => {
   });
   await unmount();
 });
+
+test('the charging tab reads its scoped resource and keeps the login for an unlinked account', async () => {
+  const subject = '11111111-1111-4111-8111-111111111111';
+  const accountId = '22222222-2222-4222-8222-222222222222';
+  const vehicleId = '33333333-3333-4333-8333-333333333333';
+  const unmount = await mount(subject,true);
+  try {
+    assert.equal(fetchCalls,0);
+    handler = async url => {
+      assert.equal(new URL(url).pathname,'/api/mobile/customer/charging/overview');
+      assert.equal(new URL(url).searchParams.get('account'),accountId);
+      return Response.json({data:{charging:{
+        accounts:[{id:accountId,name:'Laddkonto',kind:'personal'}],accountId,
+        vehicles:[{id:vehicleId,plate:'TEST123',verified:true}],subscriptions:[],sessions:[],
+        page:{hasMore:false,nextCursor:null},
+      }}});
+    };
+    const signal = new AbortController().signal;
+    assert.equal((await current.readCharging({account:accountId},signal)).data.vehicles[0].plate,'TEST123');
+    handler = async () => Response.json({code:'charging_link_required'},{status:409});
+    assert.deepEqual(await current.readCharging({},signal),{error:'link'});
+    assert.equal(current.authenticated,true);
+  } finally {
+    await unmount();
+  }
+});

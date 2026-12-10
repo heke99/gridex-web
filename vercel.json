@@ -8,7 +8,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "main": false
+      "main": false,
+      "codex/gridex-web-charging-review": false
     }
   },
   "crons": [

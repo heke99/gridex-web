@@ -35,6 +35,25 @@ test('native build profiles separate the simulator and centrally counted distrib
   assert.equal(status.scheme,'gridex-fixture');assert.equal(status.ios.bundleIdentifier,'example.gridex.ios');
   assert.equal(status.android.package,'example.gridex.android');
  }
+ const chargingLinks={...signed,EXPO_PUBLIC_APP_LINK_ORIGIN:'https://existing.example.test',
+  EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN:'https://charging.example.test',EXPO_PUBLIC_CUSTOMER_API_URL:'https://api.example.test'};
+ for(const profile of ['internal','store']){
+  for(const web of [undefined,'http://web.example.test','https://web.example.test/not-an-origin']){
+   const invalid=evaluate(profile,{...chargingLinks,...(web ? {EXPO_PUBLIC_CONTRACT_WEB_ORIGIN:web} : {})});
+   assert.notEqual(invalid.status,0);
+   assert.match(invalid.stderr,/Signed charging app links require EXPO_PUBLIC_CONTRACT_WEB_ORIGIN/);
+  }
+ }
+ const linking=evaluate('internal',{...chargingLinks,EXPO_PUBLIC_CONTRACT_WEB_ORIGIN:'https://web.example.test'});
+ assert.equal(linking.status,0,linking.stderr);
+ const association=JSON.parse(linking.stdout);
+ assert.deepEqual(association.ios.associatedDomains,['applinks:existing.example.test','applinks:charging.example.test']);
+ assert.deepEqual(association.android.intentFilters.map(filter=>[...new Set(filter.data.map(link=>link.host))]),
+  [['existing.example.test'],['charging.example.test']]);
+ assert.deepEqual(association.android.intentFilters[1].data.map(link=>link.pathPrefix),['/app-lank/laddsession/','/app-lank/laddorder/']);
+ const sharedLinkHost=evaluate('internal',{...signed,EXPO_PUBLIC_APP_LINK_ORIGIN:'https://existing.example.test',
+  EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN:'https://existing.example.test'});
+ assert.notEqual(sharedLinkHost.status,0);
  const developmentId=evaluate('store',{...signed,GRIDEX_IOS_BUNDLE_IDENTIFIER:'se.gridex.el.dev'});
  assert.notEqual(developmentId.status,0);
  const wrongChannel=evaluate('internal',{...signed,EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL:'store'});

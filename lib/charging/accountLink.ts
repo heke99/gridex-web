@@ -1,0 +1,120 @@
+import type { ChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
+import { createHash, createHmac } from 'node:crypto'
+import { isChargingCursor, isChargingOverviewId, parseChargingOverview, chargingDetailResource, parseChargingDetail, type ChargingOverview } from '@/packages/mobile-foundation/src/chargingOverview'
+
+export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
+export const chargingOverviewPath = '/v1/gridex/charging/overview'
+export const chargingLinkCookie = '__Secure-gridex-charging-attempt'
+
+const isChargingId = isChargingOverviewId
+export const isLinkCode = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
+
+type Operation = 'link.begin' | 'link.finish' | 'link.revoke' | 'charging.read'
+
+export class ChargingServiceError extends Error {
+  readonly status: number
+  readonly code: string
+  constructor(status: number, code: string) {
+    super(code)
+    this.status = status
+    this.code = code
+  }
+}
+
+export function chargingLinkEnabled() {
+  return process.env.GRIDEX_CHARGING_LINK_ENABLED === 'true'
+}
+
+export function chargingHttpsOrigin(value?: string) {
+  const url = new URL(value ?? '')
+  if (url.protocol !== 'https:' || url.href !== url.origin + '/') throw new Error('Invalid charging origin')
+  return url.origin
+}
+
+function settings() {
+  const value = process.env.GRIDEX_CHARGING_SERVICE_KEY ?? ''
+  const kid = process.env.GRIDEX_CHARGING_SERVICE_KEY_ID ?? ''
+  const key = Buffer.from(value,'base64url')
+  if (key.length !== 32 || key.toString('base64url') !== value || !/^[A-Za-z0-9_-]{1,32}$/.test(kid)) {
+    throw new Error('Invalid charging key configuration')
+  }
+  return {
+    key, kid,
+    issuer: chargingHttpsOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL) + '/auth/v1',
+    api: chargingHttpsOrigin(process.env.GRIDEX_CHARGING_API_ORIGIN),
+  }
+}
+
+export function bindChargingLinkSession(subject: string, claims: Record<string, unknown> | undefined) {
+  const {issuer,key} = settings()
+  if (claims?.iss !== issuer || claims.sub !== subject || !isChargingId(claims.session_id)) {
+    throw new ChargingServiceError(401, 'charging_session_required')
+  }
+  return createHmac('sha256',key).update(JSON.stringify(['Gridex charging link v1',issuer,subject,claims.session_id])).digest('hex')
+}
+
+export async function callChargingService(subject: string, op: Operation, target: string, body?: object, signal?: AbortSignal) {
+  try {
+    const {issuer,api,key,kid} = settings()
+    if (!isChargingId(subject)) throw new Error('Invalid Gridex subject')
+    const method = body === undefined ? 'GET' : 'POST'
+    const bytes = body === undefined ? '' : JSON.stringify(body)
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const iat = Math.floor(Date.now() / 1000)
+    const payload = {
+      iss: issuer, aud: 'charging-subscription:gridex-customer:v1', sub: subject, iat, exp: iat + 45,
+      op, method, target, body_sha256: createHash('sha256').update(bytes).digest('hex'),
+    }
+    const signed = encode({alg:'HS256',typ:'gridex-charging+jwt',kid}) + '.' + encode(payload)
+    const assertion = signed + '.' + createHmac('sha256',key).update(signed).digest('base64url')
+    const timeout = AbortSignal.timeout(6000)
+    const response = await fetch(api + target,{
+      method, redirect:'error', cache:'no-store', signal: signal ? AbortSignal.any([signal,timeout]) : timeout,
+      headers: {authorization:'Bearer ' + assertion, ...(body ? {'content-type':'application/json'} : {})},
+      ...(body ? {body:bytes} : {}),
+    })
+    if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
+    if (response.status === 409) {
+      const code = op === 'charging.read' ? 'charging_link_required' : 'charging_link_attempt_unavailable'
+      throw new ChargingServiceError(409, code)
+    }
+    if (response.status === 404 && op === 'charging.read') {
+      const body = await response.json().catch(() => null)
+      if (body?.error === 'charging_item_not_found') throw new ChargingServiceError(404, body.error)
+    }
+    if (!response.ok) throw new Error('Charging provider returned an unsupported status')
+    return response.status === 204 ? null : await response.json() as unknown
+  } catch (error) {
+    if (error instanceof ChargingServiceError) throw error
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
+
+export function chargingOptions(query: URLSearchParams) {
+  const fields = [...query]
+  if (new Set(query.keys()).size !== fields.length || fields.some(([key,value]) =>
+    key === 'account' ? !isChargingId(value) : key === 'cursor' ? !isChargingCursor(value) : true)) return null
+  return {account:query.get('account')?.toLowerCase() ?? null,cursor:query.get('cursor')}
+}
+
+export async function loadChargingOverview(subject: string, options: NonNullable<ReturnType<typeof chargingOptions>>, signal?: AbortSignal): Promise<ChargingOverview> {
+  const query = new URLSearchParams()
+  if (options.account) query.set('account',options.account)
+  if (options.cursor) query.set('cursor',options.cursor)
+  const target = chargingOverviewPath + (query.size > 0 ? '?' + query.toString() : '')
+  const payload = await callChargingService(subject,'charging.read',target,undefined,signal)
+  try {
+    return parseChargingOverview(payload,options.account)
+  } catch {
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
+
+export async function loadChargingDetail(subject: string, target: ChargingAppTarget, signal?: AbortSignal) {
+  const payload = await callChargingService(subject, 'charging.read', '/v1/gridex/' + chargingDetailResource(target), undefined, signal)
+  try {
+    return parseChargingDetail(payload, target)
+  } catch {
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
