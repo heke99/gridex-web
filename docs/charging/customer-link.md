@@ -19,6 +19,20 @@ Svaren från kundappens ladd-API innehåller ett `X-Request-ID` som Gridex Web s
 3. Verifiera den faktiska kund-API-värden i respektive signerad iOS- och Android-version. Sätt `EXPO_PUBLIC_CONTRACT_WEB_ORIGIN` till exakt samma HTTPS-origin som webbens `GRIDEX_CHARGING_WEB_ORIGIN` när `EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN` används. Prova kontokoppling och webbreservväg i appen med avsedda adresser för kund-API, kundwebb och länkassociation. Tillåt en verifierad installation genom `GRIDEX_MOBILE_CHARGING_BUILDS` med `platform/channel/applicationId/version/build`. `GRIDEX_MOBILE_CHARGING_ENABLED` och den listan styr om den nya fliken erbjuds. Versionskontrollen styr exponering av funktionen. Session, konto och produktbehörighet verifieras separat.
 4. Prova konton för laddning och båda produkter, fel konto, återkallelse, upprepat försök, samma e-post på olika identiteter och tillfälligt avbrott i ladd-API. Spara appens signerade version och revision samt sandboxmiljöns identifierare. Verifiera app- och aviseringarnas länkar i båda signerade appversionerna före aktivering.
 
+### Lokalt prov med två HTTPS-värdar
+
+Använd Gridex Webs låsfil och en lokal checkout av laddplattformen på revision `388b73b2cf4cc49e9351659db6d6f8146d383618`. Båda behöver sina Node-beroenden. Provet behöver även OpenSSL och Chromium. Det skapar certifikat och databas för körningen.
+
+```sh
+env -i PATH="$PATH" CHARGING_FIXTURE_CHECKOUT=/path/to/charging-subscription \
+  node --experimental-strip-types \
+  --experimental-loader ./tests/typescript-alias-loader.mjs \
+  --experimental-loader ./tests/charging-link-browser-loader.mjs \
+  --test tests/charging-link-browser.test.mjs
+```
+
+Provet använder de faktiska Gridex Web-rutterna för länkning och kundappens läsningar. Webbläsaren följer återresan på två lokala HTTPS-värdar och skickar den säkra länkkakan. Gridex Auth och samtyckessidan har syntetiska testfixturer. Laddplattformens HTTP-router och PGlite läser och skriver testkontonas data. Körningen provar laddkund, kombikund, fel konto, byte av webbsession, återkallelse och avstängning med återaktivering. Mobilens begärande-ID följs till motsvarande serverlogg på vardera sidan. Signerade appbyggen, publicerade domänassociationer och inloggning i den avsedda Auth-miljön återstår i sandboxpiloten.
+
 ## Länkar till laddsessioner och laddordrar
 
 Aktivera laddlänkar på en separat HTTPS-värd som betjänas av Gridex Web. Servern använder `GRIDEX_CHARGING_APP_LINK_ORIGIN` och den nya signerade appen använder `EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN`. Den tidigare länkdomänen behåller elens länkar. Äldre appar som saknar den nya domänassociationen öppnar länken i webbläsaren.

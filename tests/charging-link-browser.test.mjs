@@ -1,0 +1,324 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createBrowserSites } from './fixtures/gridex-link-browser-https.mjs';
+import { cookieValue, fixtureSessionCookie, getPortalSession, withBrowserSession } from './fixtures/gridex-link-browser-session.mjs';
+
+const webCheckout = fileURLToPath(new URL('../', import.meta.url));
+const chargingRevision = '388b73b2cf4cc49e9351659db6d6f8146d383618';
+const authOrigin = 'https://auth.fixture.invalid';
+const chargeOrigin = 'https://charging-api.fixture.invalid';
+const issuer = `${authOrigin}/auth/v1`;
+const link = '/api/charging/link/';
+const overview = '/mina-sidor/laddning';
+const mobile = '/api/mobile/customer/charging/';
+const portalCookie = 'fixture-portal-session';
+const install = 'ios/preview/se.gridex.fixture/1.2.3/4/18.0';
+const createdAt = '2026-12-10T12:00:00.000Z';
+const localFetch = globalThis.fetch;
+
+const html = body => new Response(`<!doctype html><html lang="sv"><meta charset="utf-8"><title>Lokal laddpilot</title>${body}</html>`, {
+  headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' },
+});
+
+async function listen(server) {
+  await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function seedCustomer(stack, sessions, tokens, label, products, plate) {
+  const { claim, token, account } = await stack.customer(label, { business: false, licensed: false });
+  for (const product of products) await stack.pg.query(`INSERT INTO charging_subscription.product_access
+    (account_id,product_key,status,version,approved_by,reason) VALUES ($1,$2,'active',1,$3,'Local browser fixture')`,
+  [account, product, claim.subject]);
+
+  const vehicle = await stack.car({ claim, account }, {});
+  await stack.pg.query("UPDATE charging_subscription.vehicles SET plate=$2,verified_at=now(),verification_ref='browser-fixture' WHERE id=$1", [vehicle, plate]);
+  const product = randomUUID(), order = randomUUID(), subscription = randomUUID(), chargingSession = randomUUID();
+  await stack.pg.query(`INSERT INTO charging_subscription.products(name,id,kind,amount_minor,currency,terms_version,network_policy)
+    VALUES ('Fixture',$1,'recurring',100,'sek','fixture','fixture')`, [product]);
+  await stack.pg.query(`INSERT INTO charging_subscription.orders
+    (id,account_id,product_id,vehicle_id,quantity,state,idempotency_key,request_hash,created_at)
+    VALUES ($1,$2,$3,$4,1,'paid',($1::uuid)::text,'fixture',$5)`, [order, account, product, vehicle, createdAt]);
+  await stack.pg.query(`INSERT INTO charging_subscription.subscriptions
+    (id,account_id,vehicle_id,order_id,contract,billing,starts_at,ends_at)
+    VALUES ($1,$2,$3,$4,'active','paid','2026-12-01','2027-01-01')`, [subscription, account, vehicle, order]);
+  await stack.pg.query(`INSERT INTO charging_subscription.sessions
+    (id,account_id,subscription_id,vehicle_id,evse_id,provider,status,created_at)
+    VALUES ($1,$2,$3,$4,'fixture','fixture','completed',$5)`, [chargingSession, account, subscription, vehicle, createdAt]);
+
+  const user = { id: randomUUID(), email: 'same@example.test', email_confirmed_at: createdAt, is_anonymous: false };
+  const webSession = randomUUID(), otherSession = randomUUID();
+  for (const id of [webSession, otherSession]) sessions.set(id, { user, claims: { iss: issuer, sub: user.id, session_id: id } });
+  tokens.set(token, { ...claim, sessionId: randomUUID(), issuedAt: Math.floor(Date.now() / 1000),
+    assurance: 'aal1', email: user.email, emailVerified: true });
+  return { token, account, plate, order, subscription, chargingSession, webSession, otherSession };
+}
+
+async function webSessionCookie(context, origin, value) {
+  await context.addCookies([{ name: fixtureSessionCookie, value, url: origin, secure: true, httpOnly: true, sameSite: 'Lax' }]);
+}
+
+function browserRequest(page, path, session) {
+  return page.evaluate(async ({ path, session, install }) => {
+    const headers = session ? { authorization: `Bearer ${session}`, 'X-Gridex-App': install } : {};
+    const response = await fetch(path, { headers, cache: 'no-store' });
+    return {
+      status: response.status, cache: response.headers.get('cache-control'),
+      requestId: response.headers.get('x-request-id'), data: await response.json(),
+    };
+  }, { path, session, install });
+}
+
+test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback use the isolated charging platform', { timeout: 45_000 }, async t => {
+  const requestedCheckout = process.env.CHARGING_FIXTURE_CHECKOUT;
+  assert.ok(requestedCheckout, 'Set CHARGING_FIXTURE_CHECKOUT to the local charging subscription #127 checkout');
+  const chargingCheckout = await realpath(requestedCheckout);
+  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: chargingCheckout, encoding: 'utf8' }).trim(), chargingRevision);
+  const fromCharging = path => import(pathToFileURL(join(chargingCheckout, path)).href);
+  const { createEnergyStack } = await fromCharging('test/support/energy-stack.mjs');
+  const { GridexCustomerLink } = await fromCharging('src/gridex-customer-link.mjs');
+  const { HttpError } = await fromCharging('src/http-error.mjs');
+  const { server } = await fromCharging('src/http.mjs');
+  const previousDirectory = process.cwd();
+  let stack;
+  process.chdir(chargingCheckout);
+  try { stack = await createEnergyStack(); }
+  finally { process.chdir(previousDirectory); }
+  t.after(() => stack.close());
+
+  const tokens = new Map(), sessions = new Map(), approvedCodes = new Map();
+  const chargingOnly = await seedCustomer(stack, sessions, tokens, 'charging only', ['charging_subscription'], 'SIM101');
+  const combined = await seedCustomer(stack, sessions, tokens, 'combined', ['charging_subscription', 'electricity_contract'], 'SIM202');
+  const key = randomBytes(32);
+  const auth = { verify(token) {
+    const claims = tokens.get(token);
+    if (!claims) throw new HttpError(401, 'UNAUTHENTICATED');
+    return claims;
+  } };
+  const publicOptions = { service: stack.service, auth };
+  let enabledApi, disabledApi, activeApi, sites;
+  const traceEvents = [];
+  const priorInfo = console.info;
+  console.info = (message, ...args) => {
+    if (typeof message === 'string' && (message.startsWith('{"event":"gridex_charging_upstream"') ||
+      message.startsWith('{"event":"gridex_charging_request"'))) traceEvents.push(JSON.parse(message));
+    else priorInfo(message, ...args);
+  };
+  const appliedEnv = new Map();
+  const applyEnv = values => {
+    for (const [name, value] of Object.entries(values)) {
+      appliedEnv.set(name, process.env[name]);
+      process.env[name] = value;
+    }
+  };
+  t.after(async () => {
+    globalThis.fetch = localFetch;
+    console.info = priorInfo;
+    for (const [name, value] of appliedEnv) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await sites?.close();
+    await Promise.all([enabledApi, disabledApi].filter(Boolean).map(api => new Promise(resolve => api.close(resolve))));
+  });
+
+  applyEnv({
+    NEXT_PUBLIC_SUPABASE_URL: authOrigin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-publishable-key',
+    GRIDEX_CHARGING_LINK_ENABLED: 'true', GRIDEX_CHARGING_API_ORIGIN: chargeOrigin,
+    GRIDEX_CHARGING_SERVICE_KEY: key.toString('base64url'), GRIDEX_CHARGING_SERVICE_KEY_ID: 'fixture',
+    GRIDEX_MOBILE_CHARGING_ENABLED: 'true', GRIDEX_MOBILE_CHARGING_BUILDS: 'ios/preview/se.gridex.fixture/1.2.3/4',
+    GRIDEX_MOBILE_CONFIG_ENABLED: 'false',
+  });
+  const { GET: linkGet, POST: linkPost } = await import('../app/api/charging/link/[action]/route.ts');
+  const { GET: mobileOverview } = await import('../app/api/mobile/customer/charging/overview/route.ts');
+  const { GET: mobileOrders } = await import('../app/api/mobile/customer/charging/orders/route.ts');
+  const { GET: mobileDetail } = await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts');
+  const { ChargingServiceError, chargingLinkEnabled, loadChargingOverview, loadChargingOrders, loadChargingDetail } = await import('../lib/charging/accountLink.ts');
+
+  const webRead = async (url) => {
+    const headers = { 'Cache-Control': 'private, no-store' };
+    if (!chargingLinkEnabled()) return Response.json({ code: 'not_found' }, { status: 404, headers });
+    const { user } = await getPortalSession();
+    const account = url.searchParams.get('account'), cursor = url.searchParams.get('cursor');
+    try {
+      if (url.pathname === '/fixture/web/overview') return Response.json(await loadChargingOverview(user.id, { account, cursor }), { headers });
+      if (url.pathname === '/fixture/web/orders') return Response.json(await loadChargingOrders(user.id, { account, cursor }), { headers });
+      const [, , , section, reference] = url.pathname.split('/');
+      return Response.json(await loadChargingDetail(user.id, { section, reference }), { headers });
+    } catch (error) {
+      if (!(error instanceof ChargingServiceError)) throw error;
+      return Response.json({ code: error.code }, { status: error.status, headers });
+    }
+  };
+
+  sites = await createBrowserSites({
+    web: request => withBrowserSession(request, sessions, async () => {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith(link)) {
+        const params = Promise.resolve({ action: url.pathname.slice(link.length) });
+        return (request.method === 'POST' ? linkPost : linkGet)(request, { params });
+      }
+      if (url.pathname === mobile + 'overview') return mobileOverview(request);
+      if (url.pathname === mobile + 'orders') return mobileOrders(request);
+      if (url.pathname.startsWith(mobile)) {
+        const [kind, reference] = url.pathname.slice(mobile.length).split('/');
+        return mobileDetail(request, { params: Promise.resolve({ kind, reference }) });
+      }
+      if (url.pathname.startsWith('/fixture/web/')) return webRead(url);
+      if (url.pathname === overview) return html(`<h1>Lokal laddpilot</h1><form action="${link}begin" method="post"><button>Koppla laddkontot</button></form><form action="${link}revoke" method="post"><button>Ta bort kopplingen</button></form>`);
+      return new Response(null, { status: 404 });
+    }),
+    portal: async request => {
+      const url = new URL(request.url);
+      if (url.pathname === '/koppla-gridex') return html(`<h1>Godkänn laddkontot</h1><button id="approve">Godkänn</button><script>
+        document.querySelector('#approve').onclick = async () => {
+          const attempt = new URLSearchParams(location.hash.slice(1)).get('attempt');
+          const response = await fetch('/fixture/approve', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({attempt})});
+          if (!response.ok) return;
+          const {code} = await response.json();
+          location.href = ${JSON.stringify(sites.webOrigin + link + 'return')} + '#code=' + code;
+        };
+      </script>`);
+      if (url.pathname === '/fixture/approve' && request.method === 'POST') {
+        const token = cookieValue(request, portalCookie);
+        const response = await localFetch(activeApi + '/v1/gridex/customer-link/approve', {
+          method: 'POST', redirect: 'error', body: await request.text(), headers: {
+            authorization: 'Bearer ' + token, 'content-type': 'application/json', origin: sites.portalOrigin,
+          },
+        });
+        if (response.ok) approvedCodes.set(token, (await response.clone().json()).code);
+        return response;
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  applyEnv({ GRIDEX_CHARGING_WEB_ORIGIN: sites.webOrigin, GRIDEX_CHARGING_PORTAL_ORIGIN: sites.portalOrigin });
+  enabledApi = server({ ...publicOptions, corsOrigins: [sites.portalOrigin],
+    gridexCustomerLink: { issuer, keys: new Map([['fixture',key]]), service: new GridexCustomerLink(stack.db) } });
+  disabledApi = server(publicOptions);
+  const onOrigin = await listen(enabledApi), offOrigin = await listen(disabledApi);
+  activeApi = onOrigin;
+
+  let upstreamRequests = 0;
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (url.origin === chargeOrigin && /^\/v1\/gridex\//.test(url.pathname)) {
+      upstreamRequests++;
+      return localFetch(activeApi + url.pathname + url.search, { method: request.method, headers: request.headers,
+        ...(request.body ? { body: await request.text() } : {}), signal: request.signal, redirect: 'error' });
+    }
+    if (url.href === `${issuer}/user`) {
+      const token = request.headers.get('authorization')?.replace(/^Bearer /, '');
+      const session = sessions.get(token);
+      return session ? Response.json(session.user) : Response.json({ message: 'Session missing' }, { status: 401 });
+    }
+    assert.fail(`Unexpected fixture request to ${url.origin}`);
+  };
+
+  const start = async customer => {
+    const context = await sites.newBrowserContext();
+    await webSessionCookie(context, sites.webOrigin, customer.webSession);
+    await context.addCookies([{ name: portalCookie, value: customer.token, url: sites.portalOrigin, secure: true, httpOnly: true, sameSite: 'Lax' }]);
+    const page = await context.newPage();
+    await page.goto(sites.webOrigin + overview);
+    assert.equal((await browserRequest(page, mobile + 'overview', customer.webSession)).status, 409);
+    await page.getByRole('button', { name: 'Koppla laddkontot' }).click();
+    await page.waitForURL(url => url.origin === sites.portalOrigin && url.pathname === '/koppla-gridex' && url.hash.startsWith('#attempt='));
+    const cookies = await context.cookies(sites.webOrigin + link + 'complete');
+    const attempt = cookies.find(cookie => cookie.name === '__Secure-gridex-charging-attempt');
+    assert.deepEqual({ secure: attempt.secure, httpOnly: attempt.httpOnly, sameSite: attempt.sameSite, path: attempt.path },
+      { secure: true, httpOnly: true, sameSite: 'Lax', path: '/api/charging/link' });
+    assert.equal((await context.cookies(sites.portalOrigin)).some(cookie => cookie.name === attempt.name), false);
+    return { context, page, attempt };
+  };
+
+  const approve = async (page, status) => {
+    const approval = page.waitForResponse(response => response.url() === sites.portalOrigin + '/fixture/approve');
+    const completed = page.waitForResponse(response => response.url() === sites.webOrigin + link + 'complete');
+    await page.getByRole('button', { name: 'Godkänn' }).click();
+    assert.equal((await completed).status(), status);
+    await page.waitForURL(url => url.origin === sites.webOrigin && url.pathname === overview);
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal((await approval).status(), 200);
+  };
+
+  const first = await start(chargingOnly);
+  await webSessionCookie(first.context, sites.webOrigin, chargingOnly.otherSession);
+  await approve(first.page, 409);
+  const code = approvedCodes.get(chargingOnly.token);
+  approvedCodes.delete(chargingOnly.token);
+  assert.match(code, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal((await browserRequest(first.page, '/fixture/web/overview')).status, 409);
+  await webSessionCookie(first.context, sites.webOrigin, chargingOnly.webSession);
+  const completed = first.page.waitForResponse(response => response.url() === sites.webOrigin + link + 'complete');
+  await first.page.goto(sites.webOrigin + link + 'return#code=' + code);
+  assert.equal((await completed).status(), 204);
+  await first.page.waitForURL(sites.webOrigin + overview);
+  assert.equal((await first.context.cookies(sites.webOrigin + link + 'complete')).some(cookie => cookie.name === first.attempt.name), false);
+
+  const second = await start(combined);
+  await approve(second.page, 204);
+
+  for (const [customer, other, { page }] of [[chargingOnly,combined,first], [combined,chargingOnly,second]]) {
+    const web = await browserRequest(page, '/fixture/web/overview');
+    assert.equal(web.status, 200);
+    assert.equal(web.cache, 'private, no-store');
+    assert.equal(web.data.accountId, customer.account);
+    assert.deepEqual(web.data.vehicles.map(row => row.plate), [customer.plate]);
+    assert.deepEqual(web.data.subscriptions.map(row => row.id), [customer.subscription]);
+    assert.deepEqual(web.data.sessions.map(row => row.id), [customer.chargingSession]);
+    const appOverview = await browserRequest(page, mobile + 'overview', customer.webSession);
+    assert.deepEqual(appOverview.data.data.charging, web.data);
+    const webTrace = traceEvents.find(event => event.event === 'gridex_charging_upstream' && event.requestId === appOverview.requestId);
+    assert.ok(webTrace?.chargingRequestId);
+    assert.notEqual(webTrace.requestId, webTrace.chargingRequestId);
+    assert.deepEqual(traceEvents.find(event => event.event === 'gridex_charging_request' && event.requestId === webTrace.chargingRequestId), {
+      event: 'gridex_charging_request', requestId: webTrace.chargingRequestId, operation: 'charging.overview', status: 200,
+    });
+
+    const webOrders = await browserRequest(page, '/fixture/web/orders?account=' + customer.account);
+    const appOrders = await browserRequest(page, mobile + 'orders?account=' + customer.account, customer.webSession);
+    assert.equal(webOrders.status, 200);
+    assert.deepEqual(webOrders.data.orders.map(row => row.id), [customer.order]);
+    assert.deepEqual(appOrders.data.data.charging, webOrders.data);
+    assert.deepEqual((await browserRequest(page, '/fixture/web/orders?account=' + other.account)).data,
+      { code: 'charging_access_denied' });
+    assert.deepEqual((await browserRequest(page, '/fixture/web/laddorder/' + other.order)).data,
+      { code: 'charging_item_not_found' });
+    for (const target of [mobile + 'orders?account=' + other.account, mobile + 'orders/' + other.order]) {
+      const denied = await browserRequest(page, target, customer.webSession);
+      assert.equal(denied.status, target.includes('?') ? 403 : 404);
+      assert.equal(denied.data.data, undefined);
+    }
+    assert.equal((await browserRequest(page, mobile + 'orders/' + customer.order, customer.webSession)).data.data.charging.id, customer.order);
+    assert.equal((await browserRequest(page, '/fixture/web/laddsession/' + customer.chargingSession)).data.id, customer.chargingSession);
+  }
+
+  const revoked = first.page.waitForResponse(response => response.url() === sites.webOrigin + link + 'revoke');
+  await first.page.getByRole('button', { name: 'Ta bort kopplingen' }).click();
+  assert.equal((await revoked).status(), 303);
+  await first.page.waitForURL(sites.webOrigin + overview);
+  assert.equal((await browserRequest(first.page, '/fixture/web/overview')).status, 403);
+  assert.equal((await browserRequest(first.page, mobile + 'orders/' + chargingOnly.order, chargingOnly.webSession)).status, 403);
+  assert.equal((await browserRequest(second.page, '/fixture/web/overview')).status, 200);
+
+  const beforeDisable = upstreamRequests;
+  process.env.GRIDEX_CHARGING_LINK_ENABLED = 'false';
+  assert.equal((await browserRequest(second.page, mobile + 'overview', combined.webSession)).status, 404);
+  assert.equal((await browserRequest(second.page, link + 'return')).status, 404);
+  assert.equal(upstreamRequests, beforeDisable);
+  activeApi = offOrigin;
+  assert.equal((await localFetch(offOrigin + '/v1/gridex/charging/overview', { redirect: 'error' })).status, 404);
+  process.env.GRIDEX_CHARGING_LINK_ENABLED = 'true';
+  assert.equal((await browserRequest(second.page, mobile + 'overview', combined.webSession)).status, 503);
+  activeApi = onOrigin;
+  assert.equal((await browserRequest(first.page, mobile + 'overview', chargingOnly.webSession)).status, 403);
+  assert.equal((await browserRequest(second.page, mobile + 'overview', combined.webSession)).status, 200);
+  t.diagnostic(`Verified Web ${execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: webCheckout, encoding: 'utf8' }).trim()} with charging ${chargingRevision.slice(0, 7)} across browser link, reads, revoke, pause and re-enable.`);
+});
