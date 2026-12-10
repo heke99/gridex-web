@@ -1314,6 +1314,43 @@ test('a denied charging account can be left through a fresh default read', async
   }
 });
 
+for (const error of ['denied','link']) test(`nested charging ${error} hides the overview until the same company has been checked again`, async () => {
+  const company = {id:otherChargingOrderAccount,kind:'business',name:'Företag med laddavtal'};
+  const overview = {...activeChargeOverview,accounts:[company],accountId:company.id,
+    vehicles:[{id:activeChargeVehicle,plate:'INDRAGEN123',verified:true}]};
+  const requests = [], orders = [];
+  const pending = calls => (query,signal) => new Promise(resolve => calls.push({query,signal,resolve}));
+  let view;
+  const render = () => JSON.stringify(view.toJSON());
+  const openOrders = () => act(async () => {
+    const button = view.root.findAllByType('Pressable').find(node =>
+      node.findAllByType('Text').some(text => text.props.children === 'Visa beställningar'));
+    assert.ok(button);
+    button.props.onPress();
+  });
+  try {
+    await act(async () => { view = Renderer.create(React.createElement(ChargingPanel,{
+      theme:gridexBrand.theme,read:pending(requests),readOrders:pending(orders),readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+      readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,
+    })); });
+    await act(async () => requests[0].resolve({data:overview}));
+    assert.match(render(),/INDRAGEN123/);
+    await openOrders();
+    assert.deepEqual(orders[0].query,{account:company.id});
+
+    await act(async () => orders[0].resolve({error}));
+    assert.deepEqual(requests[1].query,{account:company.id});
+    assert.match(render(),/Hämtar laddningen/);
+    assert.doesNotMatch(render(),/INDRAGEN123|Företag med laddavtal|Visa beställningar/);
+    await act(async () => requests[1].resolve({error}));
+    assert.match(render(), error === 'denied' ? /Du har inte åtkomst.*Visa andra laddkonton/ : /Koppla ditt befintliga laddkonto/);
+    assert.doesNotMatch(render(),/INDRAGEN123|Företag med laddavtal/);
+    assert.equal(requests.length,2);
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
 test('native overview retries the same scope and starts invalid history on the same account', async () => {
   const defaultAccount = {id:activeChargeAccount,kind:'personal',name:'Mitt laddkonto'};
   const company = {id:otherChargingOrderAccount,kind:'business',name:'Företagets laddkonto'};
@@ -1495,10 +1532,17 @@ test('native charging fleet paging keeps vehicle and cost views separate and ret
     { id: a, kind: 'business', name: 'Företag A', canReadRoamingCostPeriods: true },
     { id: b, kind: 'business', name: 'Företag B', canReadRoamingCostPeriods: false },
   ];
-  const read = async ({ account = a }) => ({ data: {
-    ...activeChargeOverview, accounts, accountId: account, vehiclesHasMore: true,
-    vehicles: [{ id: activeChargeVehicle, plate: account === a ? 'PREVIEWA' : 'PREVIEWB', verified: false }],
-  } });
+  let financeAllowed = true;
+  const overviewQueries = [];
+  const read = async query => {
+    overviewQueries.push(query);
+    const account = query.account ?? a;
+    return { data: {
+      ...activeChargeOverview, accounts:accounts.map(item => ({...item,canReadRoamingCostPeriods:item.id === a && financeAllowed})),
+      accountId:account, vehiclesHasMore:true,
+      vehicles:[{id:activeChargeVehicle,plate:account === a ? 'PREVIEWA' : 'PREVIEWB',verified:false}],
+    } };
+  };
   const vehicles = [], costs = [];
   const pending = calls => (query, signal) => new Promise(resolve => calls.push({ query, signal, resolve }));
   let view;
@@ -1524,6 +1568,8 @@ test('native charging fleet paging keeps vehicle and cost views separate and ret
     })), nextCursor: 'more_vehicles' } }));
     assert.match(rendered(), /OWN0.*Verifierad.*OWN24.*Visa fler bilar/);
     assert.doesNotMatch(rendered(), /PREVIEWA/);
+    await press(/^Visa fler bilar$/);
+    assert.deepEqual(vehicles[1].query, { account: a, cursor: 'more_vehicles' });
 
     await press(/^Visa flottkostnader$/);
     assert.deepEqual(costs[0].query, { account: a });
@@ -1535,19 +1581,21 @@ test('native charging fleet paging keeps vehicle and cost views separate and ret
     assert.match(rendered(), /Avslutade perioder för publik laddning.*2026-11.*9007199254740993 underlag.*−90\s071\s992\s547\s409,93\skr exkl\. moms.*1,234\skWh/);
     await press(/^Visa äldre perioder$/);
     assert.deepEqual(costs[1].query, { account: a, cursor: periods.at(-1).month });
+    financeAllowed = false;
     await act(async () => costs[1].resolve({ error: 'denied' }));
-    assert.match(rendered(), /Du har inte åtkomst/);
-    assert.doesNotMatch(rendered(), /9007199254740993|2026-11/);
-
-    await press(/^Visa fler bilar$/);
-    assert.deepEqual(vehicles[1].query, { account: a, cursor: 'more_vehicles' });
-    await press(/^Företag B$/);
     assert.equal(vehicles[1].signal.aborted, true);
-    await act(async () => vehicles[1].resolve({ data: { accountId: a, items: [{
-      id: activeChargeVehicle, plate: 'STALEA', verified: true,
-    }], nextCursor: null } }));
+    assert.deepEqual(overviewQueries,[{},{account:a}]);
+    assert.match(rendered(), /Laddkontot har lästs om.*PREVIEWA/);
+    assert.doesNotMatch(rendered(), /9007199254740993|2026-11|Visa flottkostnader|OWN0/);
+
+    await press(/^Visa alla bilar$/);
+    assert.deepEqual(vehicles[2].query, { account: a });
+    await press(/^Företag B$/);
+    assert.equal(vehicles[2].signal.aborted, true);
+    await act(async () => vehicles[2].resolve({ error:'denied' }));
+    assert.deepEqual(overviewQueries,[{},{account:a},{account:b}]);
     assert.match(rendered(), /PREVIEWB.*Visa alla bilar/);
-    assert.doesNotMatch(rendered(), /OWN0|STALEA|Visa flottkostnader/);
+    assert.doesNotMatch(rendered(), /OWN0|Visa flottkostnader|Laddkontot har lästs om/);
     assert.equal(costs.length, 2);
   } finally {
     if (view) await act(async () => view.unmount());
@@ -1598,21 +1646,26 @@ test('native fleet vehicle breakdown is opened on demand, rechecks the period li
     assert.match(rendered(), /Registreringsnummer saknas.*1,234\skWh.*1,23\skr exkl\. moms.*Vägt snittpris 1,00\skr\/kWh exkl\. moms/);
     await press(/^Visa fler fordon$/);
     assert.deepEqual(details[1].query, { account, month, cursor: 'vehicle_page_two' });
-    await act(async () => details[1].resolve({ error:'denied' }));
-    assert.match(rendered(), /Du har inte åtkomst/);
-    assert.doesNotMatch(rendered(), /Oallokerat|OWN24/);
-
     await press(/^Tillbaka till kostnadsperioderna$/);
+    assert.equal(details[1].signal.aborted,true);
+    await act(async () => details[1].resolve({ error:'denied' }));
     assert.deepEqual(periods[2].query, { account, cursor });
     assert.doesNotMatch(rendered(), /2024-10|OWN24/);
     await act(async () => periods[2].resolve({ data:page }));
     await press(/^Visa fordonsfördelning för 2024-10$/);
+    await act(async () => details[2].resolve({ error:'denied' }));
+    assert.match(rendered(), /Laddkontot har lästs om.*Visa flottkostnader/);
+    assert.doesNotMatch(rendered(), /Oallokerat|OWN24|Fordonsfördelning 2024-10/);
+    await press(/^Visa flottkostnader$/);
+    assert.deepEqual(periods[3].query,{account});
+    await act(async () => periods[3].resolve({ data:page }));
+    await press(/^Visa fordonsfördelning för 2024-10$/);
     await press(/^Fleet 1$/);
-    assert.equal(details[2].signal.aborted, true);
-    await act(async () => details[2].resolve({ data:breakdown }));
+    assert.equal(details[3].signal.aborted, true);
+    await act(async () => details[3].resolve({ data:breakdown }));
     assert.match(rendered(), /Fleet 1.*Visa flottkostnader/);
     assert.doesNotMatch(rendered(), /Fordonsfördelning|Oallokerat|OWN123/);
-    assert.equal(periods.length, 3);
+    assert.equal(periods.length, 4);
   } finally {
     if (view) await act(async () => view.unmount());
   }
@@ -1702,26 +1755,29 @@ test('native home settlement is opened by subscription and clears pages on denia
     await press('Visa äldre hemunderlag');
     assert.deepEqual(reads[1].query,{account:a,subscription:subscriptions[0].id,cursor:page.nextCursor});
     await act(async () => reads[1].resolve({error:'denied'}));
-    assert.match(rendered(),/Du har inte åtkomst till hemunderlaget/);
+    assert.match(rendered(),/Laddkontot har lästs om/);
     assert.doesNotMatch(rendered(),/547|Energitillägget beräknas/);
+    assert.equal(reads.length,2);
+    await press('Visa beräknat hemunderlag för BIL1');
     await press('Stäng hemunderlaget');
+    assert.equal(reads[2].signal.aborted,true);
     await press('Visa beräknat hemunderlag för BIL1');
     await press('Visa beräknat hemunderlag för BIL2');
-    assert.equal(reads[2].signal.aborted,true);
-    assert.deepEqual(reads[3].query,{account:a,subscription:subscriptions[1].id});
+    assert.equal(reads[3].signal.aborted,true);
+    assert.deepEqual(reads[4].query,{account:a,subscription:subscriptions[1].id});
     await act(async () => {
-      reads[2].resolve({data:page});
-      reads[3].resolve({data:{...page,subscriptionId:subscriptions[1].id,items:[],nextCursor:null}});
+      reads[3].resolve({data:page});
+      reads[4].resolve({data:{...page,subscriptionId:subscriptions[1].id,items:[],nextCursor:null}});
     });
     assert.match(rendered(),/Inget beräknat hemunderlag kan visas för abonnemanget\./);
     assert.doesNotMatch(rendered(),/547/);
     await press('Visa beräknat hemunderlag för BIL1');
     await press('Laddkonto B');
-    assert.equal(reads[4].signal.aborted,true);
-    await act(async () => reads[4].resolve({data:page}));
+    assert.equal(reads[5].signal.aborted,true);
+    await act(async () => reads[5].resolve({data:page}));
     assert.doesNotMatch(rendered(),/beräknat hemunderlag|547/i);
     await press('Laddkonto A');
-    assert.equal(reads.length,5);
+    assert.equal(reads.length,6);
   } finally {
     if (view) await act(async () => view.unmount());
   }
