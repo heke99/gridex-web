@@ -117,7 +117,7 @@ export async function seedFleetBrowserFixture(stack, { importChargingEvidence, c
   };
 }
 
-export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest }) {
+export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest, fleetExportEnabled, fleetExportOrigin }) {
   const { owner, billing, driver, other, vehicles, driverVehicle, periods, foreignPeriods, breakdowns, unsealedMonth } = fleet;
   const account = owner.account;
   const periodsPath = '/mina-sidor/laddning/flottkostnader';
@@ -151,12 +151,25 @@ export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest
   };
   const directPath = (month, accountId) => `${periodsPath}/${month}?${new URLSearchParams({ account:accountId })}`;
   const visit = (page, path) => page.goto(new URL(path, page.url()).href);
+  const exportLink = page => page.getByRole('link', { name:'Öppna CSV-export i laddportalen' });
+  const verifyExportLink = async (page, month) => {
+    const entry = exportLink(page);
+    if (!fleetExportEnabled) {
+      assert.equal(await entry.count(), 0);
+      return;
+    }
+    const target = new URL('/foretag/ekonomi', fleetExportOrigin);
+    target.search = new URLSearchParams({ account, month }).toString();
+    assert.equal(await entry.getAttribute('href'), target.href);
+    assert.equal(await entry.getAttribute('referrerpolicy'), 'no-referrer');
+  };
 
   const verifyBreakdown = async (browser) => {
     const { page } = browser;
     const [latest, previous] = breakdowns;
     for (const expected of breakdowns) {
-      assert.deepEqual(await readBoth(browser, vehicleCosts(expected.month), { account }), expected);
+      assert.deepEqual(await readBoth(browser, vehicleCosts(expected.month), { account }),
+        fleetExportEnabled ? { ...expected, portalExportAvailable:true } : expected);
     }
     await visit(page, `${periodsPath}?account=${account}`);
     const entry = page.getByRole('link', { name:`Visa fordonskostnader för ${latest.month}` });
@@ -164,6 +177,7 @@ export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest
     await entry.click();
     await page.waitForURL(url => url.pathname + url.search === directPath(latest.month, account));
     assert.equal(await page.getByRole('heading', { name:`Flottkostnader per fordon ${latest.month}` }).count(), 1);
+    await verifyExportLink(page, latest.month);
     const assigned = page.getByRole('list', { name:'Kostnader per fordon' });
     for (const item of latest.items) assert.equal(await assigned.getByRole('heading', { name:item.plate, exact:true }).count(), 1);
     assert.equal(await assigned.getByRole('heading', { name:'FLE005', exact:true }).count(), 0);
@@ -174,12 +188,14 @@ export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest
     assert.match((await unassigned.innerText()).replace(/\s+/gu, ' '), /0,01 kr\/kWh/);
 
     await visit(page, directPath(previous.month, account));
+    await verifyExportLink(page, previous.month);
     assert.match(await unassigned.innerText(), /Ej tillämpligt/);
     for (const month of [unsealedMonth, '2026-08']) {
       await readBoth(browser, vehicleCosts(month), { account }, 404);
       await visit(page, directPath(month, account));
       assert.match(await page.getByRole('status').innerText(), /Kostnadsperioden eller dess fordonsfördelning är inte tillgänglig/);
       assert.equal(await assigned.count(), 0);
+      assert.equal(await exportLink(page).count(), 0);
     }
   };
 
@@ -188,6 +204,7 @@ export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest
     await visit(browser.page, directPath(breakdowns[0].month, deniedAccount));
     assert.match(await browser.page.getByRole('status').innerText(), /Du har inte åtkomst till uppgifterna/);
     assert.equal(await browser.page.getByRole('list', { name:'Kostnader per fordon' }).count(), 0);
+    assert.equal(await exportLink(browser.page).count(), 0);
   };
 
   for (const person of [owner, billing]) {
