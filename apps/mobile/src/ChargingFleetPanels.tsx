@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
-  formatChargingFleetAmount, formatChargingFleetEnergy, type ChargingFleetCosts, type ChargingVehicles,
+  formatChargingFleetAmount, formatChargingFleetEnergy, type ChargingFleetCosts, type ChargingFleetVehicleCosts, type ChargingVehicles,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import type { ChargingReadError } from './ChargingPanel';
@@ -13,6 +13,8 @@ type Vehicle = ChargingVehicles['items'][number];
 type FleetPage<T> = { accountId: string; items: T[]; nextCursor: string | null };
 export type ChargingVehiclesRead = ChargingPageRead<ChargingVehicles>;
 export type ChargingFleetCostsRead = ChargingPageRead<ChargingFleetCosts>;
+export type ChargingFleetVehicleCostsRead = (query: { account:string; month:string; cursor?:string }, signal:AbortSignal) =>
+  ReturnType<ChargingPageRead<ChargingFleetVehicleCosts>>;
 
 const action = { minHeight: 48, justifyContent: 'center' as const };
 const messages: Record<ChargingReadError, string> = {
@@ -21,18 +23,20 @@ const messages: Record<ChargingReadError, string> = {
   unavailable: 'Uppgifterna kan inte hämtas just nu.',
 };
 
-function FleetPager<T>({ account, theme, read, labels, preview, renderItems }: {
+function FleetPager<T>({ account, theme, read, labels, preview, renderItems, renderDetail }: {
   account: string;
   theme: Theme;
   read: ChargingPageRead<FleetPage<T>>;
   labels: { open: string; loading: string; empty: string; next: string; first: string; heading?: string };
   preview?: React.ReactNode;
   renderItems: (items: T[]) => React.ReactNode;
+  renderDetail?: (reload: () => void) => React.ReactElement;
 }) {
   const { query, value, loadPage } = useChargingPage(account, read);
   const accent = { color: theme.accent };
   const text = { color: theme.text };
   const showFirst = () => loadPage();
+  if (renderDetail) return renderDetail(() => loadPage(query?.cursor));
   if (!query) return <View style={{ gap: 8 }}>
     {preview}
     <Pressable accessibilityRole="button" style={action} onPress={showFirst}><Text style={accent}>{labels.open}</Text></Pressable>
@@ -80,14 +84,70 @@ export function ChargingVehiclesPanel({ account, theme, vehicles, hasMore, read 
   </>;
 }
 
-export function ChargingFleetCostsPanel({ account, theme, read }: { account: string; theme: Theme; read: ChargingFleetCostsRead }) {
+function VehicleCostTotals({ totals, theme }: { totals: ChargingFleetVehicleCosts['unassigned']; theme: Theme }) {
+  const text = { color: theme.text };
+  const weighted = totals.weightedPublicCostExcludingVatMinorPerKwh;
+  return <>
+    <Text style={text}>{totals.documentCount} underlag · {formatChargingFleetEnergy(totals.publicEnergyWh)}</Text>
+    <Text style={text}>{formatChargingFleetAmount(totals.publicCostExcludingVatMinor)} exkl. moms</Text>
+    <Text style={text}>{weighted === null ? 'Vägt snittpris saknas' : `Vägt snittpris ${formatChargingFleetAmount(weighted)}/kWh exkl. moms`}</Text>
+  </>;
+}
+
+function FleetVehicleCosts({ account, month, theme, read, back }: {
+  account: string; month: string; theme: Theme; read: ChargingFleetVehicleCostsRead; back: () => void;
+}) {
+  const readPeriod = useCallback<ChargingPageRead<ChargingFleetVehicleCosts>>(async (query, signal) => {
+    const result = await read({ ...query, month }, signal);
+    return 'data' in result && result.data.month !== month ? { error: 'unavailable' } : result;
+  }, [month, read]);
+  const { query, value, loadPage } = useChargingPage(account, readPeriod, true);
+  const text = { color: theme.text };
+  const accent = { color: theme.accent };
+  return <View style={{ gap: 8 }}>
+    <Pressable accessibilityRole="button" style={action} onPress={back}><Text style={accent}>Tillbaka till kostnadsperioderna</Text></Pressable>
+    <Text accessibilityRole="header" style={[text, { fontWeight: '700' }]}>Fordonsfördelning {month}</Text>
+    {!value ? <ActivityIndicator accessibilityLabel="Hämtar fordonsfördelningen" color={theme.accent} /> : 'error' in value ? <>
+      <Text accessibilityRole="alert" style={text}>{messages[value.error]}</Text>
+      {value.error === 'unavailable' && <Pressable accessibilityRole="button" style={action} onPress={() => loadPage()}>
+        <Text style={accent}>Försök hämta fordonsfördelningen igen</Text>
+      </Pressable>}
+    </> : <>
+      <Text accessibilityRole="header" style={[text, { fontWeight: '600' }]}>Oallokerat</Text>
+      <VehicleCostTotals totals={value.data.unassigned} theme={theme} />
+      {value.data.items.length ? value.data.items.map(vehicle => <View key={vehicle.vehicleId} style={{ gap: 4 }}>
+        <Text style={[text, { fontWeight: '600' }]}>{vehicle.plate ?? `Registreringsnummer saknas · Fordon ${vehicle.vehicleId}`}</Text>
+        <VehicleCostTotals totals={vehicle} theme={theme} />
+      </View>) : <Text style={text}>Inga fordon att visa för perioden.</Text>}
+      {value.data.nextCursor && <Pressable accessibilityRole="button" style={action} onPress={() => loadPage(value.data.nextCursor ?? undefined)}>
+        <Text style={accent}>Visa fler fordon</Text>
+      </Pressable>}
+      {query?.cursor && <Pressable accessibilityRole="button" style={action} onPress={() => loadPage()}>
+        <Text style={accent}>Visa första sidan med fordon</Text>
+      </Pressable>}
+    </>}
+  </View>;
+}
+
+export function ChargingFleetCostsPanel({ account, theme, read, readVehicleCosts }: {
+  account: string; theme: Theme; read: ChargingFleetCostsRead; readVehicleCosts: ChargingFleetVehicleCostsRead;
+}) {
+  const [selection, setSelection] = useState<{ account:string; month:string } | null>(null);
+  if (selection && selection.account !== account) setSelection(null);
+  const selectedMonth = selection?.account === account ? selection.month : null;
   const text = { color: theme.text };
   return <FleetPager account={account} theme={theme} read={read}
+    renderDetail={selectedMonth ? reload => <FleetVehicleCosts key={`${account}:${selectedMonth}`} account={account}
+      month={selectedMonth} theme={theme} read={readVehicleCosts} back={() => { setSelection(null); reload(); }} /> : undefined}
     labels={{ heading: 'Avslutade perioder för publik laddning', open: 'Visa flottkostnader', loading: 'Hämtar kostnadsperioderna',
       empty: 'Inga avslutade kostnadsperioder på laddkontot.', next: 'Visa äldre perioder', first: 'Visa nyaste kostnadsperioderna' }}
     renderItems={items => items.map(period => <View key={period.month} style={{ gap: 4 }}>
       <Text style={[text, { fontWeight: '600' }]}>{period.month}</Text>
       <Text style={text}>Stängd {formatCustomerDate(period.closedAt)} · {period.documentCount} underlag</Text>
       <Text style={text}>{formatChargingFleetAmount(period.publicCostExcludingVatMinor)} exkl. moms · {formatChargingFleetEnergy(period.publicEnergyWh)}</Text>
+      {period.vehicleTotalsAvailable === true && <Pressable accessibilityRole="button" style={action}
+        accessibilityLabel={`Visa fordonsfördelning för ${period.month}`} onPress={() => setSelection({ account, month: period.month })}>
+        <Text style={{ color: theme.accent }}>Visa fordonsfördelning</Text>
+      </Pressable>}
     </View>)} />;
 }

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,7 +23,10 @@ const portalCookie = 'fixture-portal-session';
 const install = 'ios/preview/se.gridex.fixture/1.2.3/4/18.0';
 const createdAt = '2026-12-10T12:00:00.000Z';
 const localFetch = globalThis.fetch;
-const fleetEnabled = process.env.CHARGING_FIXTURE_FLEET === 'true';
+const breakdownEnabled = process.env.CHARGING_FIXTURE_FLEET_BREAKDOWN === 'true';
+const fleetEnabled = breakdownEnabled || process.env.CHARGING_FIXTURE_FLEET === 'true';
+const vehicleTotalsPath = /^roaming-cost-periods\/([^/]+)\/vehicle-totals$/;
+const fleetPagePath = /^\/mina-sidor\/laddning\/flottkostnader(?:\/([^/]+))?$/;
 
 const html = body => new Response(`<!doctype html><html lang="sv"><meta charset="utf-8"><title>Lokal laddpilot</title>${body}</html>`, {
   headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' },
@@ -30,6 +35,43 @@ const html = body => new Response(`<!doctype html><html lang="sv"><meta charset=
 async function listen(server) {
   await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
   return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function loadFleetPages(t) {
+  const { default: ts } = await import('typescript');
+  const { renderToReadableStream } = await import('react-dom/server');
+  const routes = new URL('../app/mina-sidor/laddning/', import.meta.url).href;
+  const sessionFixture = new URL('./fixtures/gridex-link-browser-session.mjs', import.meta.url).href;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (context.parentURL?.startsWith(routes)) {
+        if (specifier === '@/lib/customerPortal/service') return { url:sessionFixture, shortCircuit:true };
+        if (specifier === 'next/link' || specifier === 'next/navigation') return next(specifier + '.js', context);
+      }
+      return next(specifier, context);
+    },
+    load(url, context, next) {
+      if (!url.startsWith(routes) || !url.endsWith('.tsx')) return next(url, context);
+      const { outputText } = ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
+        compilerOptions: { jsx:ts.JsxEmit.ReactJSX, target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.ESNext },
+      });
+      return { format:'module', source:outputText, shortCircuit:true };
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { default: periodList } = await import('../app/mina-sidor/laddning/flottkostnader/page.tsx');
+  const { default: periodDetails } = await import('../app/mina-sidor/laddning/flottkostnader/[month]/page.tsx');
+  return async (url, month) => {
+    const searchParams = Object.fromEntries([...new Set(url.searchParams.keys())].map(key => {
+      const values = url.searchParams.getAll(key);
+      return [key, values.length === 1 ? values[0] : values];
+    }));
+    const props = { searchParams:Promise.resolve(searchParams) };
+    const trees = month ? await periodDetails({ ...props, params:Promise.resolve({ month }) }) : await periodList(props);
+    const stream = await renderToReadableStream(trees);
+    await stream.allReady;
+    return new Response(stream, { headers:{ 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'private, no-store' } });
+  };
 }
 
 function registerBrowserCustomer({ claim, token, account }, sessions, tokens) {
@@ -109,9 +151,10 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
   const combined = await seedCustomer(stack, sessions, tokens, 'combined', ['charging_subscription', 'electricity_contract'], 'SIM202');
   let fleet;
   if (fleetEnabled) {
-    const { importChargingEvidence } = await fromCharging('src/charging-evidence.mjs');
+    const { importChargingEvidence, reviewChargingAttribution } = await fromCharging('src/charging-evidence.mjs');
     const { closeRoamingCosts } = await fromCharging('src/roaming-cost-close.mjs');
-    fleet = await seedFleetBrowserFixture(stack, { importChargingEvidence, closeRoamingCosts });
+    fleet = await seedFleetBrowserFixture(stack, { importChargingEvidence, closeRoamingCosts,
+      reviewChargingAttribution:breakdownEnabled ? reviewChargingAttribution : undefined });
   }
   const key = randomBytes(32);
   const auth = { verify(token) {
@@ -158,7 +201,12 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
   const { GET: mobileOrders } = await import('../app/api/mobile/customer/charging/orders/route.ts');
   const { GET: mobileDetail } = await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts');
   const { ChargingServiceError, chargingLinkEnabled, loadChargingOverview, loadChargingOrders, loadChargingDetail,
-    loadChargingVehicles, loadChargingFleetCosts } = await import('../lib/charging/accountLink.ts');
+    loadChargingVehicles, loadChargingFleetCosts, loadChargingFleetVehicleCosts } = await import('../lib/charging/accountLink.ts');
+  let mobileBreakdown, renderFleetPage;
+  if (breakdownEnabled) {
+    ({ GET:mobileBreakdown } = await import('../app/api/mobile/customer/charging/roaming-cost-periods/[month]/vehicle-totals/route.ts'));
+    renderFleetPage = await loadFleetPages(t);
+  }
   const webReads = new Map([['overview',loadChargingOverview],['orders',loadChargingOrders]]);
   const mobileReads = new Map([['overview',mobileOverview],['orders',mobileOrders]]);
   if (fleet) {
@@ -178,6 +226,8 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
     try {
       const readList = webReads.get(url.pathname.slice('/fixture/web/'.length));
       if (readList) return Response.json(await readList(user.id, { account, cursor }), { headers });
+      const totals = breakdownEnabled && vehicleTotalsPath.exec(url.pathname.slice('/fixture/web/'.length));
+      if (totals) return Response.json(await loadChargingFleetVehicleCosts(user.id, { account, cursor, month:totals[1] }), { headers });
       const [, , , section, reference] = url.pathname.split('/');
       return Response.json(await loadChargingDetail(user.id, { section, reference }), { headers });
     } catch (error) {
@@ -197,10 +247,14 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
         const resource = url.pathname.slice(mobile.length);
         const readList = mobileReads.get(resource);
         if (readList) return readList(request);
+        const totals = mobileBreakdown && vehicleTotalsPath.exec(resource);
+        if (totals) return mobileBreakdown(request, { params:Promise.resolve({ month:totals[1] }) });
         const [kind, reference] = resource.split('/');
         return mobileDetail(request, { params: Promise.resolve({ kind, reference }) });
       }
       if (url.pathname.startsWith('/fixture/web/')) return webRead(url);
+      const fleetPage = renderFleetPage && fleetPagePath.exec(url.pathname);
+      if (fleetPage) return renderFleetPage(url, fleetPage[1]);
       if (url.pathname === overview) return html(`<h1>Lokal laddpilot</h1><form action="${link}begin" method="post"><button>Koppla laddkontot</button></form><form action="${link}revoke" method="post"><button>Ta bort kopplingen</button></form>`);
       return new Response(null, { status: 404 });
     }),

@@ -1,6 +1,10 @@
 import type { ChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
-import { isChargingCursor, isChargingOverviewId, parseChargingOverview, chargingDetailResource, parseChargingDetail, parseChargingOrders, parseChargingVehicles, parseChargingFleetCosts, type ChargingOverview, type ChargingOrders, type ChargingVehicles, type ChargingFleetCosts } from '@/packages/mobile-foundation/src/chargingOverview'
+import {
+  isChargingCursor, isChargingFleetMonth, isChargingOverviewId, parseChargingOverview, chargingDetailResource,
+  parseChargingDetail, parseChargingOrders, parseChargingVehicles, parseChargingFleetCosts, parseChargingFleetVehicleCosts,
+  type ChargingOverview, type ChargingOrders, type ChargingVehicles, type ChargingFleetCosts, type ChargingFleetVehicleCosts,
+} from '@/packages/mobile-foundation/src/chargingOverview'
 
 export const chargingPrivateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 export const chargingOverviewPath = '/v1/gridex/charging/overview'
@@ -84,7 +88,8 @@ export async function callChargingService(subject: string, op: Operation, target
     const upstreamId = response.headers.get('x-request-id')
     if (upstreamId && traceIdentifier.test(upstreamId)) chargingRequestId = upstreamId
     if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
-    if (response.status === 400 && [chargingOrdersPath,chargingVehiclesPath].some(path => target.startsWith(path + '?'))) {
+    if (response.status === 400 && ([chargingOrdersPath,chargingVehiclesPath].some(path => target.startsWith(path + '?')) ||
+      (target.startsWith(chargingFleetCostsPath + '/') && target.includes('/vehicle-totals?')))) {
       const body = await response.json().catch(() => null)
       if (body?.error === 'INVALID_CURSOR') throw new ChargingServiceError(400, 'charging_cursor_invalid')
     }
@@ -154,6 +159,19 @@ export async function loadChargingFleetCosts(subject: string, options: {account:
   const payload = await callChargingService(subject, 'charging.read', chargingFleetCostsPath + '?' + query.toString(), undefined, signal, requestId)
   try {
     return parseChargingFleetCosts(payload, options.account)
+  } catch {
+    throw new ChargingServiceError(503, 'charging_unavailable')
+  }
+}
+
+export async function loadChargingFleetVehicleCosts(subject: string, options: {account: string; month: string; cursor: string | null}, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>): Promise<ChargingFleetVehicleCosts> {
+  if (!isChargingFleetMonth(options.month)) throw new ChargingServiceError(404, 'charging_item_not_found')
+  const query = new URLSearchParams({account:options.account})
+  if (options.cursor) query.set('cursor', options.cursor)
+  const target = chargingFleetCostsPath + '/' + options.month + '/vehicle-totals?' + query.toString()
+  const payload = await callChargingService(subject, 'charging.read', target, undefined, signal, requestId)
+  try {
+    return parseChargingFleetVehicleCosts(payload, options.account, options.month)
   } catch {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }

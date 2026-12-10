@@ -47,7 +47,8 @@ function mobileRequest(route, headers = {authorization:'Bearer ' + token,'X-Grid
 
 test('charging OpenAPI documents the private read operations and validates the order example', () => {
   assert.deepEqual(Object.keys(spec.paths),[
-    path+'/overview',path+'/orders',path+'/vehicles',path+'/roaming-cost-periods',path+'/orders/{reference}',path+'/sessions/{reference}',
+    path+'/overview',path+'/orders',path+'/vehicles',path+'/roaming-cost-periods',
+    path+'/roaming-cost-periods/{month}/vehicle-totals',path+'/orders/{reference}',path+'/sessions/{reference}',
   ]);
   assert.deepEqual(spec.security,[{gridexSession:[]}]);
   for (const route of Object.values(spec.paths)) {
@@ -101,7 +102,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
       return authUser ? Response.json(authUser) : Response.json({message:'Session missing'},{status:401});
     }
     assert.equal(url.origin,apiOrigin,'the fixture forbids all other network destinations');
-    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|vehicles|roaming-cost-periods|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
+    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|vehicles|roaming-cost-periods(?:\/2026-10\/vehicle-totals)?|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
     const [header,payload,signature] = request.headers.get('authorization').slice(7).split('.');
     assert.equal(signature,createHmac('sha256',secret).update(header+'.'+payload).digest('base64url'));
     const assertion = JSON.parse(Buffer.from(payload,'base64url').toString());
@@ -115,6 +116,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
   const orderRoute = (await import('../app/api/mobile/customer/charging/orders/route.ts')).GET;
   const vehiclesRoute = (await import('../app/api/mobile/customer/charging/vehicles/route.ts')).GET;
   const fleetCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/route.ts')).GET;
+  const fleetVehicleCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/[month]/vehicle-totals/route.ts')).GET;
   const overviewRoute = (await import('../app/api/mobile/customer/charging/overview/route.ts')).GET;
   const detailRoute = (await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts')).GET;
   const reply = async (response, status, schema) => {
@@ -211,6 +213,8 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     const query = '/roaming-cost-periods?account='+account+'&cursor=';
     const body = await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),200,'FleetCostsResponse');
     assert.deepEqual(body.data.charging,costPage);
+    signedResponse = () => Response.json({...costPage,items:[{...period,vehicleTotalsAvailable:true}]});
+    assert.equal((await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),200,'FleetCostsResponse')).data.charging.items[0].vehicleTotalsAvailable,true);
     assert.equal(formatChargingFleetAmount(period.publicCostExcludingVatMinor),'−12\u00a0345\u00a0678\u00a0901\u00a0234\u00a0567\u00a0890\u00a0123,45\u00a0kr');
     assert.equal(formatChargingFleetEnergy(period.publicEnergyWh),'12\u00a0009\u00a0kWh');
     assert.equal(formatChargingFleetAmount('-1'),'−0,01\u00a0kr');
@@ -225,6 +229,52 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     assert.deepEqual(await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),403,'Error'),{code:'charging_access_denied'});
     signedResponse = () => Response.json({...costPage,items:[{...period,publicCostExcludingVatMinor:500}]});
     assert.deepEqual(await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),503,'Error'),{code:'charging_unavailable'});
+  });
+
+  await t.test('binds signed vehicle costs to the exact account and month and preserves unassigned ledger totals', async () => {
+    const month = '2026-10';
+    const total = {
+      documentCount:'10000000000000001',publicEnergyWh:'1000',publicCostExcludingVatMinor:'-123',
+      weightedPublicCostExcludingVatMinorPerKwh:'-123',
+    };
+    const unassigned = {documentCount:'1',publicEnergyWh:'0',publicCostExcludingVatMinor:'-5',weightedPublicCostExcludingVatMinorPerKwh:null};
+    const item = {vehicleId:vehicle,plate:null,...total};
+    const page = {accountId:account,month,items:[item],unassigned,nextCursor:null};
+    const query = '/roaming-cost-periods/'+month+'/vehicle-totals?account='+account+'&cursor=previous_page';
+    const route = (requestedMonth = month, request = mobileRequest(query)) =>
+      fleetVehicleCostsRoute(request,{params:Promise.resolve({month:requestedMonth})});
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+query);
+      return Response.json({
+        ...page,items:[{...item,evidenceId:'fixture-private'}],unassigned:{...unassigned,internalNote:'fixture-private'},
+      });
+    };
+    assert.deepEqual((await reply(await route(),200,'FleetVehicleCostsResponse')).data.charging,page);
+
+    const before = calls.length;
+    await reply(await route('2026-13'),400,'Error');
+    await reply(await route(month,mobileRequest(query+'&account='+foreignAccount)),400,'Error');
+    assert.equal(calls.length,before);
+
+    for (const invalid of [
+      {...page,accountId:foreignAccount},
+      {...page,month:'2026-09'},
+      {...page,nextCursor:'too_short_page'},
+      {...page,items:[item,item]},
+      {...page,items:[{...item,weightedPublicCostExcludingVatMinorPerKwh:null}]},
+    ]) {
+      signedResponse = () => Response.json(invalid);
+      assert.deepEqual(await reply(await route(),503,'Error'),{code:'charging_unavailable'});
+    }
+
+    for (const [status,error,code] of [
+      [400,'INVALID_CURSOR','charging_cursor_invalid'],
+      [403,'charging_access_denied','charging_access_denied'],
+      [404,'charging_item_not_found','charging_item_not_found'],
+    ]) {
+      signedResponse = () => Response.json({error,internalNote:'fixture-private'},{status});
+      assert.deepEqual(await reply(await route(),status,'Error'),{code});
+    }
   });
 
   await t.test('preserves fleet capabilities when available and legacy fields when absent', async () => {

@@ -1,9 +1,11 @@
-import { chargingDetailResource, parseChargingDetail, parseChargingFleetCosts, parseChargingOrders, parseChargingOverview,
-  parseChargingVehicles } from '../../../packages/mobile-foundation/src/chargingOverview';
+import {
+  chargingDetailResource, isChargingFleetMonth, parseChargingDetail, parseChargingFleetCosts, parseChargingFleetVehicleCosts,
+  parseChargingOrders, parseChargingOverview, parseChargingVehicles,
+} from '../../../packages/mobile-foundation/src/chargingOverview';
 import type { ChargingRead, ChargingReadError } from './ChargingPanel';
 import type { ChargingDetailRead } from './ChargingDetailPanel';
 import type { ChargingOrdersRead } from './ChargingOrdersPanel';
-import type { ChargingFleetCostsRead, ChargingVehiclesRead } from './ChargingFleetPanels';
+import type { ChargingFleetCostsRead, ChargingFleetVehicleCostsRead, ChargingVehiclesRead } from './ChargingFleetPanels';
 import { DAILY_CONSUMPTION_MEDIA_TYPE } from '../../../packages/customer-backend/consumption.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -845,6 +847,12 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     return 'data' in result ? {data:parseChargingFleetCosts(result.data, query.account)} : result;
   }, [readPrivateCharging]);
 
+  const readChargingFleetVehicleCosts = useCallback<ChargingFleetVehicleCostsRead>(async (query, signal) => {
+    if (!isChargingFleetMonth(query.month)) throw new Error('Invalid charging fleet cost period');
+    const result = await readPrivateCharging(`charging/roaming-cost-periods/${query.month}/vehicle-totals`, query, signal);
+    return 'data' in result ? {data:parseChargingFleetVehicleCosts(result.data, query.account, query.month)} : result;
+  }, [readPrivateCharging]);
+
   const readChargingDetail = useCallback<ChargingDetailRead>(async (target, signal) => {
     const result = await readPrivateCharging(chargingDetailResource(target), {}, signal);
     return 'data' in result ? {data:parseChargingDetail(result.data, target)} : result;
@@ -866,5 +874,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingVehicles, readChargingFleetCosts, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

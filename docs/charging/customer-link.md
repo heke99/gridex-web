@@ -12,6 +12,8 @@ Appfliken **Laddning** hämtar samma privata uppgifter från `/api/mobile/custom
 
 Laddkonton med fler än 100 behöriga bilar kan öppna hela fordonslistan och hämta 25 bilar åt gången. Föraren ser de fordon som omfattas av aktuella tilldelningar. Företagsägare och ekonomibehöriga kan också läsa förseglade perioder för publik laddning. Underlaget visar period, antal underlag, energi och kostnad exklusive moms med bevarad precision. Fakturadokument följer utställarens dokumentkälla. [Kundappens laddkontrakt](mobile-v1.openapi.json)
 
+När kostnadsperioden har en fordonsvy läser webb och kundapp 25 fordon i taget. Hela periodens oallokerade poster visas på varje sida. Kostnader och laddenergi följer den förseglade avräkningen. Vägt pris räknas från kostnad och energi och visas i kronor per kWh exklusive moms. Det avrundas till närmaste öre och utelämnas vid noll laddenergi. Registreringsnumret hämtas från företagets aktuella fordonsregister när uppgiften är tillgänglig. [Kundappens laddkontrakt](mobile-v1.openapi.json)
+
 ## Spårbarhet
 
 Svaren från kundappens ladd-API innehåller ett `X-Request-ID` som Gridex Web skapar. Logghändelsen `gridex_charging_upstream` innehåller det ID:t och, när laddplattformen har lämnat ett giltigt `X-Request-ID`, motsvarande `chargingRequestId`. Sök efter det senare ID:t i laddplattformens `gridex_charging_request`. Båda loggposterna innehåller fast operationsnamn och HTTP-status. Loggfälten är avgränsade till tekniska ID:n, operation och status. När inget svar nådde Gridex Web är laddplattformens ID och HTTP-status tomma. [Kundappens laddkontrakt](mobile-v1.openapi.json)
