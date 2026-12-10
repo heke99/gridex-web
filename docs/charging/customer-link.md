@@ -4,6 +4,8 @@ Kunden verifierar sitt befintliga laddkonto med laddportalens inloggning. Gridex
 
 Webbvyn är `/mina-sidor/laddning`. Den visar bil, abonnemang och laddhistorik, med kontoval om flera laddkonton är behöriga. Kunden kan ta bort kopplingen. Laddhistoriken pagineras. Översikten visar de första 100 bilarna och abonnemangen. Laddportalen har de fullständiga paginerade listorna.
 
+**Aktuell laddning** visar de senaste 25 aktuella sessionerna som det valda laddkontot har rätt att se, även om en session är äldre än första historiksidan. Vyn visar laddplattformens sparade status för begärd start, osäkert utfall, pågående laddning och begärt stopp. Samma begäran ger aktuell laddning och historiksidan. Under uppgradering kan en tidigare laddplattform leverera bara den befintliga sessionshistoriken. [Kundappens laddkontrakt](mobile-v1.openapi.json)
+
 Appfliken **Laddning** hämtar samma privata uppgifter från `/api/mobile/customer/charging/overview` på appens befintliga kund-API-värd. Koppling och hantering av länken öppnas i Mina sidor på webben. Laddning behöver ingen verifierad elidentitet. En otillgänglig laddplattform, saknad länk och återkallad behörighet har egna kundbesked. Den etablerade inloggningshanteringen används vid ogiltig session.
 
 **Visa beställningar** hämtar högst 25 laddordrar åt gången för det valda laddkontot. Ägare och ekonomibehöriga kan öppna den befintliga orderdetaljen från datumet i listan. Sidmarkören hör till samma konto och orderhistorik. Kontolänk, medlemsroll och produktåtkomst verifieras på nytt vid varje sida och när en order öppnas. [Kundappens laddkontrakt](mobile-v1.openapi.json) · [Laddplattformens orderhistorik](https://github.com/heke99/charging-subscription/pull/126)
@@ -14,6 +16,8 @@ Svaren från kundappens ladd-API innehåller ett `X-Request-ID` som Gridex Web s
 
 ## Isolerad pilot
 
+Granskningsordning, revisionsbevis och återgång finns i [pilotunderlaget](pilot-evidence.md).
+
 1. Använd en separat kundwebb, laddportal och ladddatabas i sandbox. Kör laddplattformens migration `166-gridex-customer-link.sql` före API och underhållsjobb. Ge ladd-API:t Gridex Auth-utfärdaren och ett nyckel-ID med en separat slumpad 256-bitars tjänstenyckel för miljön. Nyckeln hanteras server-till-server. Ange Gridex webb-origin i laddportalens `VITE_GRIDEX_CHARGING_RETURN_ORIGIN`.
 2. På den isolerade kundwebben används `GRIDEX_CHARGING_WEB_ORIGIN`, `GRIDEX_CHARGING_PORTAL_ORIGIN` och `GRIDEX_CHARGING_API_ORIGIN` för de avsedda HTTPS-origins. Sätt tjänstenyckel och nyckel-ID från samma sandbox och slå på `GRIDEX_CHARGING_LINK_ENABLED` när migrations- och autentiseringsproven har passerat.
 3. Verifiera den faktiska kund-API-värden i respektive signerad iOS- och Android-version. Sätt `EXPO_PUBLIC_CONTRACT_WEB_ORIGIN` till exakt samma HTTPS-origin som webbens `GRIDEX_CHARGING_WEB_ORIGIN` när `EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN` används. Prova kontokoppling och webbreservväg i appen med avsedda adresser för kund-API, kundwebb och länkassociation. Tillåt en verifierad installation genom `GRIDEX_MOBILE_CHARGING_BUILDS` med `platform/channel/applicationId/version/build`. `GRIDEX_MOBILE_CHARGING_ENABLED` och den listan styr om den nya fliken erbjuds. Versionskontrollen styr exponering av funktionen. Session, konto och produktbehörighet verifieras separat.
@@ -21,7 +25,7 @@ Svaren från kundappens ladd-API innehåller ett `X-Request-ID` som Gridex Web s
 
 ### Lokalt prov med två HTTPS-värdar
 
-Använd Gridex Webs låsfil och en lokal checkout av laddplattformen på revision `388b73b2cf4cc49e9351659db6d6f8146d383618`. Båda behöver sina Node-beroenden. Provet behöver även OpenSSL och Chromium. Det skapar certifikat och databas för körningen.
+Använd Gridex Webs låsfil och en lokal checkout av laddplattformen på revision `29e3fcf3d5aaff44b008dcc89e431c4edbf6b766`. Båda behöver sina Node-beroenden. Provet behöver även OpenSSL och Chromium. Det skapar certifikat och databas för körningen. För en sammanslagen kandidat anges dess fulla laddrevision i `CHARGING_FIXTURE_REVISION`.
 
 ```sh
 env -i PATH="$PATH" CHARGING_FIXTURE_CHECKOUT=/path/to/charging-subscription \
@@ -31,7 +35,7 @@ env -i PATH="$PATH" CHARGING_FIXTURE_CHECKOUT=/path/to/charging-subscription \
   --test tests/charging-link-browser.test.mjs
 ```
 
-Provet använder de faktiska Gridex Web-rutterna för länkning och kundappens läsningar. Webbläsaren följer återresan på två lokala HTTPS-värdar och skickar den säkra länkkakan. Gridex Auth och samtyckessidan har syntetiska testfixturer. Laddplattformens HTTP-router och PGlite läser och skriver testkontonas data. Körningen provar laddkund, kombikund, fel konto, byte av webbsession, återkallelse och avstängning med återaktivering. Mobilens begärande-ID följs till motsvarande serverlogg på vardera sidan. Signerade appbyggen, publicerade domänassociationer och inloggning i den avsedda Auth-miljön återstår i sandboxpiloten.
+Provet använder de faktiska Gridex Web-rutterna för länkning och kundappens läsningar. Webbläsaren följer återresan på två lokala HTTPS-värdar och skickar den säkra länkkakan. Gridex Auth och samtyckessidan har syntetiska testfixturer. Laddplattformens HTTP-router och PGlite läser och skriver testkontonas data. Körningen provar laddkund, kombikund, fel konto, byte av webbsession, återkallelse och avstängning med återaktivering. En pågående session hämtas också när 26 senare avslutade sessioner finns. Mobilens begärande-ID följs till motsvarande serverlogg på vardera sidan. Signerade appbyggen, publicerade domänassociationer och inloggning i den avsedda Auth-miljön återstår i sandboxpiloten.
 
 ## Länkar till laddsessioner och laddordrar
 

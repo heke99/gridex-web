@@ -10,11 +10,11 @@
     "/api/mobile/customer/charging/overview": {
       "get": {
         "operationId": "getMobileChargingOverview",
-        "summary": "Read available accounts, vehicles, subscriptions and a page of charging sessions",
+        "summary": "Read available accounts, vehicles, subscriptions, current charging and a page of session history",
         "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/SelectedAccount" }, { "$ref": "#/components/parameters/Cursor" }],
         "responses": {
           "200": {
-            "description": "Current charging overview. The charging platform provides the vehicle and subscription collections and the cursor for older sessions.",
+            "description": "Current charging overview. The activeSessions collection is independent of the history cursor and can be absent on older charging platform revisions.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OverviewResponse" } } }
           },
@@ -130,6 +130,7 @@
       "Date": { "type": "string", "format": "date-time" },
       "OrderStatus": { "enum": ["pending", "paid", "blocked", "refunded"] },
       "SessionStatus": { "enum": ["pending", "uncertain", "charging", "stopping", "completed", "failed"] },
+      "ActiveSessionStatus": { "enum": ["pending", "uncertain", "charging", "stopping"] },
       "EnergyWh": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
       "NullableId": { "anyOf": [{ "$ref": "#/components/schemas/Id" }, { "type": "null" }] },
       "Label": { "type": "string", "minLength": 1, "maxLength": 200 },
@@ -157,6 +158,16 @@
         "type": "object", "required": ["id", "vehicleId", "status", "createdAt", "energyWh"], "additionalProperties": false,
         "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "status": { "$ref": "#/components/schemas/SessionStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "$ref": "#/components/schemas/EnergyWh" } }
       },
+      "ActiveSession": {
+        "type": "object", "required": ["id", "vehicleId", "plate", "status", "createdAt"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/ActiveSessionStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" } }
+      },
+      "ActiveSessions": {
+        "type": "object", "required": ["items", "hasMore"], "additionalProperties": false,
+        "properties": { "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/ActiveSession" } }, "hasMore": { "type": "boolean" } },
+        "if": { "properties": { "hasMore": { "const": true } } },
+        "then": { "properties": { "items": { "type": "array", "minItems": 25 } } }
+      },
       "Order": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt"], "additionalProperties": false,
         "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" } }
@@ -177,6 +188,7 @@
           "vehicles": { "type": "array", "items": { "$ref": "#/components/schemas/Vehicle" } },
           "subscriptions": { "type": "array", "items": { "$ref": "#/components/schemas/Subscription" } },
           "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Session" } },
+          "activeSessions": { "$ref": "#/components/schemas/ActiveSessions" },
           "page": { "$ref": "#/components/schemas/Page" }
         }
       },

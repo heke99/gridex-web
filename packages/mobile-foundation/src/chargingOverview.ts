@@ -4,12 +4,29 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export const isChargingOverviewId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value)
 export const isChargingCursor = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(value)
 
+const activeChargingStatuses = ['pending','uncertain','charging','stopping'] as const
+const chargingSessionStatuses = [...activeChargingStatuses,'completed','failed']
+type ActiveChargingStatus = typeof activeChargingStatuses[number]
+
+export function isActiveChargingSession(status: unknown): status is ActiveChargingStatus {
+  return activeChargingStatuses.some(active => active === status)
+}
+
+type ActiveChargingSession = {
+  id: string
+  vehicleId: string
+  plate: string | null
+  status: ActiveChargingStatus
+  createdAt: string
+}
+
 export type ChargingOverview = {
   accounts: {id:string; kind:string; name:string}[]
   accountId: string
   vehicles: {id:string; plate:string; verified:boolean}[]
   subscriptions: {id:string; vehicleId:string; contract:string; billing:string; endsAt:string}[]
   sessions: {id:string; vehicleId:string; status:string; createdAt:string; energyWh:number|null}[]
+  activeSessions?: {items:ActiveChargingSession[]; hasMore:boolean}
   page: { hasMore:boolean; nextCursor:string|null }
 }
 
@@ -50,6 +67,23 @@ function parsePage(value: unknown): ChargingOverview['page'] {
   throw new Error('Invalid charging pagination')
 }
 
+function parseActiveSessions(value: unknown): NonNullable<ChargingOverview['activeSessions']> {
+  const active = record(value)
+  const hasMore = boolean(active.hasMore)
+  if (!Array.isArray(active.items) || active.items.length > 25 || (hasMore && active.items.length !== 25)) {
+    throw new Error('Invalid active charging collection')
+  }
+  const items = rows(active.items, row => {
+    if (!isActiveChargingSession(row.status)) throw new Error('Invalid active charging status')
+    return {
+      id:id(row.id), vehicleId:id(row.vehicleId), plate:row.plate === null ? null : string(row.plate),
+      status:row.status, createdAt:date(row.createdAt),
+    }
+  })
+  if (new Set(items.map(item => item.id)).size !== items.length) throw new Error('Duplicate active charging session')
+  return {items,hasMore}
+}
+
 export function parseChargingOverview(payload: unknown, requestedAccount?: string | null): ChargingOverview {
   const result = record(payload)
   const accounts = rows(result.accounts,row => ({id:id(row.id),kind:member(row.kind,['personal','business']),name:string(row.name)}))
@@ -64,9 +98,10 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
       id:id(row.id),vehicleId:id(row.vehicleId),contract:member(row.contract,['pending','active','ended']),billing:member(row.billing,['pending','paid','past_due','blocked']),endsAt:date(row.endsAt),
     })),
     sessions: rows(result.sessions,row => ({
-      id:id(row.id),vehicleId:id(row.vehicleId),status:member(row.status,['pending','uncertain','charging','stopping','completed','failed']),createdAt:date(row.createdAt),
+      id:id(row.id),vehicleId:id(row.vehicleId),status:member(row.status,chargingSessionStatuses),createdAt:date(row.createdAt),
       energyWh:typeof row.energyWh === 'number' && Number.isSafeInteger(row.energyWh) && row.energyWh >= 0 ? row.energyWh : null,
     })),
+    ...(result.activeSessions === undefined ? {} : {activeSessions:parseActiveSessions(result.activeSessions)}),
     page:parsePage(result.page),
   }
 }
@@ -122,7 +157,7 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     accountId: id(row.accountId),
     vehicleId: row.vehicleId === null && !session ? null : id(row.vehicleId),
     plate: row.plate === null ? null : string(row.plate),
-    status: member(row.status, session ? ['pending','uncertain','charging','stopping','completed','failed'] : chargingOrderStatuses),
+    status: member(row.status, session ? chargingSessionStatuses : chargingOrderStatuses),
     createdAt: date(row.createdAt),
     energyWh,
   }

@@ -9,7 +9,7 @@ import { createBrowserSites } from './fixtures/gridex-link-browser-https.mjs';
 import { cookieValue, fixtureSessionCookie, getPortalSession, withBrowserSession } from './fixtures/gridex-link-browser-session.mjs';
 
 const webCheckout = fileURLToPath(new URL('../', import.meta.url));
-const chargingRevision = '388b73b2cf4cc49e9351659db6d6f8146d383618';
+const chargingRevision = process.env.CHARGING_FIXTURE_REVISION ?? '29e3fcf3d5aaff44b008dcc89e431c4edbf6b766';
 const authOrigin = 'https://auth.fixture.invalid';
 const chargeOrigin = 'https://charging-api.fixture.invalid';
 const issuer = `${authOrigin}/auth/v1`;
@@ -30,7 +30,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function seedCustomer(stack, sessions, tokens, label, products, plate) {
+async function seedCustomer(stack, sessions, tokens, label, products, plate, active = false) {
   const { claim, token, account } = await stack.customer(label, { business: false, licensed: false });
   for (const product of products) await stack.pg.query(`INSERT INTO charging_subscription.product_access
     (account_id,product_key,status,version,approved_by,reason) VALUES ($1,$2,'active',1,$3,'Local browser fixture')`,
@@ -49,14 +49,19 @@ async function seedCustomer(stack, sessions, tokens, label, products, plate) {
     VALUES ($1,$2,$3,$4,'active','paid','2026-12-01','2027-01-01')`, [subscription, account, vehicle, order]);
   await stack.pg.query(`INSERT INTO charging_subscription.sessions
     (id,account_id,subscription_id,vehicle_id,evse_id,provider,status,created_at)
-    VALUES ($1,$2,$3,$4,'fixture','fixture','completed',$5)`, [chargingSession, account, subscription, vehicle, createdAt]);
+    VALUES ($1,$2,$3,$4,'fixture','fixture',$5,$6)`,
+  [chargingSession, account, subscription, vehicle, active ? 'charging' : 'completed', createdAt]);
+  if (active) await stack.pg.query(`INSERT INTO charging_subscription.sessions
+    (id,account_id,subscription_id,vehicle_id,evse_id,provider,status,created_at)
+    SELECT gen_random_uuid(),$1,$2,$3,'fixture','fixture','completed',$4::timestamptz+n*interval '1 minute'
+    FROM generate_series(1,26) n`, [account, subscription, vehicle, createdAt]);
 
   const user = { id: randomUUID(), email: 'same@example.test', email_confirmed_at: createdAt, is_anonymous: false };
   const webSession = randomUUID(), otherSession = randomUUID();
   for (const id of [webSession, otherSession]) sessions.set(id, { user, claims: { iss: issuer, sub: user.id, session_id: id } });
   tokens.set(token, { ...claim, sessionId: randomUUID(), issuedAt: Math.floor(Date.now() / 1000),
     assurance: 'aal1', email: user.email, emailVerified: true });
-  return { token, account, plate, order, subscription, chargingSession, webSession, otherSession };
+  return { token, account, plate, vehicle, order, subscription, chargingSession, active, webSession, otherSession };
 }
 
 async function webSessionCookie(context, origin, value) {
@@ -76,7 +81,8 @@ function browserRequest(page, path, session) {
 
 test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback use the isolated charging platform', { timeout: 45_000 }, async t => {
   const requestedCheckout = process.env.CHARGING_FIXTURE_CHECKOUT;
-  assert.ok(requestedCheckout, 'Set CHARGING_FIXTURE_CHECKOUT to the local charging subscription #127 checkout');
+  assert.ok(requestedCheckout, 'Set CHARGING_FIXTURE_CHECKOUT to the local charging subscription checkout');
+  assert.match(chargingRevision, /^[a-f0-9]{40}$/);
   const chargingCheckout = await realpath(requestedCheckout);
   assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: chargingCheckout, encoding: 'utf8' }).trim(), chargingRevision);
   const fromCharging = path => import(pathToFileURL(join(chargingCheckout, path)).href);
@@ -92,7 +98,7 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
   t.after(() => stack.close());
 
   const tokens = new Map(), sessions = new Map(), approvedCodes = new Map();
-  const chargingOnly = await seedCustomer(stack, sessions, tokens, 'charging only', ['charging_subscription'], 'SIM101');
+  const chargingOnly = await seedCustomer(stack, sessions, tokens, 'charging only', ['charging_subscription'], 'SIM101', true);
   const combined = await seedCustomer(stack, sessions, tokens, 'combined', ['charging_subscription', 'electricity_contract'], 'SIM202');
   const key = randomBytes(32);
   const auth = { verify(token) {
@@ -272,7 +278,17 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
     assert.equal(web.data.accountId, customer.account);
     assert.deepEqual(web.data.vehicles.map(row => row.plate), [customer.plate]);
     assert.deepEqual(web.data.subscriptions.map(row => row.id), [customer.subscription]);
-    assert.deepEqual(web.data.sessions.map(row => row.id), [customer.chargingSession]);
+    const activeItems = customer.active ? [{id:customer.chargingSession,vehicleId:customer.vehicle,plate:customer.plate,status:'charging',createdAt}] : [];
+    assert.deepEqual(web.data.activeSessions, {items:activeItems,hasMore:false});
+    if (customer.active) {
+      assert.equal(web.data.sessions.length, 25);
+      assert.ok(web.data.sessions.every(row => row.status === 'completed'));
+      assert.equal(web.data.page.hasMore, true);
+      const next = new URLSearchParams({account:customer.account,cursor:web.data.page.nextCursor});
+      const nextPage = await browserRequest(page, mobile + 'overview?' + next, customer.webSession);
+      assert.equal(nextPage.status, 200);
+      assert.deepEqual(nextPage.data.data.charging.activeSessions, web.data.activeSessions);
+    } else assert.deepEqual(web.data.sessions.map(row => row.id), [customer.chargingSession]);
     const appOverview = await browserRequest(page, mobile + 'overview', customer.webSession);
     assert.deepEqual(appOverview.data.data.charging, web.data);
     const webTrace = traceEvents.find(event => event.event === 'gridex_charging_upstream' && event.requestId === appOverview.requestId);

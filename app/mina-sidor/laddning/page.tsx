@@ -1,4 +1,4 @@
-import { chargingSessionLabels, chargingSubscriptionLabel } from '@/packages/mobile-foundation/src/chargingOverview'
+import { chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
@@ -66,6 +66,13 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
   }
 
   const plate = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]))
+  const activeSessions = overview.activeSessions
+  const activeIds = new Set(activeSessions?.items.map(session => session.id))
+  const history = activeSessions
+    ? overview.sessions.filter(session => !isActiveChargingSession(session.status) && !activeIds.has(session.id))
+    : overview.sessions
+  const historyEmpty = activeSessions && (options.cursor || overview.page.hasMore) ? 'Inga avslutade laddningar på den här sidan.'
+    : activeSessions && (activeSessions.items.length || overview.sessions.length) ? 'Inga avslutade laddningar ännu.' : 'Inga laddningar ännu.'
   const next = new URLSearchParams({account:overview.accountId})
   if (overview.page.nextCursor) next.set('cursor',overview.page.nextCursor)
   return (
@@ -93,14 +100,36 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
           </li>)}</ul> : <p>Inga abonnemang på kontot.</p>}
         </section>
       </div>
+      {activeSessions && activeSessions.items.length > 0 && <section>
+        <h2 className="mb-3 text-xl font-semibold">Aktuell laddning</h2>
+        <ul className="divide-y divide-white/10">{activeSessions.items.map(session => {
+          const sessionDate = date.format(new Date(session.createdAt))
+          return <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
+            <Link
+              href={`${path}/sessioner/${session.id}`}
+              prefetch={false}
+              aria-label={`Visa laddsession ${sessionDate}${session.plate ? ` för ${session.plate}` : ''}`}
+              className="underline"
+            >{sessionDate}</Link>
+            {session.plate && <span>{session.plate}</span>}
+            <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
+          </li>
+        })}</ul>
+        {activeSessions.hasMore && <p>Fler aktuella laddningar finns på kontot.</p>}
+        <form action={path} method="get">
+          <input type="hidden" name="account" value={overview.accountId} />
+          {options.cursor && <input type="hidden" name="cursor" value={options.cursor} />}
+          <button type="submit" className="min-h-11 underline">Uppdatera aktuell laddning</button>
+        </form>
+      </section>}
       <section>
         <h2 className="mb-3 text-xl font-semibold">Laddhistorik</h2>
-        {overview.sessions.length ? <ul className="divide-y divide-white/10">{overview.sessions.map(session => <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
+        {history.length ? <ul className="divide-y divide-white/10">{history.map(session => <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
           <Link href={`${path}/sessioner/${session.id}`} aria-label={`Visa laddsession ${date.format(new Date(session.createdAt))}`} className="underline">{date.format(new Date(session.createdAt))}</Link>
           {plate.has(session.vehicleId) && <span>{plate.get(session.vehicleId)}</span>}
           <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
           {session.energyWh !== null && <span>{energy.format(session.energyWh / 1000)} kWh</span>}
-        </li>)}</ul> : <p>Inga laddningar ännu.</p>}
+        </li>)}</ul> : <p>{historyEmpty}</p>}
         {overview.page.hasMore && <Link className="inline-flex min-h-11 items-center underline" href={path + '?' + next.toString()}>Visa äldre laddningar</Link>}
       </section>
       <Link

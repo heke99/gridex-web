@@ -178,6 +178,23 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     await reply(await detail('sessions'),200,'SessionDetailResponse');
   });
 
+  await t.test('shows an older active session independently of the selected history page', async () => {
+    const active = {id:foreignAccount,vehicleId:vehicle,plate:'TEST123',status:'charging',createdAt:'2026-11-30T09:00:00.000Z'};
+    const activeSessions = {items:[active],hasMore:false};
+    const query = '/overview?account='+account+'&cursor=previous_page';
+    signedResponse = url => {
+      assert.equal(url.search,'?account='+account+'&cursor=previous_page');
+      return Response.json({...overview,activeSessions:{...activeSessions,items:[{...active,providerSessionId:'fixture-private'}]}});
+    };
+    const body = await reply(await overviewRoute(mobileRequest(query)),200,'OverviewResponse');
+    assert.deepEqual(body.data.charging,{...overview,activeSessions});
+
+    for (const invalid of [{...activeSessions,items:[{...active,status:'completed'}]}, {...activeSessions,hasMore:true}]) {
+      signedResponse = () => Response.json({...overview,activeSessions:invalid});
+      assert.deepEqual(await reply(await overviewRoute(mobileRequest(query)),503,'Error'),{code:'charging_unavailable'});
+    }
+  });
+
   await t.test('joins server-issued trace IDs and drops client and malformed provider values', async () => {
     const traceRequest = () => mobileRequest('/orders?account='+account,{
       authorization:'Bearer '+token,'X-Gridex-App':installation,'X-Request-ID':untrustedRequestId,
