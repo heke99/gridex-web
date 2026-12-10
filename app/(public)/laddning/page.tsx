@@ -67,7 +67,15 @@ export default function ChargingPage() {
           <div><h3 className="mb-2 text-lg font-semibold">Publik laddning</h3><p className="leading-7 text-[var(--gx-text-muted)]">Stationer och kontakter behöver ingå i det avtalade partnernätverket. Kontrollera aktuell täckning och kompatibilitet före beställning.</p></div>
           <div><h3 className="mb-2 text-lg font-semibold">Smartladdning</h3><p className="leading-7 text-[var(--gx-text-muted)]">Planera när bilen behöver vara klar och hur mycket energi den behöver. <Link className="text-[var(--gx-accent)] underline underline-offset-4" href="/energiguide">Öppna Energiguiden</Link>.</p></div>
         </div>
-        <p className="mt-7 text-[var(--gx-text-muted)]">Har du redan ett laddabonnemang? <a className="text-[var(--gx-accent)] underline underline-offset-4" href="https://ladda.flexexa.com/">Logga in i laddportalen</a>.</p>
+        <div className="mt-7">
+          <h3 className="text-lg font-semibold">Har du redan ett laddabonnemang?</h3>
+          <div className="mt-1 flex flex-wrap gap-x-6 text-[var(--gx-accent)]">
+            {process.env.GRIDEX_CHARGING_LINK_ENABLED === 'true' && (
+              <Link className="inline-flex min-h-11 items-center underline underline-offset-4" href="/mina-sidor/laddning" prefetch={false}>Visa din laddning i Mina sidor</Link>
+            )}
+            <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://ladda.flexexa.com/">Logga in i laddportalen</a>
+          </div>
+        </div>
       </section>
     </div>
   )

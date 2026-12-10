@@ -10,11 +10,15 @@ Priser, moms, köpstatus och villkorsversion hämtas från [partnerkatalogen](ht
 | --- | --- | --- |
 | `/ladda`, `/elbilsabonnemang` | `/laddning` | Verifiera Gridex-sidan i avsedd webbmiljö inklusive katalog och portal. |
 | `/partner/gridex` | `/laddning` | Verifiera kampanjparametrar och källmätning per länk. |
-| `/energy-wizard` | `/energiguide` | Flytta själva kartläggningen. Gridex-sidan länkar tills vidare till den befintliga guiden. |
+| `/energy-wizard` | `/energiguide` | Verifiera den flyttade kartläggningen i avsedd webbmiljö och dokumentera eventuell kampanjhantering. |
 | `/energi`, `/energioptimering`, `/energy-wizard/planering` | Innehållsinventering pågår | Matcha publikt innehåll och bevara skyddade planeringsresor. |
 | `/kontakt`, övriga `/partner/*`, `/utvecklare` | `/foretag/flottladdning` för flottkontakt. Övriga destinationer återstår. | Kontrollera kontaktväg och inventera varje partner- och utvecklarlänk. |
 | `/app`, `/app/konto/*` | Befintlig origin används under övergången. | Prova redan installerad PWA, offlinevy och skyddade vägar. |
 | `/cookies`, `/integritet`, `/villkor`, `/elbilsabonnemang/integritet` | Dokument från respektive ansvarigt bolag. | Verifiera policy och utställare per rutt. |
+
+## Energiguiden
+
+Den publika kartläggningen från [Flexexa PR #89](https://github.com/heke99/flexexa/pull/89), version `flexexa-energy-profile-2026-11-12-v1`, körs på `/energiguide`. Guiden använder samma profilfält och rekommendationsregler. Rekommendationslänkarna går till motsvarande publika Gridex-sidor. Svaren bearbetas i webbläsaren och sammanfattningen kan laddas ned som JSON. Skyddad energiplanering ligger på befintlig kundväg.
 
 ## Portalens länkar
 
