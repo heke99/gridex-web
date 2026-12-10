@@ -356,11 +356,14 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
   await t.test('preserves fleet capabilities when available and legacy fields when absent', async () => {
     const fleetOverview = {
       ...overview,
-      accounts:[{...overview.accounts[0],kind:'business',canReadRoamingCostPeriods:true}],
+      accounts:[{...overview.accounts[0],kind:'business',canReadRoamingCostPeriods:true,canManageFleetVehicles:true}],
       vehiclesHasMore:true,
     };
     signedResponse = () => Response.json(fleetOverview);
     assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,fleetOverview);
+    const billing = {...fleetOverview,accounts:[{...fleetOverview.accounts[0],canManageFleetVehicles:false}]};
+    signedResponse = () => Response.json(billing);
+    assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,billing);
     signedResponse = () => Response.json(overview);
     assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,overview);
   });

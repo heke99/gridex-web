@@ -16,7 +16,8 @@
       "codex/gridex-web-charging-fleet-read": false,
       "codex/gridex-web-charging-cost-breakdown": false,
       "codex/gridex-web-charging-order-agreement": false,
-      "codex/gridex-web-charging-contract-lifecycle": false
+      "codex/gridex-web-charging-contract-lifecycle": false,
+      "codex/gridex-web-charging-fleet-management": false
     }
   },
   "crons": [

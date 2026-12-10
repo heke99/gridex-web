@@ -60,7 +60,7 @@ export function chargingWithdrawalLabel(status: ChargingWithdrawal['status']) {
 }
 
 export type ChargingOverview = {
-  accounts: {id:string; kind:string; name:string; canReadRoamingCostPeriods?:boolean}[]
+  accounts: {id:string; kind:string; name:string; canReadRoamingCostPeriods?:boolean; canManageFleetVehicles?:boolean}[]
   accountId: string
   vehicles: ChargingVehicle[]
   vehiclesHasMore?: boolean
@@ -232,6 +232,7 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
   const accounts = rows(result.accounts,row => ({
     id:id(row.id),kind:member(row.kind,['personal','business']),name:string(row.name),
     ...(row.canReadRoamingCostPeriods === undefined ? {} : {canReadRoamingCostPeriods:boolean(row.canReadRoamingCostPeriods)}),
+    ...(row.canManageFleetVehicles === undefined ? {} : {canManageFleetVehicles:boolean(row.canManageFleetVehicles)}),
   }))
   const accountId = id(result.accountId)
   if (!accounts.some(account => account.id === accountId) || (requestedAccount && requestedAccount !== accountId)) {
