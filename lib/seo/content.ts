@@ -1625,6 +1625,7 @@ export const canonicalPublicRoutes = [
   '/laddning',
   '/energiguide',
   '/foretag/flottladdning',
+  '/utvecklare',
   '/elavtal',
   ...moneyRoutePaths,
   ...elprisRoutePaths,

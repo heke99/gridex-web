@@ -6,7 +6,7 @@ Priser, moms, köpstatus och villkorsversion hämtas från partnerkatalogen. Lad
 
 ## Publika informationssidor
 
-Gamla vägar i tabellen hör till Flexexas webbvärd. Flexexas sitemap annonserar `flexexa.com`. Testa både apex och `www.flexexa.com` när trafik ska flyttas. Gridex sitemap innehåller `/laddning`, `/energiguide` och `/foretag/flottladdning`. [Flexexas sitemap](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/sitemap.ts) · [Gridex Webs ruttlista](https://github.com/heke99/gridex-web/blob/28e887255d898ad70e86780dc11a9918f923b510/lib/seo/content.ts#L1625)
+Gamla vägar i tabellen hör till Flexexas webbvärd. Flexexas sitemap annonserar `flexexa.com`. Testa både apex och `www.flexexa.com` när trafik ska flyttas. Gridex sitemap innehåller `/laddning`, `/energiguide`, `/foretag/flottladdning` och `/utvecklare`. [Flexexas sitemap](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/sitemap.ts) · [Gridex Webs ruttlista](../../lib/seo/content.ts)
 
 | Gammal väg | Motsvarighet och krav före omdirigering |
 | --- | --- |
@@ -28,7 +28,7 @@ Källor till erbjudanden, guidealias, företagsinformation och juridik finns i r
 | Gammal väg | Motsvarighet och krav före omdirigering |
 | --- | --- |
 | `/partner/gridex` | Gridex Webs motsvarande kampanjsida återanvänder erbjudandena från `/laddning`. Energiguiden och befintliga beställningar öppnas på sina kända Flexexa-adresser med `partner=gridex`. Okända kampanjkoder ger 404. Läs tillbaka målsidan och båda fortsättningsvägarna i avsedd miljö före omdirigering från den gamla värden. |
-| `/utvecklare`, `/utvecklare#planering` | Behåll erbjudandekatalogens dokumentation, OpenAPI och den separata vägen till godkänd företagsåtkomst. En Gridex-destination för den dokumentationen återstår. |
+| `/utvecklare`, `/utvecklare#planering` | Gridex Webs `/utvecklare` behåller `#planering`, katalogens läsdokumentation och länkar till båda publicerade OpenAPI-filerna på `www.flexexa.com`. Företagsåtkomst begärs fortsatt via `https://flexexa.com/app/produkter`. Läs tillbaka kanonisk adress, djuplänken till `#planering`, publicerade dokument och behörig produktväg i avsedd miljö före omdirigering från den gamla värden. |
 | `GET /api/v1/partners/gridex/offers`, `/openapi/partner-offers-v1.json` | Behåll API-värd, CORS, felstatus och kontraktsversion. Gridex Web hämtar katalogen från `https://www.flexexa.com`. Publicerade köplänkar och villkors-PDF får använda de exakta HTTPS-ursprungen `ladda.flexexa.com` och `ladda.gridex.se` med sina fasta vägar. Ett erbjudande kan länka till köp på den nya värden och sin publicerade villkorsversion på den gamla. Inloggning och befintliga ordersökvägar använder fortsatt den kvalificerade gamla värden till separat portalverifiering. |
 | `/openapi/energy-planner-v1.json`, `POST /api/v1/energy-wizard/assess`, `POST /api/v1/energy-wizard/plan`, `GET /api/v1/energy-wizard/prices` | Behåll dokumentationen och de tre publika 403-svaren medan behörig planering hanteras av sitt befintliga API. |
 | `GET/POST /api/applications` | Särskild ansökningsväg för tidigare intresseflöde, med egen åtkomst och svarsmodell. Hantera eventuella kvarvarande konsumenter och historik separat från sidomdirigeringarna. |
@@ -61,5 +61,7 @@ Kontaktlänken för täckning och kompatibilitet på `/laddning` verifierades i 
 Energiguidens och ladddemons länkar på `/laddning` verifierades i Chromium mot ett lokalt produktionsbygge vid 320, 390 och 1 440 px. Båda var synliga och hade rätt adresser och tangentbordsfokus. [Flexexas ladddemoingång](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/ladda/page.tsx#L41)
 
 `/energiguide` provades i Chromium mot ett lokalt produktionsbygge vid 320, 390 och 1 440 px. Fyra steg, tangentbordsfokus, utkast, validering och JSON-export fungerade. Guidens normaliserade profil, rekommendationer och saknade underlag överensstämde med Flexexa för 1 000 profiler. Skyddad energiplanering använder sin befintliga kundväg.
+
+`/utvecklare` provades i Chromium mot ett lokalt produktionsbygge vid 320, 390 och 1 440 px. `#planering` fungerade vid direktbesök och med tangentbord. Länkarna till katalogen, de båda OpenAPI-filerna och Flexexas produktväg verifierades med isolerade svar. Företagsåtkomst återstår att verifiera i avsedd miljö. [Erbjudandekontrakt](https://www.flexexa.com/openapi/partner-offers-v1.json) · [Planeringskontrakt](https://www.flexexa.com/openapi/energy-planner-v1.json)
 
 Publicera varje verifierad informationssida före omdirigeringsprovet. Kontrollera status, slutadress, kanonisk URL, viktiga ankare, kampanjlänkar och återgång. Kvalificera installerad PWA och transaktionslänkar var för sig före trafikändringar på respektive värd.
