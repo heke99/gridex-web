@@ -3,7 +3,7 @@ import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
-import { ChargingServiceError, chargingHttpsOrigin, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
+import { ChargingServiceError, chargingAccountHref, chargingHttpsOrigin, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
 import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 const path = '/mina-sidor/laddning'
@@ -43,22 +43,28 @@ function LinkForm({returning}: {returning?:boolean}) {
 }
 
 async function ChargingContent({searchParams}: {searchParams: Record<string,string|string[]|undefined>}) {
-  const subject = await getPortalSession().then(({user}) => user.email_confirmed_at && !user.is_anonymous ? user.id : null).catch(error => {
-    if (error instanceof CustomerPortalAccessError) redirect('/login?' + new URLSearchParams({next:path}))
-    return null
-  })
-  if (!subject) return <p role="status">Inloggningen kan inte verifieras just nu. <Link className="underline" href={path}>Försök igen</Link>.</p>
-  if (!chargingLinkEnabled()) {
-    return <p>Du kan se din bil, ditt abonnemang och din laddhistorik i <a className="underline" href={portal}>laddportalen</a>.</p>
-  }
-
   const query = new URLSearchParams()
   for (const [key,value] of Object.entries(searchParams)) {
     if (key === 'feedback' || value === undefined) continue
     for (const entry of Array.isArray(value) ? value : [value]) query.append(key,entry)
   }
   const options = chargingOptions(query)
-  if (!options) return <p role="status">Kontot eller sidan kunde inte hämtas. <Link className="underline" href={path}>Visa Laddning</Link>.</p>
+  const current = options ? chargingAccountHref(path,options) : path
+  const subject = await getPortalSession().then(({user}) => user.email_confirmed_at && !user.is_anonymous ? user.id : null).catch(error => {
+    if (error instanceof CustomerPortalAccessError) redirect('/login?' + new URLSearchParams({next:current}))
+    return null
+  })
+  if (!subject) return <p role="status">Inloggningen kan inte verifieras just nu. <Link className="underline" href={current} prefetch={false}>Försök igen</Link>.</p>
+  if (!chargingLinkEnabled()) {
+    return <p>Du kan se din bil, ditt abonnemang och din laddhistorik i <a className="underline" href={portal}>laddportalen</a>.</p>
+  }
+
+  if (!options) {
+    query.delete('cursor')
+    const firstPage = chargingOptions(query)
+    const href = firstPage ? chargingAccountHref(path,firstPage) : path
+    return <p role="status">Kontot eller sidan kunde inte hämtas. <Link className="underline" href={href} prefetch={false}>Visa Laddning</Link>.</p>
+  }
 
   const overview = await loadChargingOverview(subject,options).catch(error =>
     error instanceof ChargingServiceError ? error : null)
@@ -67,13 +73,17 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
   }
   if (overview instanceof ChargingServiceError && overview.status === 403) {
     return <div className="space-y-3"><p role="status">Du har inte åtkomst till det här laddkontot.</p>
-      {options.account ? <Link className="underline" href={path}>Visa mitt laddkonto</Link> : <><LinkForm returning /><RemoveLinkForm /></>}
-      <p><Link className="underline" href="/kundservice">Kontakta kundservice</Link></p>
+      {options.account ? <Link className="underline" href={path} prefetch={false}>Visa mitt laddkonto</Link> : <><LinkForm returning /><RemoveLinkForm /></>}
+      <p><a className="underline" href="mailto:info@flexexa.com">Kontakta laddsupporten</a></p>
     </div>
+  }
+  if (overview instanceof ChargingServiceError && overview.code === 'charging_cursor_invalid' && options.cursor) {
+    const firstPage = chargingAccountHref(path,{account:options.account,cursor:null})
+    return <p role="status">Den här sidan med laddhistorik kan inte öppnas. <Link className="underline" href={firstPage} prefetch={false}>Visa de senaste laddningarna</Link>.</p>
   }
 
   if (!overview || overview instanceof ChargingServiceError) {
-    return <p role="status">Laddningen kan inte hämtas just nu. <Link className="underline" href={path}>Försök igen</Link>.</p>
+    return <p role="status">Laddningen kan inte hämtas just nu. <Link className="underline" href={current} prefetch={false}>Försök igen</Link>.</p>
   }
 
   const plate = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]))

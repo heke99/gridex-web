@@ -90,7 +90,7 @@ export async function callChargingService(subject: string, op: Operation, target
     const upstreamId = response.headers.get('x-request-id')
     if (upstreamId && traceIdentifier.test(upstreamId)) chargingRequestId = upstreamId
     if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
-    if (response.status === 400 && ([chargingOrdersPath,chargingVehiclesPath].some(path => target.startsWith(path + '?')) ||
+    if (response.status === 400 && ([chargingOverviewPath,chargingOrdersPath,chargingVehiclesPath].some(path => target.startsWith(path + '?')) ||
       (target.startsWith(chargingFleetCostsPath + '/') && target.includes('/vehicle-totals?')))) {
       const body = await response.json().catch(() => null)
       if (body?.error === 'INVALID_CURSOR') throw new ChargingServiceError(400, 'charging_cursor_invalid')
@@ -120,12 +120,15 @@ export function chargingOptions(query: URLSearchParams) {
   return {account:query.get('account')?.toLowerCase() ?? null,cursor:query.get('cursor')}
 }
 
-export async function loadChargingOverview(subject: string, options: NonNullable<ReturnType<typeof chargingOptions>>, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>): Promise<ChargingOverview> {
+export function chargingAccountHref(path: string, options: NonNullable<ReturnType<typeof chargingOptions>>) {
   const query = new URLSearchParams()
   if (options.account) query.set('account',options.account)
   if (options.cursor) query.set('cursor',options.cursor)
-  const target = chargingOverviewPath + (query.size > 0 ? '?' + query.toString() : '')
-  const payload = await callChargingService(subject,'charging.read',target,undefined,signal,requestId)
+  return query.size ? `${path}?${query}` : path
+}
+
+export async function loadChargingOverview(subject: string, options: NonNullable<ReturnType<typeof chargingOptions>>, signal?: AbortSignal, requestId?: ReturnType<typeof randomUUID>): Promise<ChargingOverview> {
+  const payload = await callChargingService(subject,'charging.read',chargingAccountHref(chargingOverviewPath,options),undefined,signal,requestId)
   try {
     return parseChargingOverview(payload,options.account)
   } catch {
