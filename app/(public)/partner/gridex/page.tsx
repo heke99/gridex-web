@@ -19,7 +19,7 @@ export default function ChargingPartnerPage() {
         <Suspense fallback={<p role="status">Hämtar aktuella priser och villkor …</p>}>
           <ChargingOffers>
             <div className="mt-7 flex flex-wrap gap-x-6 text-[var(--gx-accent)]">
-              <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://flexexa.com/energy-wizard?partner=gridex" referrerPolicy="no-referrer">Kartlägg ditt hem</a>
+              <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="/energiguide?partner=gridex" referrerPolicy="no-referrer">Kartlägg ditt hem</a>
               <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://ladda.flexexa.com/bestallningar?partner=gridex" referrerPolicy="no-referrer">Fortsätt en befintlig beställning</a>
             </div>
           </ChargingOffers>

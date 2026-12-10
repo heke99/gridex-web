@@ -42,7 +42,7 @@ export default function ChargingDeveloperPage() {
           <p className={paragraphStyle}>Öppna katalogens <code>landing_url</code> eller <code>energy_wizard_url</code> i webbläsaren. Kampanjkoden anger källa. Kundportalen verifierar konto, rabattgrundande elleverans och avtal. Håll personuppgifter, profiler och autentiseringstoken utanför länkarna.</p>
           <div className="flex flex-wrap gap-x-6">
             <a className={linkStyle} href="/partner/gridex">Prova kundresan</a>
-            <a className={linkStyle} href="https://flexexa.com/energy-wizard?partner=gridex" referrerPolicy="no-referrer">Öppna Energiguiden</a>
+            <a className={linkStyle} href="/energiguide?partner=gridex" referrerPolicy="no-referrer">Öppna Energiguiden</a>
           </div>
         </section>
 
