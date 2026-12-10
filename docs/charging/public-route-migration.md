@@ -16,7 +16,7 @@ Gamla vägar i tabellen hör till Flexexas webbvärd. Flexexas sitemap annonsera
 | `/energy-wizard`, `/energioptimering` | `/energiguide` har kartläggning, lokalt utkast och JSON-export. Den gamla `/energioptimering` visar samma guide som `/energy-wizard`. Kvalificera vanliga länkar först. Bevara både företagsvägen vidare och kampanjhänvisningen för partnerlänkar. Utkast är bundna till respektive webbvärd. |
 | `/energi` | `/foretag/flottladdning` täcker flottkontakt, planering för fastigheter och frågor om smartladdning för partner. Sidan länkar till den befintliga företagsinformationen om behörig planering. Verifiera informationssidan och de ämnesspecifika kontaktvägarna i avsedd miljö före omdirigering. |
 | `/energy-wizard/planering` | `/foretag/flottladdning` länkar till den befintliga informationssidan på `https://flexexa.com/energy-wizard/planering`. Därifrån kan företag begära åtkomst via `/app/produkter`. Verifiera den kundvägen och godkänd produktåtkomst före en separat migrering. |
-| `/kontakt`, `/kontakt?intresse=partner`, `/kontakt?intresse=energi` | `/foretag/flottladdning` har en mejllänk för flottkontakt. Den gamla mejlvägen täcker även laddabonnemang, partnerskap och smart energistyrning. Behåll dessa ämnesvägar tills deras destinationer är verifierade. |
+| `/kontakt`, `/kontakt?intresse=partner`, `/kontakt?intresse=energi` | `/laddning` länkar till `info@flexexa.com` för frågor om täckning och kompatibilitet. `/foretag/flottladdning` har en mejllänk för flottkontakt. Behåll de befintliga kontaktvägarna hos Flexexa tills deras ämnesspecifika destinationer är verifierade. |
 | `/integritet`, `/elbilsabonnemang/integritet` | Flexexas webbpolicy respektive Trafexa Nordic AB:s information om tidigare intresseanmälningar. Ge båda dokumenten en verifierad adress och bevara historisk åtkomst. |
 | `/cookies`, `/villkor` | Flexexas webblagring och webbplatsvillkor. Bevara dokumenten för den webbplats och appförhandsvisning de gäller. Gridex Web har egna dokument för sin webbplats och sina elavtal. |
 | `/sitemap.xml`, `/robots.txt` | Behåll åtkomst per värd och uppdatera efter de enskilda ruttbytena. Flexexas robotsregler omfattar `/app`, `/admin` och `/partner`. |
@@ -53,6 +53,8 @@ Flexexas kontoingångar väljer fasta portaladresser. Laddportalen äger transak
 ## Verifierade Gridex Web-mål
 
 `/laddning` provades lokalt vid 320, 390, 1 024 och 1 440 px. Laddningssidan visade katalogens publika priser och stängda köp. Länken till `/mina-sidor/laddning` exponeras med `GRIDEX_CHARGING_LINK_ENABLED=true`. Aktivera den med den separata kontolänkningsleveransen.
+
+Kontaktlänken för täckning och kompatibilitet på `/laddning` verifierades i Chromium mot ett lokalt produktionsbygge vid 320, 390, 1 024 och 1 440 px. Rätt mejladress och tangentbordsfokus verifierades både med stängda köp och när testkatalogen svarade med HTTP 503. [Flexexas stöd före beställning](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/elbilsabonnemang/page.tsx#L22)
 
 `/foretag/flottladdning` provades i Chromium mot ett lokalt produktionsbygge vid 320, 390, 1 024 och 1 440 px. Informationen för fastigheter och företag fanns i HTML-svaret. Kanonisk adress, mejllänk, adressen till planeringsinformationen och tangentbordsordningen verifierades. [Flexexas uppgifter om företagsåtkomst](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/energy-wizard/planering/page.tsx#L8)
 
