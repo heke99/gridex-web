@@ -42,6 +42,25 @@ function LinkForm({returning}: {returning?:boolean}) {
   )
 }
 
+function ChargingSessionLink({id, createdAt, plate, prefetch}: {
+  id: string
+  createdAt: string
+  plate?: string | null
+  prefetch?: false
+}) {
+  const dateTime = formatCustomerDateTime(createdAt)
+  return (
+    <Link
+      href={`${path}/sessioner/${id}`}
+      prefetch={prefetch}
+      aria-label={`Visa laddsession ${dateTime}${plate ? ` för ${plate}` : ''}`}
+      className="underline"
+    >
+      <time dateTime={createdAt}>{dateTime}</time>
+    </Link>
+  )
+}
+
 async function ChargingContent({searchParams}: {searchParams: Record<string,string|string[]|undefined>}) {
   const subject = await getPortalSession().then(({user}) => user.email_confirmed_at && !user.is_anonymous ? user.id : null).catch(error => {
     if (error instanceof CustomerPortalAccessError) redirect('/login?' + new URLSearchParams({next:path}))
@@ -160,19 +179,13 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
       </div>
       {activeSessions && activeSessions.items.length > 0 && <section>
         <h2 className="mb-3 text-xl font-semibold">Aktuell laddning</h2>
-        <ul className="divide-y divide-white/10">{activeSessions.items.map(session => {
-          const sessionDate = date.format(new Date(session.createdAt))
-          return <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
-            <Link
-              href={`${path}/sessioner/${session.id}`}
-              prefetch={false}
-              aria-label={`Visa laddsession ${sessionDate}${session.plate ? ` för ${session.plate}` : ''}`}
-              className="underline"
-            >{sessionDate}</Link>
+        <ul className="divide-y divide-white/10">{activeSessions.items.map(session => (
+          <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
+            <ChargingSessionLink id={session.id} createdAt={session.createdAt} plate={session.plate} prefetch={false} />
             {session.plate && <span>{session.plate}</span>}
             <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
           </li>
-        })}</ul>
+        ))}</ul>
         {activeSessions.hasMore && <p>Fler aktuella laddningar finns på kontot.</p>}
         <form action={path} method="get">
           <input type="hidden" name="account" value={overview.accountId} />
@@ -183,7 +196,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
       <section>
         <h2 className="mb-3 text-xl font-semibold">Laddhistorik</h2>
         {history.length ? <ul className="divide-y divide-white/10">{history.map(session => <li key={session.id} className="flex flex-wrap gap-x-3 py-3">
-          <Link href={`${path}/sessioner/${session.id}`} aria-label={`Visa laddsession ${date.format(new Date(session.createdAt))}`} className="underline">{date.format(new Date(session.createdAt))}</Link>
+          <ChargingSessionLink id={session.id} createdAt={session.createdAt} plate={plate.get(session.vehicleId)} />
           {plate.has(session.vehicleId) && <span>{plate.get(session.vehicleId)}</span>}
           <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
           {session.energyWh !== null && <span>{energy.format(session.energyWh / 1000)} kWh</span>}
