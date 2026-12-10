@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gridex kundapp – Laddning",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
   },
   "security": [{ "gridexSession": [] }],
@@ -216,7 +216,7 @@
       },
       "Account": {
         "type": "object", "required": ["id", "kind", "name"], "additionalProperties": false,
-        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "kind": { "enum": ["personal", "business"] }, "name": { "$ref": "#/components/schemas/Label" }, "canReadRoamingCostPeriods": { "type": "boolean", "description": "Indicates current eligibility for sealed business cost periods." } }
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "kind": { "enum": ["personal", "business"] }, "name": { "$ref": "#/components/schemas/Label" }, "canReadRoamingCostPeriods": { "type": "boolean", "description": "Indicates current eligibility for sealed business cost periods." }, "canManageFleetVehicles": { "type": "boolean", "description": "Indicates current ownership of an eligible business charging account. The charging portal verifies access again before vehicle registration." } }
       },
       "Vehicle": {
         "type": "object", "required": ["id", "plate", "verified"], "additionalProperties": false,

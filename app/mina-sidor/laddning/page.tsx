@@ -3,7 +3,7 @@ import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
-import { ChargingServiceError, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
+import { ChargingServiceError, chargingHttpsOrigin, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
 import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 const path = '/mina-sidor/laddning'
@@ -13,6 +13,16 @@ const energy = new Intl.NumberFormat('sv-SE',{maximumFractionDigits:2})
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title:'Laddning – Mina sidor',robots:{index:false,follow:false} }
+
+function fleetRegistrationUrl(account: string) {
+  try {
+    const url = new URL('/bilar', chargingHttpsOrigin(process.env.GRIDEX_CHARGING_PORTAL_ORIGIN))
+    url.searchParams.set('account', account)
+    return url.href
+  } catch {
+    return null
+  }
+}
 
 function RemoveLinkForm() {
   return (
@@ -78,6 +88,9 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
   const accountQuery = next.toString()
   if (overview.page.nextCursor) next.set('cursor',overview.page.nextCursor)
   const selectedAccount = overview.accounts.find(account => account.id === overview.accountId)
+  const registrationUrl = selectedAccount?.kind === 'business' && selectedAccount.canManageFleetVehicles
+    ? fleetRegistrationUrl(selectedAccount.id)
+    : null
   return (
     <div className="space-y-7">
       {overview.accounts.length > 1 && <form method="get" className="flex flex-wrap items-end gap-3">
@@ -95,10 +108,16 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
           {overview.vehicles.length ? <ul className="space-y-2">{overview.vehicles.map(vehicle => <li key={vehicle.id}>
             {vehicle.plate} <span className="text-sm text-[var(--gx-text-muted)]">· {vehicle.verified ? 'Verifierad' : 'Väntar på verifiering'}</span>
           </li>)}</ul> : <p>Inga bilar på kontot.</p>}
-          {overview.vehiclesHasMore && <Link
-            href={`${path}/bilar?${accountQuery}`} prefetch={false}
-            className="mt-2 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
-          >Visa alla bilar</Link>}
+          {(overview.vehiclesHasMore || registrationUrl) && <div className="mt-2 flex flex-wrap gap-x-4">
+            {overview.vehiclesHasMore && <Link
+              href={`${path}/bilar?${accountQuery}`} prefetch={false}
+              className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+            >Visa alla bilar</Link>}
+            {registrationUrl && <a
+              href={registrationUrl} referrerPolicy="no-referrer"
+              className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+            >Registrera företagsfordon</a>}
+          </div>}
         </section>
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Abonnemang</h2>
