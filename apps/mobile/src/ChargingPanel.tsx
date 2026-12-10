@@ -4,7 +4,7 @@ import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand'
 import { chargingSessionLabels, chargingSubscriptionLabel, type ChargingOverview } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
-import { customerEndpoint } from './customerEndpoint';
+import { chargingWebUrl } from './customerEndpoint';
 
 export type ChargingReadError = 'link' | 'denied' | 'unavailable';
 export type ChargingRead = (query: {account?:string; cursor?:string}, signal:AbortSignal) =>
@@ -36,8 +36,7 @@ export function ChargingPanel({theme,read,openSession}: {
   const openWeb = async () => {
     setWebError(false);
     try {
-      const url = new URL('/mina-sidor/laddning',customerEndpoint(customerWebOrigin,'contracts'));
-      await Linking.openURL(url.href);
+      await Linking.openURL(chargingWebUrl(customerWebOrigin));
     } catch { setWebError(true); }
   };
   if (result?.key !== key) return <ActivityIndicator accessibilityLabel="Hämtar laddningen" color={theme.accent} />;

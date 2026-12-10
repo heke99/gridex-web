@@ -9,13 +9,13 @@ import { customerApi, customerWebOrigin } from './src/accountClient';
 import { CustomerAccess } from './src/CustomerAccess';
 import type { PriceArea } from './src/marketPriceData';
 import { useMobileConfig } from './src/useMobileConfig';
-import { customerEndpoint } from './src/customerEndpoint';
+import { chargingWebUrl, customerEndpoint } from './src/customerEndpoint';
 import { MobileUpdateNotice } from './src/MobileUpdateNotice';
 import { PushSettings } from './src/PushSettings';
 import { pushConfigured, updateGridexPush, usePushInbox } from './src/gridexPush';
 import { useCustomerAppLinks } from './src/useCustomerAppLinks';
 import { useGridexOta } from './src/useGridexOta';
-import { chargingAppLinkOrigin, customerAppLinkOrigin, customerAppWebPath, isChargingAppTarget } from '../../packages/mobile-foundation/src/customerAppLink';
+import { chargingAppLinkOrigin, customerAppLinkOrigin, isChargingAppTarget } from '../../packages/mobile-foundation/src/customerAppLink';
 
 const appLinkOrigin = customerAppLinkOrigin(process.env.EXPO_PUBLIC_APP_LINK_ORIGIN);
 const chargingOrigin = chargingAppLinkOrigin(process.env.EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN, appLinkOrigin);
@@ -44,7 +44,7 @@ export default function App() {
     <Pressable accessibilityRole="link" style={{minHeight:48,justifyContent:'center'}} onPress={async () => {
       setFallbackError(false);
       try {
-        await Linking.openURL(new URL(customerAppWebPath(chargingTarget), webOrigin).href);
+        await Linking.openURL(chargingWebUrl(webOrigin, chargingTarget));
         if (pendingLink) appLinks.resolve(pendingLink.sequence);
       } catch { setFallbackError(true); }
     }}><Text style={{color:theme.accent}}>Öppna Laddning på webben</Text></Pressable>
