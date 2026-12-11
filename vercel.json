@@ -25,7 +25,8 @@
       "codex/gridex-web-charging-scoped-history-retry": false,
       "codex/gridex-web-charging-terms-evidence": false,
       "codex/gridex-web-charging-checkout-state": false,
-      "codex/gridex-web-charging-accessible-history": false
+      "codex/gridex-web-charging-accessible-history": false,
+      "codex/gridex-web-account-portal-host": false
     }
   },
   "crons": [
