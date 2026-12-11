@@ -1,8 +1,9 @@
+import { configuredPublicChargingPortalOrigin, publicChargingPortalOrigins } from './publicPortal.mjs'
+
 const catalogUrl = 'https://www.flexexa.com/api/v1/partners/gridex/offers'
-const portalOrigins = ['https://ladda.flexexa.com', 'https://ladda.gridex.se'] as const
 
 function isPublishedPortalUrl(value: unknown, path: string): value is string {
-  return portalOrigins.some(origin => value === origin + path)
+  return publicChargingPortalOrigins.some(origin => value === origin + path)
 }
 
 const offerDetails = [
@@ -65,7 +66,13 @@ export async function loadPublicChargingOffers() {
       redirect: 'error',
       signal: AbortSignal.timeout(2500),
     })
-    return response.ok ? parsePublicChargingOffers(await response.json()) : null
+    const catalog = response.ok ? parsePublicChargingOffers(await response.json()) : null
+    const origin = configuredPublicChargingPortalOrigin()
+    if (!catalog || !origin) return catalog
+    return { ...catalog, offers: catalog.offers.map(offer => {
+      const {pathname,search} = new URL(offer.destination)
+      return {...offer, destination:origin + pathname + search}
+    }) }
   } catch {
     return null
   }

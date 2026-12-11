@@ -2,6 +2,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
+import { publicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
 import ChargingOffers from './ChargingOffers'
 
 export const metadata: Metadata = {
@@ -65,7 +66,7 @@ export default function ChargingPage() {
             {process.env.GRIDEX_CHARGING_LINK_ENABLED === 'true' && (
               <Link className="inline-flex min-h-11 items-center underline underline-offset-4" href="/mina-sidor/laddning" prefetch={false}>Visa din laddning i Mina sidor</Link>
             )}
-            <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://ladda.flexexa.com/">Logga in i laddportalen</a>
+            <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={publicChargingPortalHref('signIn')}>Logga in i laddportalen</a>
           </div>
         </div>
       </section>
@@ -86,7 +87,7 @@ export default function ChargingPage() {
             <p className="mt-2 leading-7 text-[var(--gx-text-muted)]">Ersättning gäller verifierad laddenergi för bilen. Beräkningen följer ditt faktiska rörliga elhandelspris och ditt avtal. Se laddvillkoren för prisreferens och beräkning av eventuellt energitillägg.</p>
           </details>
         </div>
-        <a className="mt-3 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href="https://ladda.flexexa.com/bestallningar">Fortsätt en befintlig beställning</a>
+        <a className="mt-3 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href={publicChargingPortalHref('orders')}>Fortsätt en befintlig beställning</a>
       </section>
     </div>
   )

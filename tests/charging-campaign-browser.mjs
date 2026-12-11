@@ -3,9 +3,11 @@ import { chromium, expect } from '@playwright/test'
 
 const origin = new URL(process.argv[2] ?? 'http://127.0.0.1:3140')
 assert.ok(['localhost', '127.0.0.1'].includes(origin.hostname), 'use a local Gridex Web build')
+const portal = process.argv[3] ?? 'https://ladda.flexexa.com'
+assert.ok(['https://ladda.flexexa.com', 'https://ladda.gridex.se'].includes(portal), 'use an expected portal origin')
 const campaignPath = '/energiguide?partner=gridex'
-const existingOrders = 'https://ladda.flexexa.com/bestallningar?partner=gridex'
-const campaignOrder = 'https://ladda.flexexa.com/elbilsabonnemang/flexexa/orderoversikt?partner=gridex'
+const existingOrders = portal + '/bestallningar?partner=gridex'
+const campaignOrder = portal + '/elbilsabonnemang/flexexa/orderoversikt?partner=gridex'
 const campaignNotice = 'Länken visar vilken kampanj du kommer från. Rabatt kräver verifierad elleverans.'
 const draftKey = 'gridex.energy-guide.v1'
 
@@ -38,10 +40,16 @@ try {
     const continueButton = page.getByRole('button', { name: 'Fortsätt', exact: true })
     const resultButton = page.getByRole('button', { name: 'Visa mitt energiupplägg' })
 
+    await page.goto(new URL('/laddning', origin).href)
+    await expect(page.getByRole('link', { name: 'Logga in i laddportalen' })).toHaveAttribute('href', portal + '/')
+    await expect(page.getByRole('link', { name: 'Fortsätt en befintlig beställning' })).toHaveAttribute('href', portal + '/bestallningar')
     await page.goto(new URL('/utvecklare', origin).href)
     await expect(page.getByRole('link', { name: 'Öppna Energiguiden' })).toHaveAttribute('href', campaignPath)
     await page.goto(new URL('/partner/gridex', origin).href)
     await page.getByRole('button', { name: 'Avvisa', exact: true }).click()
+    if (process.env.CHARGING_CAMPAIGN_EXPECT_CATALOG_UNAVAILABLE === 'true') {
+      await expect(page.getByText('Aktuella priser och villkor kan inte hämtas just nu. Försök igen senare.')).toBeVisible()
+    }
     await expect(page.getByRole('link', { name: 'Fortsätt en befintlig beställning' })).toHaveAttribute('href', existingOrders)
     const guideLink = page.getByRole('link', { name: 'Kartlägg ditt hem' })
     await expect(guideLink).toHaveAttribute('href', campaignPath)
@@ -98,7 +106,7 @@ try {
       await expect(recommendation).toHaveAttribute('href', '/laddning')
       await expect(returnLink).toHaveCount(0)
     }
-    console.log(JSON.stringify({ width, campaign: true, noHorizontalOverflow: true, keyboardLinks: true, defaultAfterCampaign: true,
+    console.log(JSON.stringify({ width, portal, campaign: true, noHorizontalOverflow: true, keyboardLinks: true, defaultAfterCampaign: true,
       ambiguousRejected: 3, interceptedPortalRequests: intercepted.length, draftAndExportUnchanged: true }))
     await context.close()
   }

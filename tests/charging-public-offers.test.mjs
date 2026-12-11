@@ -1,12 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadPublicChargingOffers, parsePublicChargingOffers } from '../lib/charging/publicOffers.ts'
+import { publicChargingPortalHref } from '../lib/charging/publicPortal.mjs'
 
 const oldOrigin = 'https://ladda.flexexa.com'
 const newOrigin = 'https://ladda.gridex.se'
 const checkoutPath = '/elbilsabonnemang/flexexa/orderoversikt?partner=gridex'
 const termsVersion = 'privat-2026-11-13-v5'
 const termsPath = `/terms/${termsVersion}.pdf`
+
+function setPortalOrigin(t, value) {
+  const previous = process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN
+  process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN = value
+  t.after(() => {
+    if (previous === undefined) delete process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN
+    else process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN = previous
+  })
+}
 
 function publishedCatalog() {
   const conditions = {
@@ -95,4 +105,38 @@ test('catalogue fetch keeps the fixed endpoint and refuses redirects', async t =
     return Response.json(publishedCatalog())
   })
   assert.equal((await loadPublicChargingOffers())?.offers.length, 2)
+})
+
+test('ordinary portal links switch together and reject origins outside the migration', t => {
+  setPortalOrigin(t, `${newOrigin}/`)
+  assert.equal(publicChargingPortalHref('signIn'), newOrigin + '/')
+  assert.equal(publicChargingPortalHref('orders'), newOrigin + '/bestallningar')
+  assert.equal(publicChargingPortalHref('partnerOrders'), newOrigin + '/bestallningar?partner=gridex')
+  assert.equal(publicChargingPortalHref('partnerChargingOffer'), newOrigin + checkoutPath)
+
+  for (const invalid of ['http://ladda.gridex.se', newOrigin + '/auth/callback', newOrigin + '?return=1',
+    newOrigin + '#return', 'https://ladda.gridex.se:443', 'https://ladda.gridex.se.other.test',
+    'https://user@ladda.gridex.se', '']) {
+    process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN = invalid
+    assert.equal(publicChargingPortalHref('signIn'), oldOrigin + '/', invalid)
+  }
+})
+
+test('qualifying the portal changes catalog navigation and preserves price, purchase state and the PDF', async t => {
+  setPortalOrigin(t, newOrigin)
+  const catalog = publishedCatalog()
+  t.mock.method(globalThis, 'fetch', async () => Response.json(catalog))
+  const original = parsePublicChargingOffers(catalog)
+  const switched = await loadPublicChargingOffers()
+  assert.ok(original && switched)
+  assert.deepEqual(switched.offers, original.offers.map(offer => ({
+    ...offer, destination: offer.destination.replace(oldOrigin, newOrigin),
+  })))
+  assert.equal(switched.offers[0].termsUrl, oldOrigin + termsPath)
+
+  delete process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN
+  assert.deepEqual(await loadPublicChargingOffers(), original)
+  catalog.offers[0].url = 'https://ladda.gridex.se.other.test' + checkoutPath
+  process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN = newOrigin
+  assert.equal(await loadPublicChargingOffers(), null)
 })
