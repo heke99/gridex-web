@@ -326,6 +326,113 @@ test('home invoice SSR shows a PDF only from the verified signed account and per
   assert.doesNotMatch(revoked,/Öppna laddfakturan som PDF/);
 });
 
+test('initial invoice navigation and SSR verify the paid order, issuer and positive service period', async t => {
+  const renderToReadableStream = await chargingSsr(t);
+  const {default:OrderPage} = await import('../app/mina-sidor/laddning/[kind]/[reference]/page.tsx');
+  const {default:InvoicePage,metadata} = await import('../app/mina-sidor/laddning/[kind]/[reference]/faktura/page.tsx');
+  const account = randomUUID();
+  const order = randomUUID();
+  const sessionId = randomUUID();
+  const subject = randomUUID();
+  const key = randomBytes(32);
+  const environment = {
+    NEXT_PUBLIC_SUPABASE_URL: authOrigin,GRIDEX_CHARGING_LINK_ENABLED:'true',GRIDEX_CHARGING_API_ORIGIN:chargeOrigin,
+    GRIDEX_CHARGING_SERVICE_KEY:key.toString('base64url'),GRIDEX_CHARGING_SERVICE_KEY_ID:'fixture',
+  };
+  const previous = Object.fromEntries(Object.keys(environment).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,environment);
+  t.after(() => {
+    for (const [name,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  const sessions = new Map([
+    [sessionId,{user:{id:subject,email_confirmed_at:createdAt}}],
+    ['unverified',{user:{id:subject}}],
+  ]);
+  const orderPath = `/mina-sidor/laddning/ordrar/${order}`;
+  const invoicePath = `${orderPath}/faktura?account=${account}`;
+  const orderTarget = `/v1/gridex/charging/orders/${order}`;
+  const invoiceTarget = `${orderTarget}/invoice?account=${account}`;
+  const signedReads = [];
+  let upstream;
+  t.mock.method(globalThis,'fetch',async (input, options) => {
+    const url = new URL(input);
+    const signed = url.pathname + url.search;
+    assert.equal(url.origin,chargeOrigin);
+    assert.equal(options.cache,'no-store');
+    const [header,claimText,signature] = options.headers.authorization.slice('Bearer '.length).split('.');
+    assert.equal(createHmac('sha256',key).update(header+'.'+claimText).digest('base64url'),signature);
+    const claims = JSON.parse(Buffer.from(claimText,'base64url'));
+    assert.equal(claims.target,signed);
+    assert.equal(claims.sub,subject);
+    assert.equal(claims.op,'charging.read');
+    signedReads.push(signed);
+    return Response.json(upstream.payload,{status:upstream.status});
+  });
+  async function render(Page, {payload,status=200,kind='ordrar',accountQuery=account,session=sessionId} = {}) {
+    upstream = {payload,status};
+    const path = Page === OrderPage ? orderPath : invoicePath;
+    const request = new Request('https://web.fixture.invalid'+path,{
+      headers:session ? {cookie:fixtureSessionCookie+'='+session} : {},
+    });
+    return withBrowserSession(request,sessions,async () => {
+      const tree = await Page({params:Promise.resolve({kind,reference:order}),searchParams:Promise.resolve({account:accountQuery})});
+      const stream = await renderToReadableStream(tree);
+      await stream.allReady;
+      return new Response(stream).text();
+    });
+  }
+  const detail = {id:order,accountId:account,status:'paid',vehicleId:null,plate:null,createdAt};
+  assert.ok((await render(OrderPage,{payload:{...detail,initialInvoiceAvailable:true}})).includes(`href="${invoicePath}"`));
+  assert.deepEqual(signedReads,[orderTarget]);
+  assert.doesNotMatch(await render(OrderPage,{payload:detail}),/abonnemangets första faktura/i);
+  assert.doesNotMatch(await render(OrderPage,{payload:{...detail,status:'pending',initialInvoiceAvailable:true}}),/abonnemangets första faktura/i);
+  assert.match(await render(OrderPage,{payload:{...detail,status:'refunded',initialInvoiceAvailable:true}}),/Kontrollera abonnemangets första faktura/);
+
+  const pdfUrl = 'https://pay.stripe.com/invoice/acct_fixture/test_document/pdf?s=test';
+  const document = {accountId:account,orderId:order,issuer:'Trafexa Nordic AB',invoiceNumber:'TEST-START',status:'paid',pdfUrl,
+    periodStartsAt:'2026-12-10T20:53:34.000Z',periodEndsAt:'2027-01-10T20:53:34.000Z'};
+  const valid = await render(InvoicePage,{payload:document});
+  assert.equal(signedReads.at(-1),invoiceTarget);
+  assert.equal(metadata.referrer,'no-referrer');
+  assert.ok(valid.includes(`href="${pdfUrl}"`));
+  assert.match(valid,/referrerPolicy="no-referrer"/i);
+  assert.match(valid,/Trafexa Nordic AB/);
+  assert.match(valid,/TEST-START/);
+  assert.match(valid,/Tjänsteperiod/);
+  assert.ok(valid.includes(`dateTime="${document.periodStartsAt}"`));
+  assert.ok(valid.includes(`dateTime="${document.periodEndsAt}"`));
+  for (const patch of [
+    {accountId:randomUUID()}, {orderId:randomUUID()}, {issuer:'Annan Utställare AB'}, {status:'open'},
+    {periodEndsAt:document.periodStartsAt}, {periodEndsAt:'2026-11-10T20:53:34.000Z'},
+    {periodStartsAt:'2026-11-31T20:53:34.000Z'}, {periodEndsAt:'2027-01-10T21:53:34.000+01:00'},
+    {pdfUrl:'https://pay.stripe.com.evil.example/invoice/acct_fixture/test_document/pdf'},
+    {pdfUrl:'https://pay.stripe.com/invoice/acct_fixture/test_document'},
+  ]) {
+    const invalid = await render(InvoicePage,{payload:{...document,...patch}});
+    assert.match(invalid,/Laddfakturan kan inte hämtas just nu/);
+    assert.doesNotMatch(invalid,/TEST-START|Öppna laddfakturan som PDF|pay\.stripe\.com/);
+  }
+  for (const [status,error,message] of [
+    [404,'charging_invoice_unavailable',/Ingen verifierad laddfaktura/],
+    [403,'charging_access_denied',/Du har inte åtkomst/],
+    [409,'charging_link_required',/Koppla ditt laddkonto/],
+  ]) {
+    const unavailable = await render(InvoicePage,{payload:{error},status});
+    assert.match(unavailable,message);
+    assert.doesNotMatch(unavailable,/Öppna laddfakturan som PDF/);
+  }
+  const readsBeforeUnverified = signedReads.length;
+  await assert.rejects(render(InvoicePage,{payload:document,session:null}),error =>
+    error.digest?.includes('/login?'+new URLSearchParams({next:invoicePath})));
+  assert.doesNotMatch(await render(InvoicePage,{payload:document,session:'unverified'}),/Öppna laddfakturan som PDF/);
+  await assert.rejects(render(InvoicePage,{payload:document,kind:'sessioner'}),error => error.digest === 'NEXT_HTTP_ERROR_FALLBACK;404');
+  await assert.rejects(render(InvoicePage,{payload:document,accountQuery:[account,randomUUID()]}),error =>
+    error.digest === 'NEXT_HTTP_ERROR_FALLBACK;404');
+  assert.equal(signedReads.length,readsBeforeUnverified);
+});
+
 function registerBrowserCustomer({ claim, token, account }, sessions, tokens) {
   const user = { id: randomUUID(), email: 'same@example.test', email_confirmed_at: createdAt, is_anonymous: false };
   const webSession = randomUUID(), otherSession = randomUUID();
