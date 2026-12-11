@@ -1,5 +1,5 @@
 import type { InvoiceDetail, SupportDetail } from '../../../packages/mobile-foundation/src/customerDetails';
-import type { CustomerRow } from './customerData';
+import { electricityInvoicePeriod, type CustomerRow } from './customerData';
 type Row = Record<string, unknown>;
 const object = (v: unknown): Row => { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Invalid detail'); return v as Row; };
 const string = (r: Row, k: string): string => { if (typeof r[k] !== 'string' || !r[k]) throw new Error('Invalid string'); return r[k] as string; };
@@ -27,6 +27,7 @@ export function invoiceDetailListRow(invoice: InvoiceDetail, previous: CustomerR
     dueDate: invoice.dueDate,
     amount: invoice.amount,
     paidAt: invoice.paidAt ?? (invoice.status === previous.status ? previous.paidAt : null) ?? null,
+    ...electricityInvoicePeriod(invoice.periodStart ?? previous.periodStart, invoice.periodEnd ?? previous.periodEnd),
   };
 }
 export function parseSupportDetail(body: unknown, expected: string): SupportDetail {

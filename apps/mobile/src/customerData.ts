@@ -1,3 +1,5 @@
+import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
+
 export type Resource = 'contracts' | 'sites' | 'invoices' | 'support' | 'profile' | 'notifications' | 'documents' | 'powers' | 'acceptances';
 export type CustomerRow = { reference: string; [key: string]: string | number | null };
 const bindingMessages = {
@@ -45,6 +47,18 @@ const fields: Record<Resource, string[]> = {
 };
 const contractText = ['requestedStartDate', 'confirmedStartDate', 'actualStartDate', 'facilityReference', 'lifecycle', 'energyDirection', 'priceModel', 'priceArea', 'autoRenew'];
 const contractNumbers = ['monthlyFee', 'invoiceFee', 'fixedPrice', 'markup', 'variableFee', 'bindingMonths', 'noticeMonths'];
+
+export function electricityInvoicePeriod(start: unknown, end: unknown): {periodStart?: string; periodEnd?: string} {
+  const date = (value: unknown) => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T.+(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
+    const formatted = formatCustomerDate(value);
+    return formatted === '—' ? null : formatted;
+  };
+  const periodStart = date(start), periodEnd = date(end);
+  if (periodStart && periodEnd && periodStart > periodEnd) return {};
+  return {...(periodStart ? {periodStart} : {}),...(periodEnd ? {periodEnd} : {})};
+}
+
 export function parseCustomerRows(resource: Resource, body: unknown): CustomerRow[] {
   const rows = (body as { data?: Record<string, unknown> })?.data?.[resource];
   if (!Array.isArray(rows)) throw new Error('Invalid customer response');
@@ -57,7 +71,9 @@ export function parseCustomerRows(resource: Resource, body: unknown): CustomerRo
       ...contractText.filter(key => typeof row[key] === 'string'),
       ...contractNumbers.filter(key => typeof row[key] === 'number' && Number.isFinite(row[key])),
     ] : [];
-    return Object.fromEntries(['reference', ...fields[resource], ...contractFields, ...(resource === 'invoices' ? ['amount'] : [])].map(k => [k, row[k] ?? null])) as CustomerRow;
+    const keys = ['reference', ...fields[resource], ...contractFields, ...(resource === 'invoices' ? ['amount'] : [])];
+    const projected = Object.fromEntries(keys.map(k => [k, row[k] ?? null])) as CustomerRow;
+    return resource === 'invoices' ? {...projected,...electricityInvoicePeriod(row.periodStart,row.periodEnd)} : projected;
   });
 }
 /** Password reset stays in the existing verified web flow; never append tokens. */

@@ -1,12 +1,11 @@
 import { ChargingDetailPanel } from './ChargingDetailPanel';
 import { ChargingPanel } from './ChargingPanel';
-import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
-import { customerInvoiceStatusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
 import { ConsumptionPanel } from './ConsumptionPanel';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, TextInput, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {CustomerList,ContractSummary} from './CustomerList';
+import { CustomerInvoiceList } from './CustomerInvoiceList';
 import { PhoneEditor } from './PhoneEditor';
 import { CustomerExtraPanel } from './CustomerExtraPanel';
 import { useCustomerAccount } from './useCustomerAccount';
@@ -172,7 +171,12 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
         <Pressable accessibilityRole="button" accessibilityState={{ selected: !unread }} onPress={() => setUnread(false)} style={button}><Text style={{ color: t.accentText }}>Alla</Text></Pressable>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: unread }} onPress={() => setUnread(true)} style={button}><Text style={{ color: t.accentText }}>Olästa</Text></Pressable>
       </View>}
-      {visibleRows && <CustomerList key={a.resource} resource={listResource} rows={visibleRows} theme={t}>{row => {
+      {a.resource === 'invoices' && a.account && <CustomerInvoiceList key={a.account}
+        electricity={visibleRows ?? null} electricityHasMore={Boolean(a.nextCursor)} busy={a.busy} theme={t}
+        read={config?.charging === 'available' ? a.readChargingInvoices : undefined} webOrigin={customerWebOrigin}
+        loadMore={() => void a.loadMore()} reloadElectricity={() => void a.retry()}
+        openElectricity={reference => void a.select('invoiceDetail',reference)} />}
+      {a.resource !== 'invoices' && visibleRows && <CustomerList key={a.resource} resource={listResource} rows={visibleRows} theme={t}>{row => {
         const target = a.resource === 'notifications' && customerLinks ? notificationAppTarget(row.entityType, row.entityId) : null;
         return <View key={row.reference} style={{ gap: 6, paddingVertical: 10 }}>
         <Text style={{ color: t.text, fontWeight: '600' }}>{String(row.name ?? row.address ?? row.number ?? row.title ?? row.reference)}</Text>
@@ -203,13 +207,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
             <Text style={{ color: t.accent }}>Flyttanmälan och kvitton på webben</Text>
           </Pressable>
         </>}
-        {a.resource === 'invoices' && <>
-          <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.select('invoiceDetail', row.reference)} style={button}><Text style={{ color: t.accentText }}>Visa fakturadetaljer</Text></Pressable>
-          <Text style={{ color: t.text }}>{row.amount === null ? 'Belopp saknas' : `${row.amount} ${row.currency ?? '(valuta saknas)'}`}</Text>
-          <Text style={{ color: t.muted }}>Förfallodag: {formatCustomerDate(typeof row.dueDate === 'string' ? row.dueDate : null)}</Text>
-          {typeof row.paidAt === 'string' && formatCustomerDate(row.paidAt) !== '—' && <Text style={{ color: t.muted }}>Betald: {formatCustomerDate(row.paidAt)}</Text>}
-        </>}
-        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url),typeof row.version === 'string' ? row.version : undefined)} /> : <Text style={{ color: t.muted }}>Status: {a.resource === 'invoices' ? customerInvoiceStatusLabel(typeof row.status === 'string' ? row.status : null) : row.status ?? 'Uppgift saknas'}</Text>}
+        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url),typeof row.version === 'string' ? row.version : undefined)} /> : <Text style={{ color: t.muted }}>Status: {row.status ?? 'Uppgift saknas'}</Text>}
         </View>;
       }}</CustomerList>}
       {!a.bindingProblem && a.resource === 'support' && <SupportComposer theme={t} busy={a.busy} draft={a.supportDrafts.new}
@@ -217,7 +215,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       {a.support && a.support.status !== 'closed' && a.support.status !== 'resolved' && <SupportComposer key={a.support.reference} theme={t} busy={a.busy} reply
         draft={a.supportDrafts[`case:${a.support.reference}`]} changeDraft={draft => a.saveSupportDraft(`case:${a.support!.reference}`, draft)}
         submit={(title, message) => a.submitSupport(title, message, a.support!.reference)} />}
-      {(a.resource === 'support' || a.resource === 'invoices') && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>{a.resource === 'invoices' ? 'Visa fler fakturor' : 'Visa fler ärenden'}</Text></Pressable>}
+      {a.resource === 'support' && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler ärenden</Text></Pressable>}
       {['sites', 'documents', 'notifications'].includes(a.resource) && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler</Text></Pressable>}
       {a.invoice && <InvoicePanel invoice={a.invoice} theme={t} busy={a.busy} back={() => void a.select('invoices')} openDocument={reference => void a.openDocument(a.invoice!.reference, reference, url => Linking.openURL(url))} />}
       {a.invoice && (!config || config.features.support === 'available') && <>
@@ -231,7 +229,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       </>}
       {a.support && <SupportPanel detail={a.support} theme={t} busy={a.busy} back={() => void a.select('support')} openWeb={() => void openSupportWeb()} />}
       {a.support && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler meddelanden</Text></Pressable>}
-      <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.retry()} style={button}><Text style={{ color: t.accentText, textAlign: 'center' }}>Hämta igen</Text></Pressable>
+      {a.resource !== 'invoices' && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.retry()} style={button}><Text style={{ color: t.accentText, textAlign: 'center' }}>Hämta igen</Text></Pressable>}
       </>}
       </>}
     </>}

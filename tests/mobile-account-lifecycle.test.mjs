@@ -1109,6 +1109,39 @@ test('the charging tab reads its scoped resource and keeps the login for an unli
 const chargingOrderAccount = '22222222-2222-4222-8222-222222222222';
 const otherChargingOrderAccount = '33333333-3333-4333-8333-333333333333';
 
+test('native invoice reads use the verified session and keep continuation account-scoped', async () => {
+  const unmount = await mount('11111111-1111-4111-8111-111111111111');
+  const account = chargingOrderAccount;
+  const subscriptionId = '44444444-4444-4444-8444-444444444444';
+  const invoice = { subscriptionId, month:'2026-10', invoiceNumber:'LADD-777', issuer:'Trafexa Nordic AB', status:'paid' };
+  const cursor = `2026-10.${subscriptionId}`;
+  const signal = new AbortController().signal;
+  const data = (accountId, nextCursor) => ({accountId, items:[invoice], nextCursor});
+  const requests = [];
+  handler = async (target, init) => {
+    const url = new URL(target);
+    requests.push(Object.fromEntries(url.searchParams));
+    assert.equal(url.pathname, '/api/mobile/customer/charging/invoices');
+    assert.equal(init.headers.Authorization,'Bearer remembered-token');
+    assert.equal(init.cache,'no-store');
+    return Response.json({data:{charging:{...data(account, requests.length === 1 ? cursor : null), items:[{...invoice, pdfUrl:'https://example.test/hidden'}]}}});
+  };
+  try {
+    assert.deepEqual(await current.readChargingInvoices({},signal),{data:data(account,cursor)});
+    assert.deepEqual(await current.readChargingInvoices({account,cursor},signal),{data:data(account,null)});
+    await assert.rejects(current.readChargingInvoices({cursor},signal), /Invalid charging invoice query/);
+    assert.deepEqual(requests,[{},{account,cursor}]);
+    handler = async () => Response.json({data:{charging:data(otherChargingOrderAccount,null)}});
+    await assert.rejects(current.readChargingInvoices({account,cursor},signal), /Invalid charging invoice page/);
+    handler = async () => Response.json({code:'charging_cursor_invalid'},{status:400});
+    assert.deepEqual(await current.readChargingInvoices({account,cursor},signal),{error:'invalid_cursor'});
+    assert.deepEqual(await current.readChargingInvoices({},signal),{error:'unavailable'});
+    handler = async () => new Response(null,{status:403});
+    assert.deepEqual(await current.readChargingInvoices({account,cursor},signal),{error:'denied'});
+    assert.equal(current.authenticated,true);
+  } finally { await unmount(); }
+});
+
 test('only the typed mobile overview error identifies an invalid scoped history cursor', async () => {
   const subject = '11111111-1111-4111-8111-111111111111';
   const unmount = await mount(subject,true);

@@ -2,6 +2,7 @@ import React,{useState} from 'react';
 import {Pressable,Text,TextInput,View} from 'react-native';
 import type {MobileTheme} from '../../../packages/mobile-foundation/src/brand';
 import { customerInvoiceStatusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
+import { chargingInvoiceStatusLabels } from '../../../packages/mobile-foundation/src/chargingInvoices';
 import type {CustomerRow,Resource} from './customerData';
 import {visibleCustomerRows,loadedSummary,calendarDate} from './listTools';
 export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme}){
@@ -26,14 +27,17 @@ export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme
 export function CustomerList({resource,rows,theme:t,children}:{resource:Resource;rows:CustomerRow[];theme:MobileTheme;children:(row:CustomerRow)=>React.ReactNode}){
  const [query,setQuery]=useState(''),[status,setStatus]=useState('all');
  const summary = loadedSummary(resource, rows);
+ const orderByInvoicePeriod = resource === 'invoices' && rows.some(row => row.invoiceSource === 'charging');
  const statuses = new Map<string, number>();
- for (const [label, count] of summary.statuses) {
-  const display = resource === 'invoices' ? customerInvoiceStatusLabel(label) : label;
-  statuses.set(display, (statuses.get(display) ?? 0) + count);
- }
+ if (resource === 'invoices') {
+  for (const row of rows) {
+   const label = invoiceRowStatus(row);
+   statuses.set(label,(statuses.get(label) ?? 0)+1);
+  }
+ } else for (const [label,count] of summary.statuses) statuses.set(label,count);
  const visible = resource === 'invoices' && status !== 'all'
-  ? visibleCustomerRows(resource, rows.filter(row => customerInvoiceStatusLabel(typeof row.status === 'string' ? row.status : null) === status), query, 'all')
-  : visibleCustomerRows(resource, rows, query, status);
+  ? visibleCustomerRows(resource,rows.filter(row => invoiceRowStatus(row) === status),query,'all',orderByInvoicePeriod)
+  : visibleCustomerRows(resource,rows,query,status,orderByInvoicePeriod);
  const searchLabels: Partial<Record<Resource, string>> = {
   invoices: 'Sök fakturanummer eller referens',
   support: 'Sök bland hämtade ärenden',
@@ -46,7 +50,7 @@ export function CustomerList({resource,rows,theme:t,children}:{resource:Resource
  return <View style={{gap:12}}>
   <Text accessibilityRole="header" style={{color:t.text}}>{summary.count} {summary.label}</Text>
   <Text style={{color:t.muted}}>Översikten gäller endast poster som hämtats till den här vyn.</Text>
-  {resource==='invoices'&&<Text style={{color:t.muted}}>Tidigaste förfallodag först</Text>}
+  {resource==='invoices'&&<Text style={{color:t.muted}}>{orderByInvoicePeriod ? 'Senaste fakturaperiod först' : 'Tidigaste förfallodag först'}</Text>}
   {resource==='support'&&<Text style={{color:t.muted}}>Senast uppdaterade först</Text>}
   {[...statuses].map(([label,count])=><Text key={label} style={{color:t.muted}}>{label}: {count}</Text>)}
   {searchLabel&&<>
@@ -58,4 +62,12 @@ export function CustomerList({resource,rows,theme:t,children}:{resource:Resource
   {visible.length===0&&<Text style={{color:t.muted}}>{rows.length?'Inga hämtade poster matchar ditt val.':resource==='invoices'?'Inga fakturor finns att visa.':resource==='support'?'Du har inga ärenden att visa.':'Inga uppgifter finns att visa.'}</Text>}
   {visible.map(row=><React.Fragment key={row.reference}>{children(row)}</React.Fragment>)}
  </View>;
+}
+
+function invoiceRowStatus(row: CustomerRow) {
+ const {status} = row;
+ if (row.invoiceSource === 'charging' && (status === 'open' || status === 'paid' || status === 'uncollectible')) {
+  return chargingInvoiceStatusLabels[status];
+ }
+ return customerInvoiceStatusLabel(typeof status === 'string' ? status : null);
 }

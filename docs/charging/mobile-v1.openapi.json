@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Gridex kundapp – Laddning",
-    "version": "1.9.0",
+    "version": "1.10.0",
     "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
   },
   "security": [{ "gridexSession": [] }],
@@ -148,6 +148,32 @@
         }
       }
     },
+    "/api/mobile/customer/charging/invoices": {
+      "get": {
+        "operationId": "listMobileChargingInvoices",
+        "summary": "Read verified home charging invoice metadata",
+        "description": "Requires an approved charging build and an enabled mobile invoices feature. Read the initial page without a query to resolve the customer's eligible personal charging account. For the next page, send that account and the cursor from the latest page. Each query parameter may appear once. The result contains invoice metadata only.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Installation" },
+          { "$ref": "#/components/parameters/SelectedAccount" },
+          { "$ref": "#/components/parameters/ChargingInvoiceCursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to four verified invoices for the eligible personal account. A null account means no eligible personal account was selected.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChargingInvoicesResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/mobile/customer/charging/home-settlements": {
       "get": {
         "operationId": "listMobileChargingHomeSettlements",
@@ -223,6 +249,7 @@
       "SelectedAccount": { "name": "account", "in": "query", "description": "Select an already eligible charging account.", "schema": { "$ref": "#/components/schemas/Id" } },
       "RequiredAccount": { "name": "account", "in": "query", "required": true, "description": "The selected eligible charging account for this read.", "schema": { "$ref": "#/components/schemas/Id" } },
       "Cursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same operation and account.", "schema": { "$ref": "#/components/schemas/Cursor" } },
+      "ChargingInvoiceCursor": { "name": "cursor", "in": "query", "description": "Opaque invoice cursor. Requires the account returned with this cursor.", "schema": { "$ref": "#/components/schemas/ChargingInvoiceCursor" } },
       "FleetMonthCursor": { "name": "cursor", "in": "query", "description": "Read periods earlier than this month in the selected business account.", "schema": { "$ref": "#/components/schemas/FleetMonth" } },
       "FleetMonth": { "name": "month", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/FleetMonth" } },
       "FleetVehicleCursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same selected business account and month.", "schema": { "$ref": "#/components/schemas/Cursor" } },
@@ -242,17 +269,18 @@
         "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionDetailResponse" } } }
       },
-      "InvalidInput": { "description": "Invalid request parameters or an invalid charging history, order, or vehicle cursor (charging_cursor_invalid).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "InvalidInput": { "description": "Invalid request parameters or an invalid charging cursor (charging_cursor_invalid).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "Unauthenticated": { "description": "Missing, expired or unconfirmed Gridex customer session.", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-      "AccessDenied": { "description": "Current scope, link, membership or product access is denied (charging_access_denied).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "AccessDenied": { "description": "Current scope, link, membership or product access is denied (charging_access_denied), or the mobile invoices feature is disabled (app_feature_disabled).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "NotFound": { "description": "Build or feature unavailable, or detail reference unavailable (charging_item_not_found).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "LinkRequired": { "description": "The customer needs to link an existing charging account (charging_link_required).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "UpdateRequired": { "description": "Mobile release policy requires an app update (app_update_required).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateRequired" } } } },
-      "Unavailable": { "description": "Auth, charging API or mobile release configuration is temporarily unavailable (charging_unavailable or app_config_unavailable).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+      "Unavailable": { "description": "Auth, charging API or mobile release configuration is temporarily unavailable (charging_unavailable or app_config_unavailable), or the mobile invoices feature is in maintenance (app_feature_maintenance).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
     },
     "schemas": {
       "Id": { "type": "string", "format": "uuid" },
       "Cursor": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,512}$" },
+      "ChargingInvoiceCursor": { "type": "string", "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])\\.[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" },
       "FleetMonth": { "type": "string", "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$" },
       "NonnegativeDecimalInteger": { "type": "string", "pattern": "^(?:0|[1-9][0-9]*)$" },
       "SignedDecimalInteger": { "type": "string", "pattern": "^(?:0|-?[1-9][0-9]*)$" },
@@ -456,6 +484,26 @@
           "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] }
         }
       },
+      "ChargingInvoice": {
+        "type": "object", "required": ["subscriptionId", "month", "issuer", "invoiceNumber", "status"], "additionalProperties": false,
+        "properties": {
+          "subscriptionId": { "$ref": "#/components/schemas/Id" },
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "issuer": { "const": "Trafexa Nordic AB" },
+          "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "status": { "enum": ["open", "paid", "uncollectible"] }
+        }
+      },
+      "ChargingInvoices": {
+        "type": "object", "required": ["accountId", "items", "nextCursor"], "additionalProperties": false,
+        "properties": {
+          "accountId": { "$ref": "#/components/schemas/NullableId" },
+          "items": { "type": "array", "maxItems": 4, "items": { "$ref": "#/components/schemas/ChargingInvoice" } },
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/ChargingInvoiceCursor" }, { "type": "null" }] }
+        },
+        "if": { "properties": { "accountId": { "type": "null" } } },
+        "then": { "properties": { "items": { "type": "array", "maxItems": 0 }, "nextCursor": { "type": "null" } } }
+      },
       "HomeSettlementPeriod": {
         "type": "object", "required": ["month", "currency", "reimbursement", "surcharge"], "additionalProperties": false,
         "properties": {
@@ -519,6 +567,10 @@
       "FleetUnassignedCostsResponse": {
         "type": "object", "required": ["data"], "additionalProperties": false,
         "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetUnassignedCosts" } } } }
+      },
+      "ChargingInvoicesResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/ChargingInvoices" } } } }
       },
       "HomeSettlementsResponse": {
         "type": "object", "required": ["data"], "additionalProperties": false,
