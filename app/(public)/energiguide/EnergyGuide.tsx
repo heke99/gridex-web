@@ -14,7 +14,6 @@ const textLink = 'inline-flex min-h-11 items-center text-[var(--gx-accent)] unde
 const muted = 'text-[var(--gx-text-muted)]'
 const numberFormat = new Intl.NumberFormat('sv-SE')
 const format = (number: number | null, unit: string) => number === null ? 'Inte angivet' : `${numberFormat.format(number)} ${unit}`
-const campaignOrderUrl = 'https://ladda.flexexa.com/elbilsabonnemang/flexexa/orderoversikt?partner=gridex'
 
 type Result = ReturnType<typeof assessProfile>
 type SelectionKey = Exclude<keyof typeof options, 'goals'>
@@ -37,10 +36,10 @@ function clearDraft() {
 }
 
 function GuideResult({
-  result, gridexCampaign, onEdit, onReset, titleRef,
+  result, campaignOrderUrl, onEdit, onReset, titleRef,
 }: {
   result: Result
-  gridexCampaign: boolean
+  campaignOrderUrl?: string
   onEdit: () => void
   onReset: () => void
   titleRef: React.Ref<HTMLHeadingElement>
@@ -69,13 +68,13 @@ function GuideResult({
         <h2 id="guide-result-title" ref={titleRef} tabIndex={-1} className="scroll-mt-24 text-3xl font-semibold">Ditt energiupplägg</h2>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           {result.recommendations.map(recommendation => {
-            const campaignOrder = gridexCampaign && recommendation.id === 'ev'
+            const campaignOrder = recommendation.id === 'ev' ? campaignOrderUrl : undefined
             return (
               <article key={recommendation.id} className={`${panel} flex flex-col`}>
                 <h3 className="text-xl font-semibold">{recommendation.title}</h3>
                 <p className={`mt-3 leading-7 ${muted}`}>{recommendation.reason}</p>
                 <p className={`my-3 leading-7 ${muted}`}>{recommendation.nextStep}</p>
-                <a className={`${textLink} mt-auto self-start`} href={campaignOrder ? campaignOrderUrl : recommendation.href} referrerPolicy={campaignOrder ? 'no-referrer' : undefined}>{recommendation.label}</a>
+                <a className={`${textLink} mt-auto self-start`} href={campaignOrder ?? recommendation.href} referrerPolicy={campaignOrder ? 'no-referrer' : undefined}>{recommendation.label}</a>
               </article>
             )
           })}
@@ -112,13 +111,13 @@ function GuideResult({
           <button className={secondary} onClick={onEdit} type="button">Ändra mina svar</button>
           <button className={textLink} onClick={onReset} type="button">Rensa och börja om</button>
         </div>
-        {gridexCampaign && <a className={`${textLink} mt-3`} href="/partner/gridex">Tillbaka till erbjudandena</a>}
+        {campaignOrderUrl && <a className={`${textLink} mt-3`} href="/partner/gridex">Tillbaka till erbjudandena</a>}
       </section>
     </div>
   )
 }
 
-export default function EnergyGuide({ gridexCampaign }: { gridexCampaign: boolean }) {
+export default function EnergyGuide({ campaignOrderUrl }: { campaignOrderUrl?: string }) {
   const [profile, setProfile] = useState(emptyProfile)
   const [step, setStep] = useState(0)
   const [ready, setReady] = useState(false)
@@ -232,7 +231,7 @@ export default function EnergyGuide({ gridexCampaign }: { gridexCampaign: boolea
   }
 
   if (result) {
-    return <GuideResult result={result} gridexCampaign={gridexCampaign} titleRef={title} onEdit={() => { setResult(null); move(0) }} onReset={reset} />
+    return <GuideResult result={result} campaignOrderUrl={campaignOrderUrl} titleRef={title} onEdit={() => { setResult(null); move(0) }} onReset={reset} />
   }
 
   return (

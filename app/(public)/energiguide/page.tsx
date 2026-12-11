@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { publicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
 import EnergyGuide from './EnergyGuide'
 
 export const metadata: Metadata = {
@@ -18,7 +19,7 @@ export default async function EnergyGuidePage({ searchParams }: { searchParams: 
       {gridexCampaign && <p className="mt-3 text-sm text-[var(--gx-text-muted)]">Länken visar vilken kampanj du kommer från. Rabatt kräver verifierad elleverans.</p>}
       <div className="mt-8">
         <noscript><p className="mb-4">Aktivera JavaScript i webbläsaren för att använda Energiguiden.</p></noscript>
-        <EnergyGuide gridexCampaign={gridexCampaign} />
+        <EnergyGuide campaignOrderUrl={gridexCampaign ? publicChargingPortalHref('partnerChargingOffer') : undefined} />
       </div>
     </section>
   )

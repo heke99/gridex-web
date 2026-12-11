@@ -4,6 +4,14 @@ Källan för ruttinventeringen är Flexexa `6d3c187`. Gridex Webs granskade mål
 
 Priser, moms, köpstatus och villkorsversion hämtas från partnerkatalogen. Laddvillkor länkas till exakt publicerad PDF. Avtalsparten för laddning är Trafexa Nordic AB. Gridex El AB fakturerar sitt elavtal separat. Vid saknad eller ogiltig publicering får kunden ett tillfälligt felbesked i erbjudandeavsnittet. [Partnerkatalogen](https://www.flexexa.com/api/v1/partners/gridex/offers) · [Gridex Webs katalogläsare](https://github.com/heke99/gridex-web/blob/28e887255d898ad70e86780dc11a9918f923b510/lib/charging/publicOffers.ts)
 
+## Portal för nya besök från Gridex
+
+Sätt `GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN=https://ladda.gridex.se` i Gridex Web när den nya värden är kvalificerad för kunder. Inställningen omfattar inloggnings- och orderlänkar på `/laddning`, partnererbjudanden, Energiguidens kampanjlänk och portalvägen i Mina sidor när kontolänkningen är avstängd. Kampanjkod och exakta villkorslänkar från partnerkatalogen bevaras. Portalen för själva kontolänkningen styrs via `GRIDEX_CHARGING_PORTAL_ORIGIN`. [Kontolänkningens miljöinställningar](customer-link.md)
+
+Använd `https://ladda.flexexa.com` som inställning för att peka alla nya besök tillbaka till Flexexa. Utan inställning använder informationssidorna Flexexa och erbjudandena använder respektive publicerad adress. Verifiera båda lägena i avsedd miljö före växling. Utfärdade länkar för inloggning, inbjudan och betalning fortsätter till sina ursprungliga värdar.
+
+En äldre förarinbjudan till `/forarinbjudan` öppnas i webbläsaren på båda portalvärdarna. Mottagaren anger sin kod separat i formuläret eller under Bilar i den äldre laddappen. Den vägen har ingen appassociation. När partnerkatalogen tillfälligt fallerar visas fortfarande vägen till befintlig beställning och Energiguiden.
+
 ## Publika informationssidor
 
 Gamla vägar i tabellen hör till Flexexas webbvärd. Flexexas sitemap annonserar `flexexa.com`. Testa både apex och `www.flexexa.com` när trafik ska flyttas. Gridex sitemap innehåller `/laddning`, `/energiguide`, `/foretag/flottladdning` och `/utvecklare`. [Flexexas sitemap](https://github.com/heke99/flexexa/blob/6d3c1870b573892cd0aabb2b0662badd0b54a629/src/app/sitemap.ts) · [Gridex Webs ruttlista](../../lib/seo/content.ts)

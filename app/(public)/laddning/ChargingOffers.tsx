@@ -4,7 +4,10 @@ import { formatChargingPrice, loadPublicChargingOffers } from '@/lib/charging/pu
 export default async function ChargingOffers({ children }: { children?: ReactNode }) {
   const catalog = await loadPublicChargingOffers()
   if (!catalog) {
-    return <p className="text-[var(--gx-text-muted)]">Aktuella priser och villkor kan inte hämtas just nu. Försök igen senare.</p>
+    return <>
+      <p className="text-[var(--gx-text-muted)]">Aktuella priser och villkor kan inte hämtas just nu. Försök igen senare.</p>
+      {children}
+    </>
   }
 
   return (

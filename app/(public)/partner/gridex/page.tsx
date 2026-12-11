@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
+import { publicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
 import ChargingOffers from '../../laddning/ChargingOffers'
 
 export const metadata: Metadata = {
@@ -20,7 +21,7 @@ export default function ChargingPartnerPage() {
           <ChargingOffers>
             <div className="mt-7 flex flex-wrap gap-x-6 text-[var(--gx-accent)]">
               <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="/energiguide?partner=gridex" referrerPolicy="no-referrer">Kartlägg ditt hem</a>
-              <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://ladda.flexexa.com/bestallningar?partner=gridex" referrerPolicy="no-referrer">Fortsätt en befintlig beställning</a>
+              <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={publicChargingPortalHref('partnerOrders')} referrerPolicy="no-referrer">Fortsätt en befintlig beställning</a>
             </div>
           </ChargingOffers>
         </Suspense>

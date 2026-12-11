@@ -12,7 +12,8 @@
       "codex/gridex-web-public-review": false,
       "codex/gridex-web-partner-campaign": false,
       "codex/gridex-web-developer-route": false,
-      "codex/gridex-web-campaign-guide": false
+      "codex/gridex-web-campaign-guide": false,
+      "codex/gridex-web-qualified-portal-host": false
     }
   },
   "crons": [
