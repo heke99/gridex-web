@@ -65,6 +65,37 @@ async function chargingSsr(t) {
   return renderToReadableStream;
 }
 
+test('signed-in charging fallback follows the selected portal while account linking is paused', async t => {
+  const renderToReadableStream = await chargingSsr(t);
+  const {default:ChargingPage} = await import('../app/mina-sidor/laddning/page.tsx');
+  const subject = randomUUID(), sessionId = randomUUID();
+  const sessions = new Map([[sessionId,{user:{id:subject,email_confirmed_at:createdAt,is_anonymous:false}}]]);
+  const settings = ['GRIDEX_CHARGING_LINK_ENABLED','GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN'];
+  const previous = settings.map(name => process.env[name]);
+  function set(name,value) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  t.after(() => settings.forEach((name,index) => set(name,previous[index])));
+  set(settings[0],'false');
+  t.mock.method(globalThis,'fetch',() => assert.fail('Paused account linking cannot call the charging API'));
+  const request = new Request('https://gridex.fixture.invalid'+overview,{
+    headers:{cookie:`${fixtureSessionCookie}=${sessionId}`},
+  });
+  for (const [configured,expected] of [
+    [undefined,'https://ladda.flexexa.com/'],
+    ['https://ladda.gridex.se','https://ladda.gridex.se/'],
+    ['https://ladda.gridex.se.other.test','https://ladda.flexexa.com/'],
+  ]) {
+    set(settings[1],configured);
+    const markup = await withBrowserSession(request,sessions,async () => {
+      const content = await ChargingPage({searchParams:Promise.resolve({})});
+      return new Response(await renderToReadableStream(content)).text();
+    });
+    assert.ok(markup.includes(`href="${expected}">laddportalen</a>`));
+  }
+});
+
 async function loadFleetPages(t) {
   const renderToReadableStream = await chargingSsr(t);
   const { default: periodList } = await import('../app/mina-sidor/laddning/flottkostnader/page.tsx');

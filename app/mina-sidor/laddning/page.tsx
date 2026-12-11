@@ -4,10 +4,10 @@ import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { ChargingServiceError, chargingHttpsOrigin, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
+import { publicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
 import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 const path = '/mina-sidor/laddning'
-const portal = 'https://ladda.flexexa.com/'
 const date = new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'})
 const energy = new Intl.NumberFormat('sv-SE',{maximumFractionDigits:2})
 
@@ -68,7 +68,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
   })
   if (!subject) return <p role="status">Inloggningen kan inte verifieras just nu. <Link className="underline" href={path}>Försök igen</Link>.</p>
   if (!chargingLinkEnabled()) {
-    return <p>Du kan se din bil, ditt abonnemang och din laddhistorik i <a className="underline" href={portal}>laddportalen</a>.</p>
+    return <p>Du kan se din bil, ditt abonnemang och din laddhistorik i <a className="underline" href={publicChargingPortalHref('signIn')}>laddportalen</a>.</p>
   }
 
   const query = new URLSearchParams()
