@@ -45,7 +45,7 @@ export default function ChargingInvitationPage() {
           Laddportalen kan inte öppnas här just nu. Använd länken i inbjudningsmejlet.
         </p>
       )}
-      <Link href="/kundservice" className="mt-5 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4">
+      <Link href="/kundservice/laddning" className="mt-5 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4">
         Kontakta Gridex kundservice
       </Link>
     </section>

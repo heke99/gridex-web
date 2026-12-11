@@ -1635,6 +1635,7 @@ export const canonicalPublicRoutes = [
   '/sitemap',
   '/teckna-avtal',
   '/kundservice',
+  '/kundservice/laddning',
   '/vanliga-fragor',
   '/integritetspolicy',
   '/allmanna-villkor',

@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useRef, useState, type FormEvent } from 'react'
 
 type SubmitState = 'idle' | 'sending' | 'sent' | 'error'
@@ -10,7 +11,7 @@ type FaqItem = {
   answer: string
 }
 
-export default function KundserviceClient({ faqItems }: { faqItems: FaqItem[] }) {
+export default function KundserviceClient({ faqItems = [], charging = false }: { faqItems?: FaqItem[]; charging?: boolean }) {
   const intent = useRef<{ fingerprint: string; id: string } | null>(null)
   const [state, setState] = useState<SubmitState>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -74,13 +75,17 @@ export default function KundserviceClient({ faqItems }: { faqItems: FaqItem[] })
   return (
     <div className="mx-auto max-w-5xl space-y-8 px-6 py-16 text-white">
       <section className="rounded-3xl border border-white/10 bg-[#0B0F17] p-8 md:p-10">
-        <div className="inline-flex rounded-full border border-cyan-500/20 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-300">
-          Kundservice • elavtal • faktura • flytt
-        </div>
-        <h1 className="mt-4 text-3xl font-bold md:text-4xl">Kontakta Gridex</h1>
+        <h1 className="text-3xl font-bold md:text-4xl">{charging ? 'Kundservice för laddning' : 'Kontakta Gridex'}</h1>
         <p className="mt-3 max-w-3xl text-gray-400">
-          Vi hjälper dig med frågor om elavtal, teckning, startdatum, faktura, flytt, Mina sidor och saknade anläggningsuppgifter. Vanligtvis återkommer vi via e-post så snart vi kan under vardagar.
+          {charging
+            ? 'Kontakta Gridex om ditt laddabonnemang, din laddfaktura, en laddinbjudan eller laddning hemma och på vägen.'
+            : 'Vi hjälper dig med frågor om elavtal, teckning, startdatum, faktura, flytt, Mina sidor och saknade anläggningsuppgifter. Vanligtvis återkommer vi via e-post så snart vi kan under vardagar.'}
         </p>
+        {charging ? (
+          <Link href="/laddning#fragor" className="mt-3 inline-flex min-h-11 items-center text-cyan-300 underline underline-offset-4">Vanliga frågor om laddning</Link>
+        ) : (
+          <Link href="/kundservice/laddning" className="mt-3 inline-flex min-h-11 items-center text-cyan-300 underline underline-offset-4">Hjälp med laddning och laddabonnemang</Link>
+        )}
       </section>
 
       <div className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr]">
@@ -105,9 +110,11 @@ export default function KundserviceClient({ faqItems }: { faqItems: FaqItem[] })
                   <select
                     id="category"
                     name="category"
+                    defaultValue={charging ? 'charging' : 'general'}
                     className="mt-2 h-12 w-full rounded-2xl border border-white/10 bg-black/40 px-4 text-white outline-none transition focus:border-cyan-500/70 focus:ring-2 focus:ring-cyan-500/30"
                   >
                     <option value="general">Allmän fråga</option>
+                    <option value="charging">Laddning och laddabonnemang</option>
                     <option value="contract">Elavtal och teckning</option>
                     <option value="invoice">Faktura</option>
                     <option value="move">Flytt</option>
@@ -129,7 +136,9 @@ export default function KundserviceClient({ faqItems }: { faqItems: FaqItem[] })
                   rows={6}
                   maxLength={4000}
                   className="mt-2 w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition placeholder:text-white/30 focus:border-cyan-500/70 focus:ring-2 focus:ring-cyan-500/30"
-                  placeholder="Beskriv vad du behöver hjälp med. Ange gärna kundnummer, anläggnings-ID eller fakturanummer om du har det."
+                  placeholder={charging
+                    ? 'Beskriv vad du behöver hjälp med. Ange gärna ordernummer eller laddfakturanummer om du har det.'
+                    : 'Beskriv vad du behöver hjälp med. Ange gärna kundnummer, anläggnings-ID eller fakturanummer om du har det.'}
                 />
                 <p className="mt-2 text-xs leading-5 text-white/45">
                   Högst 4 000 tecken. Vi använder uppgifterna för att hantera ditt ärende och återkoppla till dig. Skicka inte känsliga uppgifter som inte behövs för ärendet.
@@ -184,31 +193,44 @@ export default function KundserviceClient({ faqItems }: { faqItems: FaqItem[] })
             <div className="text-sm font-semibold text-white">Bra att ha redo</div>
             <ul className="mt-3 space-y-2 text-sm text-gray-400">
               <li>• Kundnummer om du har det</li>
-              <li>• Anläggnings-ID om frågan gäller leveransstart eller byte</li>
-              <li>• Fakturanummer om frågan gäller faktura</li>
-              <li>• Flyttdatum om frågan gäller inflytt eller utflytt</li>
+              {charging ? (
+                <>
+                  <li>• Ordernummer eller fakturanummer om frågan gäller ditt abonnemang</li>
+                  <li>• Laddboxens modell om frågan gäller hemmaladdning</li>
+                </>
+              ) : (
+                <>
+                  <li>• Anläggnings-ID om frågan gäller leveransstart eller byte</li>
+                  <li>• Fakturanummer om frågan gäller faktura</li>
+                  <li>• Flyttdatum om frågan gäller inflytt eller utflytt</li>
+                </>
+              )}
             </ul>
           </div>
 
-          <div className="rounded-3xl border border-amber-500/20 bg-amber-500/10 p-6 text-sm text-amber-100">
-            Akuta elnätsfel eller strömavbrott ska anmälas till din nätägare. Gridex hanterar elavtal, pris, faktura och kundärenden.
-          </div>
+          {!charging && (
+            <div className="rounded-3xl border border-amber-500/20 bg-amber-500/10 p-6 text-sm text-amber-100">
+              Akuta elnätsfel eller strömavbrott ska anmälas till din nätägare. Gridex hanterar elavtal, pris, faktura och kundärenden.
+            </div>
+          )}
         </aside>
       </div>
 
-      <section className="rounded-3xl border border-white/10 bg-gray-950 p-6 md:p-8">
-        <h2 className="text-2xl font-bold text-white">Vanliga frågor</h2>
-        <div className="mt-6 space-y-4">
-          {faqItems.map((item) => (
-            <details key={item.id ?? item.question} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-              <summary className="cursor-pointer text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40">
-                {item.question}
-              </summary>
-              <p className="mt-3 text-sm leading-6 text-gray-300">{item.answer}</p>
-            </details>
-          ))}
-        </div>
-      </section>
+      {faqItems.length > 0 && (
+        <section className="rounded-3xl border border-white/10 bg-gray-950 p-6 md:p-8">
+          <h2 className="text-2xl font-bold text-white">Vanliga frågor</h2>
+          <div className="mt-6 space-y-4">
+            {faqItems.map((item) => (
+              <details key={item.id ?? item.question} className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                <summary className="cursor-pointer text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40">
+                  {item.question}
+                </summary>
+                <p className="mt-3 text-sm leading-6 text-gray-300">{item.answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
 }

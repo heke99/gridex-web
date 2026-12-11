@@ -51,7 +51,7 @@ export default function ChargingPage() {
           <div>
             <h3 className="mb-2 text-lg font-semibold">Publik laddning</h3>
             <p className="leading-7 text-[var(--gx-text-muted)]">Stationer och kontakter behöver ingå i det avtalade partnernätverket. Kontrollera täckningen och att din hemmaladdare är kompatibel före beställning.</p>
-            <a className="mt-1 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href="mailto:support@gridex.se?subject=Laddkompatibilitet">Fråga Gridex om kompatibilitet och täckning</a>
+            <Link className="mt-1 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href="/kundservice/laddning">Fråga Gridex om kompatibilitet och täckning</Link>
           </div>
           <div>
             <h3 className="mb-2 text-lg font-semibold">Smartladdning</h3>
@@ -66,7 +66,7 @@ export default function ChargingPage() {
           <div className="mt-1 flex flex-wrap gap-x-6 text-[var(--gx-accent)]">
             {signIn
               ? <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={signIn}>Logga in i laddportalen</a>
-              : <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="mailto:support@gridex.se?subject=Laddabonnemang">Kontakta Gridex om ditt laddabonnemang</a>}
+              : <Link className="inline-flex min-h-11 items-center underline underline-offset-4" href="/kundservice/laddning">Kontakta Gridex om ditt laddabonnemang</Link>}
           </div>
         </div>
       </section>
