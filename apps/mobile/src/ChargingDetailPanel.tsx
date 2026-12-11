@@ -7,7 +7,7 @@ import {
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
-import { chargingWebUrl } from './customerEndpoint';
+import { chargingInitialInvoiceWebUrl, chargingWebUrl } from './customerEndpoint';
 import type { ChargingReadError } from './ChargingPanel';
 
 export type ChargingDetailRead = (target: ChargingAppTarget, signal: AbortSignal) =>
@@ -22,6 +22,7 @@ export function ChargingDetailPanel({target, theme, read, back}: {
   const [result, setResult] = useState<{revision:number; value:Awaited<ReturnType<ChargingDetailRead>>} | null>(null);
   const [webError, setWebError] = useState(false);
   const [termsError, setTermsError] = useState(false);
+  const [invoiceError, setInvoiceError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => {
@@ -55,6 +56,11 @@ export function ChargingDetailPanel({target, theme, read, back}: {
     try { await Linking.openURL(url); }
     catch { setTermsError(true); }
   };
+  const openInitialInvoice = async (detail: ChargingDetail) => {
+    setInvoiceError(false);
+    try { await Linking.openURL(chargingInitialInvoiceWebUrl(customerWebOrigin ?? 'https://gridex.se',detail.accountId,detail.id)); }
+    catch { setInvoiceError(true); }
+  };
   return <View style={{gap:10}}>
     <Pressable accessibilityRole="button" style={action} onPress={back}>
       <Text style={{color:theme.accent}}>{denied ? 'Visa andra laddkonton' : 'Tillbaka till Laddning'}</Text>
@@ -65,6 +71,12 @@ export function ChargingDetailPanel({target, theme, read, back}: {
       <Text style={text}>{formatCustomerDate(value.data.createdAt)}</Text>
       {value.data.plate && <Text style={text}>Bil: {value.data.plate}</Text>}
       {value.data.energyWh !== null && <Text style={text}>{energy.format(value.data.energyWh / 1000)} kWh</Text>}
+      {order?.initialInvoiceAvailable === true && (order.status === 'paid' || order.status === 'refunded') && <>
+        <Pressable accessibilityRole="link" style={action} onPress={() => void openInitialInvoice(order)}>
+          <Text style={{color:theme.accent}}>Kontrollera abonnemangets första faktura på webben</Text>
+        </Pressable>
+        {invoiceError && <Text accessibilityRole="alert" style={text}>Fakturasidan kunde inte öppnas.</Text>}
+      </>}
       {agreement && <View style={{gap:10}}>
         <Text accessibilityRole="header" style={[text,{fontSize:18}]}>Avtalsuppgifter</Text>
         <Text style={text}>{agreement.name}</Text>

@@ -19,6 +19,28 @@ test('reference backend uses only verified tenant/customer binding without OPS c
  let seen;const handle=createCustomerBackend({authenticate:async()=>({...identity,privateKey:'secret'}),provider:{read:async(binding,operation)=>{seen={binding,operation};return {items:[{reference:'own',name:null,status:null,startDate:null}]};}}});
  const res=await handle(request('contracts',{headers:{'x-gridex-customer-number':'foreign','x-tenant-id':'tenant-b'}}));assert.equal(res.status,200);assert.equal(res.headers.get('cache-control'),'private, no-store');assert.deepEqual(seen.binding,identity);assert.ok(Object.isFrozen(seen.binding));assert.equal(seen.operation.kind,'contracts');
 });
+test('reference invoice adapter validates optional periods without changing historical rows', async () => {
+ const base = {number: '1001', status: 'paid', amount: 125, currency: 'SEK', dueDate: null, paidAt: null};
+ const handle = createCustomerBackend({
+  authenticate: async () => identity,
+  provider: {read: async (binding, operation) => {
+   assert.deepEqual(binding, identity);
+   assert.equal(operation.kind, 'invoices');
+   return {items: [
+    {reference: 'issued', ...base, periodStart: '2026-03-31T22:05:00Z', periodEnd: '2026-04-30', hidden: 'must-not-leak'},
+    {reference: 'legacy', ...base},
+    {reference: 'invalid', ...base, periodStart: 'text', periodEnd: '2026-04-31'},
+   ]};
+  }},
+ });
+ const response = await handle(request('invoices'));
+ assert.equal(response.status, 200);
+ assert.deepEqual((await response.json()).data.invoices, [
+  {reference: 'issued', ...base, periodStart: '2026-04-01', periodEnd: '2026-04-30'},
+  {reference: 'legacy', ...base},
+  {reference: 'invalid', ...base},
+ ]);
+});
 test('independent backend blocks identity overrides and invalid auth before provider',async()=>{
  let calls=0;const handle=createCustomerBackend({authenticate:async token=>token==='own-customer-token-123'?identity:null,provider:{read:async()=>{calls++;return {items:[]};}}});
  for(const path of ['profile?customerId=foreign','contracts?tenant=foreign','documents?cursor=x','support?cursor=a&cursor=b'])assert.equal((await handle(request(path))).status,400);

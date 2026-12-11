@@ -3,12 +3,15 @@ import { authenticateMobile } from '@/lib/mobile/customerRuntime'
 import { mobileChargingAvailable } from '@/lib/mobile/chargingAvailability'
 import { readMobileAccessPolicy } from '@/lib/mobile/configRuntime'
 import { ChargingServiceError, chargingPrivateHeaders } from '@/lib/charging/accountLink'
+import type { MobileFeature } from '@/packages/mobile-foundation/src/mobileConfig'
 import { mobileInstallationHeader, parseMobileInstallation } from '@/packages/mobile-foundation/src/mobileVersion'
 
 export const chargingMobileReply = (status: number, body: unknown, requestId = randomUUID()) =>
   Response.json(body,{status,headers:{...chargingPrivateHeaders,'X-Request-ID':requestId}})
 
-export async function readMobileCharging(request: Request, read: (subject: string, signal: AbortSignal, requestId: ReturnType<typeof randomUUID>) => Promise<unknown>) {
+export async function readMobileCharging(request: Request,
+  read: (subject: string, signal: AbortSignal, requestId: ReturnType<typeof randomUUID>) => Promise<unknown>,
+  feature?: MobileFeature) {
   const requestId = randomUUID()
   const reply = (status: number, body: unknown) => chargingMobileReply(status, body, requestId)
   const installation = parseMobileInstallation(request.headers.get(mobileInstallationHeader))
@@ -24,6 +27,13 @@ export async function readMobileCharging(request: Request, read: (subject: strin
     if (policy instanceof Response) {
       policy.headers.set('X-Request-ID', requestId)
       return policy
+    }
+    if (feature && policy.config.features[feature] !== 'available') {
+      const maintenance = policy.config.features[feature] === 'maintenance'
+      return reply(maintenance ? 503 : 403,{
+        code:maintenance ? 'app_feature_maintenance' : 'app_feature_disabled',
+        error:'Funktionen är tillfälligt otillgänglig i appen.',
+      })
     }
     return reply(200,{data:{charging:await read(subject,signal,requestId)}})
   } catch (error) {

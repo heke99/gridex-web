@@ -1,7 +1,7 @@
 import type {CustomerRow,Resource} from './customerData';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 const searchFields: Partial<Record<Resource, string[]>> = {
- invoices: ['number'],
+ invoices: ['number','issuer','periodStart','periodEnd'],
  support: ['title', 'description'],
  contracts: ['name'],
  sites: ['address', 'postalCode', 'city', 'facilityId'],
@@ -9,7 +9,7 @@ const searchFields: Partial<Record<Resource, string[]>> = {
  notifications: ['title', 'message'],
 };
 
-export function visibleCustomerRows(resource: Resource, rows: CustomerRow[], query: string, status: string) {
+export function visibleCustomerRows(resource: Resource, rows: CustomerRow[], query: string, status: string, orderByInvoicePeriod = false) {
  const needle = query.trim().normalize('NFC').toLocaleLowerCase('sv-SE');
  const keys = ['reference', ...(searchFields[resource] ?? [])];
  const visible = rows.filter(row => (status === 'all' || row.status === status) && (
@@ -24,12 +24,13 @@ export function visibleCustomerRows(resource: Resource, rows: CustomerRow[], que
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
  };
- const sortDate = resource === 'invoices' ? (row: CustomerRow) => timestamp(row, 'dueDate')
+ const sortDate = resource === 'invoices'
+  ? (row: CustomerRow) => orderByInvoicePeriod ? timestamp(row,'periodStart') ?? timestamp(row,'periodEnd') : timestamp(row,'dueDate')
   : resource === 'support' ? (row: CustomerRow) => timestamp(row, 'updatedAt') ?? timestamp(row, 'createdAt')
   : resource === 'contracts' ? (row: CustomerRow) => timestamp(row, 'actualStartDate') ?? timestamp(row, 'confirmedStartDate') ?? timestamp(row, 'startDate')
   : null;
  if (!sortDate) return visible;
- const direction = resource === 'invoices' ? 1 : -1;
+ const direction = resource === 'invoices' && !orderByInvoicePeriod ? 1 : -1;
  return visible.sort((first, second) => {
   if (resource === 'contracts') {
    const rank = (row: CustomerRow) => row.lifecycle === 'current' ? 0 : row.lifecycle === 'upcoming' ? 1 : row.lifecycle === 'ended' ? 3 : 2;

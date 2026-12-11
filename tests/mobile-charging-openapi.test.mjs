@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, generateKeyPairSync, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
+import { defaultMobileConfig } from '../packages/mobile-foundation/src/mobileConfig.ts';
 import {productionTermsEvidence,sandboxTermsEvidence} from './fixtures/charging-terms-evidence.mjs';
 
 const spec = JSON.parse(await readFile(new URL('../docs/charging/mobile-v1.openapi.json', import.meta.url), 'utf8'));
@@ -50,7 +51,7 @@ test('charging OpenAPI documents the private read operations and validates the o
   assert.deepEqual(Object.keys(spec.paths),[
     path+'/overview',path+'/orders',path+'/vehicles',path+'/roaming-cost-periods',
     path+'/roaming-cost-periods/{month}/vehicle-totals',path+'/roaming-cost-periods/{month}/unassigned',
-    path+'/home-settlements',path+'/orders/{reference}',path+'/sessions/{reference}',
+    path+'/invoices',path+'/home-settlements',path+'/orders/{reference}',path+'/sessions/{reference}',
   ]);
   assert.deepEqual(spec.security,[{gridexSession:[]}]);
   for (const route of Object.values(spec.paths)) {
@@ -70,6 +71,9 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     GRIDEX_MOBILE_CHARGING_ENABLED: 'true',
     GRIDEX_MOBILE_CHARGING_BUILDS: 'ios/preview/se.gridex.fixture/1.2.3/4',
     GRIDEX_MOBILE_CONFIG_ENABLED: 'false',
+    GRIDEX_MOBILE_VERSION_POLICY_ENABLED: 'false',
+    GRIDEX_MOBILE_RELEASE_MANIFEST: '',
+    GRIDEX_MOBILE_RELEASE_PUBLIC_KEY: '',
     GRIDEX_CHARGING_API_ORIGIN: apiOrigin,
     GRIDEX_CHARGING_SERVICE_KEY: secret.toString('base64url'),
     GRIDEX_CHARGING_SERVICE_KEY_ID: 'fixture-key',
@@ -104,7 +108,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
       return authUser ? Response.json(authUser) : Response.json({message:'Session missing'},{status:401});
     }
     assert.equal(url.origin,apiOrigin,'the fixture forbids all other network destinations');
-    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|vehicles|roaming-cost-periods(?:\/2026-10\/(?:vehicle-totals|unassigned))?|home-settlements|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
+    assert.match(url.pathname,/^\/v1\/gridex\/charging\/(overview|vehicles|roaming-cost-periods(?:\/2026-10\/(?:vehicle-totals|unassigned))?|invoices|home-settlements|orders(?:\/[a-f0-9-]+)?|sessions\/[a-f0-9-]+)$/);
     const [header,payload,signature] = request.headers.get('authorization').slice(7).split('.');
     assert.equal(signature,createHmac('sha256',secret).update(header+'.'+payload).digest('base64url'));
     const assertion = JSON.parse(Buffer.from(payload,'base64url').toString());
@@ -120,6 +124,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
   const fleetCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/route.ts')).GET;
   const fleetVehicleCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/[month]/vehicle-totals/route.ts')).GET;
   const fleetUnassignedCostsRoute = (await import('../app/api/mobile/customer/charging/roaming-cost-periods/[month]/unassigned/route.ts')).GET;
+  const invoicesRoute = (await import('../app/api/mobile/customer/charging/invoices/route.ts')).GET;
   const homeSettlementsRoute = (await import('../app/api/mobile/customer/charging/home-settlements/route.ts')).GET;
   const overviewRoute = (await import('../app/api/mobile/customer/charging/overview/route.ts')).GET;
   const detailRoute = (await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts')).GET;
@@ -472,6 +477,109 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
       signedResponse = () => Response.json(invalid);
       assert.deepEqual(await reply(await route(),503,'Error'),{code:'charging_unavailable'});
     }
+  });
+
+  await t.test('lists verified invoice metadata and revalidates the signed account on subsequent pages', async () => {
+    const endpoint = '/invoices';
+    const cursor = '2026-11.'+reference;
+    const invoice = {subscriptionId:vehicle,month:'2026-10',issuer:'Trafexa Nordic AB',invoiceNumber:'SE-10020',status:'open'};
+    const page = {accountId:foreignAccount,items:[invoice],nextCursor:'2026-10.'+vehicle};
+    const scoped = endpoint+'?account='+foreignAccount.toUpperCase()+'&cursor='+cursor;
+    const empty = {accountId:null,items:[],nextCursor:null};
+
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+endpoint);
+      return Response.json(empty);
+    };
+    const read = query => invoicesRoute(mobileRequest(query));
+    assert.deepEqual((await reply(await read(endpoint),200,'ChargingInvoicesResponse')).data.charging,empty);
+
+    const providerPage = {...page,providerAccount:'fixture-private',items:[{
+      ...invoice,pdfUrl:'https://invoice.fixture.invalid/private.pdf',supplierReference:'fixture-private',
+    }]};
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+endpoint);
+      return Response.json(providerPage);
+    };
+    assert.deepEqual((await reply(await read(endpoint),200,'ChargingInvoicesResponse')).data.charging,page);
+    signedResponse = url => {
+      assert.equal(url.pathname+url.search,apiPath+scoped.replace(foreignAccount.toUpperCase(),foreignAccount));
+      return Response.json(providerPage);
+    };
+    const response = await read(scoped);
+    assert.equal(traces.at(-1).requestId,response.headers.get('x-request-id'));
+    assert.deepEqual((await reply(response,200,'ChargingInvoicesResponse')).data.charging,page);
+
+    const before = calls.length;
+    for (const invalid of [
+      endpoint+'?cursor='+cursor,endpoint+'?account=invalid',scoped+'&account='+foreignAccount,
+      scoped+'&cursor='+cursor,scoped+'&subject='+subject,scoped.replace('2026-11','2026-13'),
+    ]) await reply(await read(invalid),400,'Error');
+    await reply(await invoicesRoute(mobileRequest(endpoint,{'X-Gridex-App':installation})),401,'Error');
+    await reply(await invoicesRoute(mobileRequest(endpoint,{authorization:'Bearer '+token})),404,'Error');
+    assert.equal(calls.length,before);
+
+    for (const invalid of [
+      {...page,accountId:account},empty,{...page,nextCursor:cursor},{...page,nextCursor:'2026-12.'+vehicle},
+      {...page,items:[invoice,invoice]},{...page,items:[{...invoice,issuer:'Unverified issuer'}]},
+      {...page,items:[{...invoice,status:'void'}]},{...page,items:[{...invoice,invoiceNumber:' padded '}]},
+    ]) {
+      signedResponse = () => Response.json(invalid);
+      assert.deepEqual(await reply(await read(scoped),503,'Error'),{code:'charging_unavailable'});
+    }
+
+    for (const [status,error,code] of [
+      [400,'INVALID_CURSOR','charging_cursor_invalid'],
+      [403,'charging_access_denied','charging_access_denied'],
+      [409,'charging_link_required','charging_link_required'],
+    ]) {
+      signedResponse = () => Response.json({error,supplierReference:'fixture-private'},{status});
+      assert.deepEqual(await reply(await read(scoped),status,'Error'),{code});
+    }
+  });
+
+  await t.test('checks the mobile invoice feature and release policy before loading charging invoices', async t => {
+    let config = defaultMobileConfig;
+    const previousCache = globalThis.__incrementalCache;
+    globalThis.__incrementalCache = {
+      generateSimpleCacheKey: async key => key,
+      get: async () => ({value:{kind:'FETCH',data:{body:JSON.stringify(config)}}}),
+    };
+    process.env.GRIDEX_MOBILE_CONFIG_ENABLED = 'true';
+    t.after(() => {
+      if (previousCache === undefined) delete globalThis.__incrementalCache;
+      else globalThis.__incrementalCache = previousCache;
+      process.env.GRIDEX_MOBILE_CONFIG_ENABLED = 'false';
+      process.env.GRIDEX_MOBILE_VERSION_POLICY_ENABLED = 'false';
+    });
+
+    const before = calls.length;
+    const read = () => invoicesRoute(mobileRequest('/invoices'));
+    for (const [invoices,status,code] of [
+      ['disabled',403,'app_feature_disabled'],['maintenance',503,'app_feature_maintenance'],
+    ]) {
+      config = {...defaultMobileConfig,features:{...defaultMobileConfig.features,invoices}};
+      assert.equal((await reply(await read(),status,'Error')).code,code);
+    }
+    const now = Date.now();
+    const time = offset => new Date(now+offset).toISOString();
+    const key = generateKeyPairSync('ed25519');
+    const manifest = Buffer.from(JSON.stringify({
+      schemaVersion:1,issuedAt:time(-1000),validUntil:time(60_000),
+      releases:[{platform:'ios',channel:'preview',applicationId:'se.gridex.fixture',version:'1.2.3',build:'5',
+        minimumOs:'18.0',maximumOs:null,availableAt:time(-2000),allEligibleStorefronts:true,
+        artifactSha256:'a'.repeat(64),storeUrl:'https://testflight.apple.com/join/AB12AB12'}],
+    }));
+    process.env.GRIDEX_MOBILE_VERSION_POLICY_ENABLED = 'true';
+    process.env.GRIDEX_MOBILE_RELEASE_PUBLIC_KEY = key.publicKey.export({type:'spki',format:'der'}).toString('base64url');
+    process.env.GRIDEX_MOBILE_RELEASE_MANIFEST = JSON.stringify({
+      payload:manifest.toString('base64url'),signature:sign(null,manifest,key.privateKey).toString('base64url'),
+    });
+    config = {...defaultMobileConfig,versionPolicies:[
+      {platform:'ios',channel:'preview',minimum:{version:'1.2.3',build:'5'},recommended:null},
+    ]};
+    assert.equal((await reply(await read(),426,'UpdateRequired')).code,'app_update_required');
+    assert.deepEqual(calls.slice(before),Array(3).fill(authOrigin+'/auth/v1/user'));
   });
 
   await t.test('reads the scoped calculated home base while preserving separate component states', async () => {

@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 const moduleUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
-const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|CustomerAccess|ChargingPanel|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
+const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|CustomerAccess|CustomerInvoiceList|ChargingPanel|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
 const chargingPushStubs = {
   './src/ContractActions': 'export const ContractActions = () => null;',
   './src/MarketPrices': 'export const MarketPrices = () => null;',
