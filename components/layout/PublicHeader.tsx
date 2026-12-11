@@ -3,7 +3,7 @@
 
 import Link from '@/components/navigation/IntentLink'
 import { usePathname } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import GridexLogo from '@/components/brand/GridexLogo'
 import LogoutForm from '@/components/account/LogoutForm'
 
@@ -33,16 +33,42 @@ function maskEmail(email: string): string {
   return `${visibleLocal}${'*'.repeat(Math.min(5, Math.max(2, local.length - visibleLocal.length)))}@${domain}`
 }
 
+const navigationMenus = [
+  {
+    id: 'charging',
+    label: 'Laddabonnemang',
+    links: [
+      { href: '/foretag/flottladdning', label: 'Företag' },
+      { href: '/laddning', label: 'Privat' },
+    ],
+  },
+  {
+    id: 'support',
+    label: 'Kundservice',
+    links: [
+      { href: '/kundservice', label: 'Kontakta oss' },
+      { href: '/elpriser', label: 'Priser' },
+      { href: '/guider', label: 'Guider' },
+      { href: '/vanliga-fragor', label: 'Vanliga frågor' },
+      { href: '/elpriser/elpris-idag', label: 'Elpris idag' },
+    ],
+  },
+] as const
+
+type MenuId = typeof navigationMenus[number]['id']
+
 function NavLink({
   href,
   label,
   pathname,
   onClick,
+  panel = false,
 }: {
   href: string
   label: string
   pathname: string
   onClick?: () => void
+  panel?: boolean
 }) {
   const active = pathname === href
 
@@ -52,11 +78,11 @@ function NavLink({
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={[
-        'group relative inline-flex min-h-11 items-center text-sm font-medium transition-colors duration-200',
-        'after:absolute after:bottom-1 after:left-0 after:h-px after:w-full after:origin-left after:bg-[var(--gx-accent)] after:transition-transform after:duration-200',
-        active
-          ? 'text-[var(--gx-text)] after:scale-x-100'
-          : 'text-[var(--gx-text-muted)] after:scale-x-0 hover:text-[var(--gx-text)] hover:after:scale-x-100',
+        'min-h-11 items-center font-medium transition-colors duration-200',
+        panel
+          ? 'flex rounded-lg px-3 text-sm hover:bg-white/5'
+          : 'inline-flex min-w-11 justify-center whitespace-nowrap text-xs underline-offset-8 hover:underline sm:text-sm',
+        active ? 'text-[var(--gx-accent)]' : 'text-[var(--gx-text-muted)] hover:text-[var(--gx-text)]',
       ].join(' ')}
     >
       {label}
@@ -73,9 +99,34 @@ export default function PublicHeader({
   authenticatedEmail = null,
   resolveAuthClientSide = false,
 }: PublicHeaderProps) {
-  const [open, setOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<MenuId | null>(null)
   const [sessionEmail, setSessionEmail] = useState<string | null>(authenticatedEmail)
   const pathname = usePathname()
+  const navigationId = useId()
+  const menuButton = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!openMenu) return
+    const trigger = menuButton.current
+
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !trigger?.parentElement?.contains(event.target)) setOpenMenu(null)
+    }
+
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      setOpenMenu(null)
+      trigger?.focus()
+    }
+
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [openMenu])
 
   useEffect(() => {
     if (!resolveAuthClientSide || authenticatedEmail || !hasBrowserSessionCookie()) return
@@ -108,72 +159,108 @@ export default function PublicHeader({
   const maskedEmail = sessionEmail ? maskEmail(sessionEmail) : null
   const showCheckoutSessionNotice = isAuthenticated && pathname === '/teckna-avtal'
 
+  const closeMenu = () => setOpenMenu(null)
+  const accountActions = isAuthenticated ? (
+    <>
+      <div className="hidden max-w-40 truncate text-xs text-[var(--gx-text-subtle)] xl:block" title="Du är inloggad">
+        <span className="sr-only">Inloggad som </span>
+        {maskedEmail}
+      </div>
+      <Link
+        href="/mina-sidor"
+        className="inline-flex min-h-11 items-center whitespace-nowrap text-sm font-medium text-[var(--gx-text-muted)] hover:text-[var(--gx-text)]"
+        onClick={closeMenu}
+      >
+        Mina sidor
+      </Link>
+      <LogoutForm redirectTo="/" variant="ghost" className="shrink-0 whitespace-nowrap [&_button]:min-h-11" />
+    </>
+  ) : (
+    <Link
+      href="/login"
+      className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-[var(--gx-border)] px-3 text-sm font-semibold text-[var(--gx-text)] hover:bg-white/5"
+      onClick={closeMenu}
+    >
+      Logga in
+    </Link>
+  )
+
   return (
     <header className="sticky top-0 z-50 border-b border-[var(--gx-border)] bg-[var(--gx-canvas)]/95">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-2">
-        <Link href="/" className="flex shrink-0 items-center" aria-label="Gridex startsida">
-          <GridexLogo className="h-[68px] w-auto max-w-none sm:h-[72px]" inverted priority />
+      <div className="mx-auto grid max-w-6xl grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 px-2 pt-1 sm:px-6 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:gap-x-6 lg:py-2">
+        <Link href="/" className="flex w-fit shrink-0 items-center" aria-label="Gridex startsida" onClick={closeMenu}>
+          <GridexLogo className="h-11 w-auto max-w-none lg:h-[68px]" inverted priority />
         </Link>
 
-        <nav className="hidden items-center gap-4 lg:flex xl:gap-6" aria-label="Huvudnavigation">
-          <NavLink href="/#rakna-elpris" label="Räkna elpris" pathname={pathname} />
-          <NavLink href="/elavtal" label="Elavtal" pathname={pathname} />
-          <NavLink href="/laddning" label="Laddning" pathname={pathname} />
-          <NavLink href="/foretag/flottladdning" label="Företag" pathname={pathname} />
-          <NavLink href="/elpriser" label="Elpriser" pathname={pathname} />
-          <NavLink href="/elpriser/elpris-idag" label="Elpris idag" pathname={pathname} />
-          <NavLink href="/guider" label="Guider" pathname={pathname} />
-          <NavLink href="/kundservice" label="Kundservice" pathname={pathname} />
-        </nav>
-
-        <div className="hidden items-center gap-4 lg:flex">
-          {isAuthenticated ? (
-            <div className="flex items-center gap-3">
-              <div className="max-w-40 truncate text-xs text-[var(--gx-text-subtle)]" title="Du är inloggad">
-                <span className="sr-only">Inloggad som </span>
-                {maskedEmail}
-              </div>
-              <Link
-                href="/mina-sidor"
-                className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--gx-text-muted)] transition-colors duration-200 hover:text-[var(--gx-text)]"
-              >
-                Mina sidor
-              </Link>
-              <LogoutForm
-                redirectTo="/"
-                variant="ghost"
-                label="Logga ut"
-                className="w-24"
-              />
-            </div>
-          ) : (
-            <Link
-              href="/mina-sidor"
-              className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--gx-text-muted)] transition-colors duration-200 hover:text-[var(--gx-text)]"
-            >
-              Mina sidor
-            </Link>
-          )}
-
-          <Link
-            href="/teckna-avtal"
-            className="group inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--gx-radius-sm)] bg-[var(--gx-accent)] px-4 py-2 text-sm font-semibold text-[var(--gx-accent-ink)] transition-[background-color,transform] duration-200 hover:-translate-y-0.5 hover:bg-[var(--gx-accent-hover)]"
-          >
-            Teckna elavtal
-            <span aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5">→</span>
-          </Link>
+        <div className="flex items-center justify-end gap-3 lg:hidden">
+          {accountActions}
         </div>
 
-        <button
-          type="button"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--gx-radius-sm)] border border-[var(--gx-border)] px-3 py-2 text-sm font-medium text-[var(--gx-text)] transition-colors duration-200 hover:bg-white/[0.04] lg:hidden"
-          onClick={() => setOpen((v) => !v)}
-          aria-label={open ? 'Stäng meny' : 'Öppna meny'}
-          aria-expanded={open}
-          aria-controls="gridex-mobile-navigation"
-        >
-          {open ? 'Stäng' : 'Meny'}
-        </button>
+        <nav className="relative col-span-2 min-w-0 lg:col-span-1" aria-label="Huvudnavigation">
+          <ul className="flex items-center justify-between sm:justify-center sm:gap-6">
+            <li><NavLink href="/elavtal" label="Elavtal" pathname={pathname} onClick={closeMenu} /></li>
+            <li><NavLink href="/#rakna-elpris" label="Kolla pris" pathname={pathname} onClick={closeMenu} /></li>
+            {navigationMenus.map(menu => {
+              const expanded = openMenu === menu.id
+              const panelId = `${navigationId}-${menu.id}`
+              const active = menu.links.some(({ href }) => href === pathname)
+
+              return (
+                <li
+                  className="sm:relative"
+                  key={menu.id}
+                  onBlur={event => {
+                    if (expanded && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeMenu()
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={[
+                      'inline-flex min-h-11 min-w-11 items-center justify-center gap-1 whitespace-nowrap text-xs font-medium underline-offset-8 hover:underline sm:text-sm',
+                      active ? 'text-[var(--gx-accent)]' : 'text-[var(--gx-text-muted)] hover:text-[var(--gx-text)]',
+                    ].join(' ')}
+                    aria-expanded={expanded}
+                    aria-controls={panelId}
+                    onClick={event => {
+                      menuButton.current = event.currentTarget
+                      setOpenMenu(expanded ? null : menu.id)
+                    }}
+                  >
+                    {menu.label}
+                    <span
+                      aria-hidden="true"
+                      className={['size-1.5 shrink-0 border-b border-r border-current', expanded ? 'rotate-[225deg]' : 'rotate-45'].join(' ')}
+                    />
+                  </button>
+                  <ul
+                    className="absolute inset-x-0 top-full z-10 rounded-xl border border-[var(--gx-border)] bg-[var(--gx-canvas)] p-2 shadow-lg sm:inset-x-auto sm:left-0 sm:w-max sm:min-w-44"
+                    hidden={!expanded}
+                    id={panelId}
+                  >
+                    {menu.links.map(({ href, label }) => (
+                      <li key={href}>
+                        <NavLink
+                          href={href}
+                          label={label}
+                          pathname={pathname}
+                          panel
+                          onClick={() => {
+                            closeMenu()
+                            if (href === pathname) menuButton.current?.focus()
+                          }}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              )
+            })}
+          </ul>
+        </nav>
+
+        <div className="hidden items-center justify-end gap-3 lg:flex">
+          {accountActions}
+        </div>
       </div>
 
       {showCheckoutSessionNotice ? (
@@ -192,57 +279,6 @@ export default function PublicHeader({
         </div>
       ) : null}
 
-      {open ? (
-        <div id="gridex-mobile-navigation" className="border-t border-[var(--gx-border)] bg-[var(--gx-canvas)] lg:hidden">
-          <div className="mx-auto max-w-6xl px-6 py-4">
-            <nav className="grid divide-y divide-[var(--gx-border)]" aria-label="Mobilnavigation">
-              <NavLink href="/#rakna-elpris" label="Räkna elpris" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/elavtal" label="Elavtal" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/laddning" label="Laddning" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/foretag/flottladdning" label="Företag" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/elpriser" label="Elpriser" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/elpriser/elpris-idag" label="Elpris idag" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/guider" label="Guider" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/kundservice" label="Kundservice" pathname={pathname} onClick={() => setOpen(false)} />
-              <NavLink href="/vanliga-fragor" label="Vanliga frågor" pathname={pathname} onClick={() => setOpen(false)} />
-            </nav>
-
-            <div className="mt-4 border-t border-[var(--gx-border)] pt-4">
-              {isAuthenticated ? (
-                <div className="space-y-3">
-                  <div className="text-xs text-[var(--gx-text-subtle)]">
-                    Inloggad som <span className="font-medium text-[var(--gx-text)]">{maskedEmail}</span>
-                  </div>
-                  <Link
-                    href="/mina-sidor"
-                    className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--gx-text)]"
-                    onClick={() => setOpen(false)}
-                  >
-                    Mina sidor
-                  </Link>
-                  <LogoutForm redirectTo="/" variant="ghost" label="Logga ut" />
-                </div>
-              ) : (
-                <Link
-                  href="/mina-sidor"
-                  className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--gx-text)]"
-                  onClick={() => setOpen(false)}
-                >
-                  Mina sidor
-                </Link>
-              )}
-
-              <Link
-                href="/teckna-avtal"
-                className="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--gx-radius-sm)] bg-[var(--gx-accent)] px-4 py-3 text-center text-sm font-semibold text-[var(--gx-accent-ink)] transition-colors duration-200 hover:bg-[var(--gx-accent-hover)]"
-                onClick={() => setOpen(false)}
-              >
-                Teckna elavtal <span aria-hidden="true">→</span>
-              </Link>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </header>
   )
 }

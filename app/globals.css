@@ -78,6 +78,10 @@ header.sticky.top-0.z-50 {
   backdrop-filter: blur(14px);
 }
 
+#rakna-elpris {
+  scroll-margin-top: 7rem;
+}
+
 /* Homepage hero actions: transparent by default, with restrained borders and hover feedback. */
 a[href="#rakna-elpris"][class*="bg-[var(--gx-accent)]"] {
   border: 1px solid var(--gx-border-strong);

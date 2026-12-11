@@ -25,23 +25,23 @@ export default function ChargingPage() {
           <p className="mt-5 max-w-lg text-lg leading-8 text-[var(--gx-text-muted)]">Ett laddabonnemang för din bil, med ersättning för verifierad hemmaladdning och publik laddning inom det avtalade nätverket.</p>
           <a className="mt-7 inline-flex min-h-12 items-center rounded-lg bg-[var(--gx-accent)] px-5 font-semibold text-[var(--gx-accent-ink)] hover:bg-[var(--gx-accent-hover)]" href={signIn ? '#abonnemang' : '#sa-fungerar-laddningen'}>{signIn ? 'Jämför laddabonnemangen' : 'Så fungerar laddningen'}</a>
         </div>
-        <figure>
-          <Image className="aspect-[3/2] w-full rounded-3xl object-cover" src="/charging/laddpunkt.webp" alt="Laddkabel ansluten till en publik laddpunkt" width={1200} height={799} sizes="(min-width: 1152px) 536px, (min-width: 768px) 47vw, 100vw" preload />
-          <figcaption className="mt-2 text-sm text-[var(--gx-text-muted)]">
-            Beskuret foto av Ivan Radic.{' '}
-            <a className="underline underline-offset-4" href="https://commons.wikimedia.org/wiki/File:Close-up_of_an_electric_car_charging_station_with_a_car_plugged_in.jpg">Original</a>
-            {' · '}
-            <a className="underline underline-offset-4" href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>
-          </figcaption>
-        </figure>
+        <Image
+          className="aspect-[3/2] w-full rounded-3xl object-cover"
+          src="/charging/gridex-hemmaladdning.webp"
+          alt="Elbil ansluten till en laddbox vid ett hus"
+          width={1296}
+          height={864}
+          sizes="(min-width: 1152px) 536px, (min-width: 768px) 47vw, 100vw"
+          preload
+        />
       </section>
 
-      <section id="abonnemang" className="scroll-mt-24 py-8" aria-labelledby="charging-offers-heading">
-        <h2 id="charging-offers-heading" className="mb-6 text-3xl font-semibold tracking-tight"><span id="erbjudanden" className="scroll-mt-24">{signIn ? 'Välj laddabonnemang' : 'Laddabonnemang'}</span></h2>
+      <section id="abonnemang" className="scroll-mt-28 py-8 lg:scroll-mt-24" aria-labelledby="charging-offers-heading">
+        <h2 id="charging-offers-heading" className="mb-6 text-3xl font-semibold tracking-tight"><span id="erbjudanden" className="scroll-mt-28 lg:scroll-mt-24">{signIn ? 'Välj laddabonnemang' : 'Laddabonnemang'}</span></h2>
         <ChargingOffers />
       </section>
 
-      <section id="sa-fungerar-laddningen" className="scroll-mt-24 py-10" aria-labelledby="charging-details-heading">
+      <section id="sa-fungerar-laddningen" className="scroll-mt-28 py-10 lg:scroll-mt-24" aria-labelledby="charging-details-heading">
         <h2 id="charging-details-heading" className="mb-6 text-3xl font-semibold tracking-tight">Så fungerar laddningen</h2>
         <div className="grid gap-7 border-y border-white/10 py-6 md:grid-cols-3">
           <div><h3 className="mb-2 text-lg font-semibold">Hemmaladdning</h3><p className="leading-7 text-[var(--gx-text-muted)]">En kompatibel laddbox behöver kunna mäta energin för rätt bil. Ersättning för verifierad laddning visas på laddfakturan enligt abonnemangsvillkoren.</p></div>
@@ -68,7 +68,7 @@ export default function ChargingPage() {
         </div>
       </section>
 
-      <section id="fragor" className="scroll-mt-24 border-t border-white/10 py-8" aria-labelledby="charging-faq-heading">
+      <section id="fragor" className="scroll-mt-28 border-t border-white/10 py-8 lg:scroll-mt-24" aria-labelledby="charging-faq-heading">
         <h2 id="charging-faq-heading" className="mb-4 text-3xl font-semibold tracking-tight">Vanliga frågor om laddabonnemanget</h2>
         <div className="divide-y divide-white/10">
           <details className="py-4">
