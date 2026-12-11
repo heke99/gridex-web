@@ -1,0 +1,3 @@
+:global(html):has(.documentation) {
+  scroll-behavior: auto;
+}

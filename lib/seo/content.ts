@@ -1622,6 +1622,10 @@ export const guideRoutePaths = ['/guider', ...guidePages.map((page) => page.path
 
 export const canonicalPublicRoutes = [
   '/',
+  '/laddning',
+  '/energiguide',
+  '/foretag/flottladdning',
+  '/utvecklare',
   '/elavtal',
   ...moneyRoutePaths,
   ...elprisRoutePaths,

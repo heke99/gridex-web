@@ -115,9 +115,11 @@ export default function PublicHeader({
           <GridexLogo className="h-[68px] w-auto max-w-none sm:h-[72px]" inverted priority />
         </Link>
 
-        <nav className="hidden items-center gap-7 lg:flex" aria-label="Huvudnavigation">
+        <nav className="hidden items-center gap-4 lg:flex xl:gap-6" aria-label="Huvudnavigation">
           <NavLink href="/#rakna-elpris" label="Räkna elpris" pathname={pathname} />
           <NavLink href="/elavtal" label="Elavtal" pathname={pathname} />
+          <NavLink href="/laddning" label="Laddning" pathname={pathname} />
+          <NavLink href="/foretag/flottladdning" label="Företag" pathname={pathname} />
           <NavLink href="/elpriser" label="Elpriser" pathname={pathname} />
           <NavLink href="/elpriser/elpris-idag" label="Elpris idag" pathname={pathname} />
           <NavLink href="/guider" label="Guider" pathname={pathname} />
@@ -196,6 +198,8 @@ export default function PublicHeader({
             <nav className="grid divide-y divide-[var(--gx-border)]" aria-label="Mobilnavigation">
               <NavLink href="/#rakna-elpris" label="Räkna elpris" pathname={pathname} onClick={() => setOpen(false)} />
               <NavLink href="/elavtal" label="Elavtal" pathname={pathname} onClick={() => setOpen(false)} />
+              <NavLink href="/laddning" label="Laddning" pathname={pathname} onClick={() => setOpen(false)} />
+              <NavLink href="/foretag/flottladdning" label="Företag" pathname={pathname} onClick={() => setOpen(false)} />
               <NavLink href="/elpriser" label="Elpriser" pathname={pathname} onClick={() => setOpen(false)} />
               <NavLink href="/elpriser/elpris-idag" label="Elpris idag" pathname={pathname} onClick={() => setOpen(false)} />
               <NavLink href="/guider" label="Guider" pathname={pathname} onClick={() => setOpen(false)} />

@@ -36,6 +36,9 @@ export default function Footer() {
 
         <div className="space-y-2">
           <div className="font-semibold text-white">Elpriser och guider</div>
+          <Link href="/laddning" className="block hover:text-white">Laddning</Link>
+          <Link href="/energiguide" className="block hover:text-white">Energiguiden</Link>
+          <Link href="/foretag/flottladdning" className="block hover:text-white">Flottladdning</Link>
           <Link href="/elpriser/elpris-idag" className="block hover:text-white">Elpris idag</Link>
           <Link href="/elpriser/spotpris-el" className="block hover:text-white">Spotpris el</Link>
           <Link href="/elpriser/se1" className="block hover:text-white">Elpris SE1</Link>
