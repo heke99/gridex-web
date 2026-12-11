@@ -60,6 +60,11 @@ export default async function ChargingDetailPage(props: ChargingDetailProps) {
       ) : (
         <p role="status">{subject ? 'Öppna laddportalen för att läsa dina uppgifter.' : 'Inloggningen kan inte verifieras just nu.'}</p>
       )}
+      {order?.initialInvoiceAvailable && <Link
+        href={`${customerAppWebPath(target)}/faktura?${new URLSearchParams({account:order.accountId})}`}
+        prefetch={false}
+        className="mt-4 inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
+      >Kontrollera abonnemangets första faktura</Link>}
       {agreement && (
         <section aria-labelledby="charging-agreement-title" className="mt-5 space-y-3 rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 id="charging-agreement-title" className="text-xl font-semibold">Avtalsuppgifter</h2>

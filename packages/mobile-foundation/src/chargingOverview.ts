@@ -300,6 +300,7 @@ export type ChargingDetail = {
   createdAt: string
   energyWh: number | null
   checkoutFailure?: ChargingCheckoutFailure
+  initialInvoiceAvailable?: true
   agreement?: ChargingOrderAgreement
   withdrawal?: ChargingWithdrawal
 }
@@ -323,7 +324,7 @@ type ChargingTermsDocumentEvidence = {
   issuerOrganizationNumber: string
 }
 
-export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement' | 'withdrawal'>
+export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement' | 'initialInvoiceAvailable' | 'withdrawal'>
 
 export type ChargingOrders = {
   accountId: string
@@ -537,6 +538,7 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
   const row = record(payload)
   if (row.id !== target.reference) throw new Error('Invalid charging detail reference')
   const session = target.section === 'laddsession'
+  const acceptedOrder = !session && (row.status === 'paid' || row.status === 'refunded')
   const energyWh = session ? row.energyWh : null
   if (energyWh !== null && (typeof energyWh !== 'number' || !Number.isSafeInteger(energyWh) || energyWh < 0)) {
     throw new Error('Invalid charging energy')
@@ -550,8 +552,8 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     createdAt: date(row.createdAt),
     energyWh,
     ...(!session ? parseChargingCheckoutFailure(row) : {}),
-    ...(!session && (row.status === 'paid' || row.status === 'refunded') && row.agreement !== undefined
-      ? {agreement:parseChargingOrderAgreement(row.agreement)} : {}),
+    ...(acceptedOrder && row.agreement !== undefined ? {agreement:parseChargingOrderAgreement(row.agreement)} : {}),
+    ...(acceptedOrder && row.initialInvoiceAvailable === true ? {initialInvoiceAvailable:true} : {}),
     ...(!session && row.withdrawal !== undefined ? {withdrawal:parseChargingWithdrawal(row.withdrawal)} : {}),
   }
 }

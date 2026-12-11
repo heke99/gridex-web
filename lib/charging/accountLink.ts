@@ -107,7 +107,8 @@ export async function callChargingService(subject: string, op: Operation, target
     if (response.status === 404 && op === 'charging.read') {
       const body = await response.json().catch(() => null)
       if (body?.error === 'charging_item_not_found' ||
-        (body?.error === 'charging_invoice_unavailable' && target.startsWith(chargingHomeSettlementsPath + '/') && target.includes('/invoice?'))) {
+        (body?.error === 'charging_invoice_unavailable' && target.includes('/invoice?') &&
+          [chargingHomeSettlementsPath,chargingOrdersPath].some(path => target.startsWith(path + '/')))) {
         throw new ChargingServiceError(404, body.error)
       }
     }
@@ -226,12 +227,40 @@ export async function loadChargingHomeInvoice(subject: string, requested: {accou
   const target = `${chargingHomeSettlementsPath}/${subscription}/${month}/invoice?${query}`
   const invoice = record(await callChargingService(subject, 'charging.read', target))
   const details = chargingInvoiceDetails(invoice)
-  const pdfUrl = approvedDocumentUrl(invoice.pdfUrl, ['https://pay.stripe.com'])
+  const pdfUrl = chargingInvoicePdfUrl(invoice.pdfUrl)
   if (invoice.accountId !== account.toLowerCase() || invoice.subscriptionId !== subscription.toLowerCase() ||
-    invoice.month !== month || !pdfUrl || !/^\/invoice\/(?:[A-Za-z0-9_-]+\/)+pdf$/.test(new URL(pdfUrl).pathname)) {
+    invoice.month !== month || !pdfUrl) {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }
   return {...details,pdfUrl}
+}
+
+export async function loadChargingInitialInvoice(subject: string, requested: {account: string; order: string}) {
+  const {account,order} = requested
+  if (!isChargingId(account) || !isChargingId(order)) throw new ChargingServiceError(404,'charging_invoice_unavailable')
+
+  const query = new URLSearchParams({account:account.toLowerCase()})
+  const target = `${chargingOrdersPath}/${order.toLowerCase()}/invoice?${query}`
+  const invoice = record(await callChargingService(subject,'charging.read',target))
+  const details = chargingInvoiceDetails(invoice)
+  const pdfUrl = chargingInvoicePdfUrl(invoice.pdfUrl)
+  const {periodStartsAt,periodEndsAt} = invoice
+  if (invoice.accountId !== account.toLowerCase() || invoice.orderId !== order.toLowerCase() || details.status !== 'paid' ||
+    !pdfUrl || !isInvoicePeriodDate(periodStartsAt) || !isInvoicePeriodDate(periodEndsAt) || periodStartsAt >= periodEndsAt) {
+    throw new ChargingServiceError(503,'charging_unavailable')
+  }
+  return {...details,pdfUrl,periodStartsAt,periodEndsAt}
+}
+
+function isInvoicePeriodDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value
+}
+
+function chargingInvoicePdfUrl(value: unknown) {
+  const url = approvedDocumentUrl(value,['https://pay.stripe.com'])
+  return url && /^\/invoice\/(?:[A-Za-z0-9_-]+\/)+pdf$/.test(new URL(url).pathname) ? url : null
 }
 
 function chargingInvoiceDetails(invoice: Record<string, unknown>) {
