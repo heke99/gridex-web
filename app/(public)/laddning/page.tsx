@@ -24,6 +24,9 @@ export default function ChargingPage() {
           <h1 className="max-w-[13ch] text-5xl font-semibold tracking-tight sm:text-6xl">Ladda hemma och på vägen</h1>
           <p className="mt-5 max-w-lg text-lg leading-8 text-[var(--gx-text-muted)]">Ett laddabonnemang för din bil, med ersättning för verifierad hemmaladdning och publik laddning inom det avtalade nätverket.</p>
           <a className="mt-7 inline-flex min-h-12 items-center rounded-lg bg-[var(--gx-accent)] px-5 font-semibold text-[var(--gx-accent-ink)] hover:bg-[var(--gx-accent-hover)]" href={signIn ? '#abonnemang' : '#sa-fungerar-laddningen'}>{signIn ? 'Jämför laddabonnemangen' : 'Så fungerar laddningen'}</a>
+          <div className="mt-1">
+            <Link href="/laddning/inbjudan" className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4">Jag har en laddinbjudan</Link>
+          </div>
         </div>
         <Image
           className="aspect-[3/2] w-full rounded-3xl object-cover"
