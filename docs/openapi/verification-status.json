@@ -1,17 +1,17 @@
 {
   "live_sync_verified": true,
-  "verified_at": "2026-12-09T10:13:24.525Z",
-  "contract_version": "2026-12-07.1",
+  "verified_at": "2026-12-12T10:21:49.607Z",
+  "contract_version": "2026-12-10.1",
   "runtime_contract_version": "2026-10-09.1",
   "specifications": {
     "website-integration-v1.json": {
-      "sha256": "9b82e4a54851a4c9863b2edffd14abe5e4e6ff1b97bb052c1887bc1dc1d77283"
+      "sha256": "a2268d3f76a6ce877142725f35900009f64ea457f8ff070a1df398656f384e68"
     },
     "customer-portal-v1.json": {
-      "sha256": "55bbea41ff6ea27065089eedc3d02834d18307e176c6a51f78025c045c9fd98d"
+      "sha256": "b8d21829fce33136a9cf8d09762f846d495e49ac9e2b401e11b39598583db95f"
     },
     "staff-v1.json": {
-      "sha256": "e270b5a59fe628e371ea22d4abe2e1d3d6a78ab48d5b6043d20043d1e95ae530"
+      "sha256": "5b12354480f17662050db45573c7afedfbf934f3bba57aef1d4f9047793718fa"
     }
   }
 }
