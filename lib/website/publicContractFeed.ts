@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { unstable_cache } from 'next/cache.js'
 import { after } from 'next/server.js'
 import {
@@ -70,8 +71,37 @@ function safeOpsError(error: unknown) {
   }
 }
 
-export function logWebsitePublicContractFeedError(context: string, error: unknown): void {
-  console.error(`[${context}] public contracts load failed`, safeOpsError(error))
+function localSupportReference(): string {
+  return randomUUID().slice(0, 8).toUpperCase()
+}
+
+export function logWebsitePublicContractFeedError(
+  context: string,
+  error: unknown,
+  { includeSupportReference = false }: { includeSupportReference?: boolean } = {},
+): string | null {
+  const details = safeOpsError(error)
+  const reference = includeSupportReference
+    ? details.request_id ?? details.correlation_id ?? localSupportReference()
+    : null
+  console.error(`[${context}] public contracts load failed`, reference === null
+    ? details
+    : { ...details, support_reference: reference })
+  return reference
+}
+
+export function logWebsiteBlockedPublicContractFeed(
+  context: string,
+  snapshot: Pick<OpsPublicContractsSnapshot, 'upstream_request_id' | 'upstream_correlation_id' | 'publication_revision'>,
+): string {
+  const reference = snapshot.upstream_request_id?.trim()
+    || snapshot.upstream_correlation_id?.trim()
+    || (snapshot.publication_revision === null ? localSupportReference() : `PUB-${snapshot.publication_revision}`)
+  console.warn(`[${context}] no public contracts can be displayed`, {
+    support_reference: reference,
+    publication_revision: snapshot.publication_revision,
+  })
+  return reference
 }
 
 function readinessReasonCode(reason: string): string {
