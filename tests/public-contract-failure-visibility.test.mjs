@@ -45,8 +45,19 @@ const cards = items.map(contract => ({
   display: { onlineReady: true, headline: contract.name, rows: [], ctaHref: `/teckna-avtal?offer=${contract.offer_reference}` },
 }))
 
-function loadPage(file, liveSignupEnabled, { checkoutContext, loadFeed, liveContracts = [] } = {}) {
+function loadModule(file, modules, globals = {}) {
   const mod = { exports: {} }
+  const compiled = ts.transpileModule(read(file), {
+    fileName: file,
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  runInNewContext(compiled, { require: name => modules[name] ?? {}, module: mod, exports: mod.exports, URL, ...globals })
+  return mod.exports
+}
+
+function loadPage(file, liveSignupEnabled, {
+  checkoutContext, loadFeed, liveContracts = [], feedLogging = { logWebsitePublicContractFeedError: () => {} },
+} = {}) {
   const jsx = (type, props) => ({ type, props })
   const modules = {
     'node:crypto': { randomUUID },
@@ -75,20 +86,15 @@ function loadPage(file, liveSignupEnabled, { checkoutContext, loadFeed, liveCont
     '@/lib/website/customerFacingCopy': { CUSTOMER_CATALOG_PAUSED_NOTICE },
     '@/lib/website/priceOptionTerms': priceOptionTerms,
     '@/lib/website/publicContractFeed': {
+      ...feedLogging,
       loadWebsitePublicContractFeed: loadFeed ?? (async () => ({ contracts: items, cards, state: 'feed_loaded_with_contracts', snapshot: { stale: false } })),
-      logWebsitePublicContractFeedError: () => {},
     },
     '@/lib/website/checkoutContextStore': { readWebsiteCheckoutContext: async () => checkoutContext },
     '@/lib/website/publicPricingVisibility': { sanitizePricingComponentsBeforeAreaResolution: () => [] },
     '@/lib/supabase/server': { createSupabaseServerActionClient: async () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) },
     '@/lib/content/faq': { faqByIds: () => [], checkoutFaqItems: [] },
   }
-  const compiled = ts.transpileModule(read(file), {
-    fileName: file,
-    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText
-  runInNewContext(compiled, { require: name => modules[name] ?? {}, module: mod, exports: mod.exports, URL })
-  return mod.exports.default
+  return loadModule(file, modules).default
 }
 
 function flatten(node) {
@@ -149,6 +155,84 @@ const expiredCatalog = loadPage(catalog, true, { loadFeed: async () => { throw n
 const expired = await renderCatalogue(expiredCatalog)
 assert.ok(expired.some(node => node.props?.children === 'Avtalen kan inte laddas just nu'))
 assert.ok(!expired.some(node => node.type === 'article' || node.props?.href?.startsWith('/teckna-avtal')))
+
+const upstreamError = Object.assign(new Error('synthetic service detail'), {
+  status: 503, code: 'synthetic_outage', requestId: 'REQ-SYNTHETIC', correlationId: 'CORR-SYNTHETIC',
+})
+const upstreamCorrelationError = Object.assign(new Error('synthetic service detail'), {
+  status: 503, code: 'synthetic_outage', requestId: null, correlationId: 'CORR-ONLY',
+})
+const blocked = {
+  state: 'feed_loaded_with_blocked_contracts',
+  contracts: [],
+  cards: [],
+  snapshot: { stale: false, publication_revision: 98 },
+}
+for (const { label, error, feed, expected } of [
+  { label: 'fetch failure without upstream ID', error: new Error('synthetic transport detail'), expected: /^[0-9A-F]{8}$/ },
+  { label: 'upstream request ID', error: upstreamError, expected: 'REQ-SYNTHETIC' },
+  { label: 'upstream correlation ID', error: upstreamCorrelationError, expected: 'CORR-ONLY' },
+  { label: 'blocked publication', feed: blocked, expected: 'PUB-98' },
+  {
+    label: 'blocked publication with a blank upstream request header',
+    feed: { ...blocked, snapshot: { ...blocked.snapshot, upstream_request_id: '', upstream_correlation_id: 'CORR-PUB' } },
+    expected: 'CORR-PUB',
+  },
+  { label: 'blocked publication without revision', feed: { ...blocked, snapshot: { stale: false, publication_revision: null } }, expected: /^[0-9A-F]{8}$/ },
+  { label: 'authoritative empty publication', feed: { ...blocked, state: 'feed_loaded_empty' }, expected: null },
+]) {
+  const entries = []
+  const feedLogging = loadModule('lib/website/publicContractFeed.ts', {
+    'node:crypto': { randomUUID },
+    'next/cache.js': { unstable_cache: read => read },
+    '@/lib/ops/client': {
+      isOpsError: value => [upstreamError, upstreamCorrelationError].includes(value),
+      isTransientOpsError: () => Boolean(error),
+    },
+  }, {
+    Error,
+    console: {
+      error: (_message, details) => entries.push({ level: 'error', details }),
+      warn: (_message, details) => entries.push({ level: 'warn', details }),
+    },
+  })
+  const nodes = await renderCatalogue(loadPage(catalog, true, {
+    feedLogging,
+    loadFeed: async () => {
+      if (error) throw error
+      return feed
+    },
+  }))
+  const texts = nodes.flatMap(node => [node.props?.children].flat())
+  const supportReferences = nodes.flatMap(node => {
+    const children = node.props?.children
+    return Array.isArray(children) && children[0] === 'Supportreferens: ' ? [children[1]] : []
+  })
+  if (expected === null) {
+    assert.deepEqual(supportReferences, [], label)
+    assert.deepEqual(entries, [], label)
+    assert.ok(texts.includes('Inga elavtal finns att visa just nu'), label)
+    continue
+  }
+  assert.equal(supportReferences.length, 1, label)
+  assert.equal(entries.length, 1, label)
+  const [reference] = supportReferences
+  assert.equal(entries[0].details.support_reference, reference, label)
+  assert.equal(entries[0].level, error ? 'error' : 'warn', label)
+  if (typeof expected === 'string') assert.equal(reference, expected, label)
+  else assert.match(reference, expected, label)
+  if (error) assert.equal(entries[0].details.message, error.message, label)
+  if (feed) assert.equal(entries[0].details.publication_revision, feed.snapshot.publication_revision, label)
+  assert.ok(!texts.includes('Inga elavtal finns att visa just nu'), label)
+  assert.ok(!JSON.stringify(nodes).includes('synthetic service detail'), label)
+  assert.ok(!nodes.some(node => node.props?.href?.startsWith('/teckna-avtal')), label)
+
+  if (error === upstreamError) {
+    feedLogging.logWebsitePublicContractFeedError('existing catalogue caller', error)
+    assert.equal(entries[1].details.request_id, error.requestId, label)
+    assert.ok(!Object.hasOwn(entries[1].details, 'support_reference'), label)
+  }
+}
 
 let releaseHomeFeed
 let homeFeedLoads = 0

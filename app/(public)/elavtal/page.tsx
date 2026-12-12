@@ -1,13 +1,14 @@
-import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import FaqJsonLd from "@/components/seo/FaqJsonLd";
+import { getOpsClientStatus } from "@/lib/ops/client";
 import {
-  getOpsClientStatus,
-  isOpsError,
-} from "@/lib/ops/client";
-import { loadWebsitePublicContractFeed, logWebsitePublicContractFeedError, type WebsitePublicContractCard } from "@/lib/website/publicContractFeed";
+  loadWebsitePublicContractFeed,
+  logWebsiteBlockedPublicContractFeed,
+  logWebsitePublicContractFeedError,
+  type WebsitePublicContractCard,
+} from "@/lib/website/publicContractFeed";
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
 import { customerTypeLabel } from "@/lib/website/customerType";
 import { faqByIds } from "@/lib/content/faq";
@@ -148,19 +149,11 @@ async function ContractCatalogue() {
       stale = feed.snapshot.stale;
       blockedFeed = feed.state === "feed_loaded_with_blocked_contracts" && feed.contracts.length === 0;
       if (blockedFeed) {
-        supportReference =
-          feed.snapshot.upstream_request_id ??
-          feed.snapshot.upstream_correlation_id ??
-          (feed.snapshot.publication_revision !== null
-            ? `PUB-${feed.snapshot.publication_revision}`
-            : randomUUID().slice(0, 8).toUpperCase());
+        supportReference = logWebsiteBlockedPublicContractFeed("website contracts", feed.snapshot);
       }
     } catch (error) {
-      logWebsitePublicContractFeedError("website contracts", error);
       loadError = "Kunde inte hämta aktuella elavtal.";
-      supportReference = isOpsError(error)
-        ? error.requestId ?? error.correlationId ?? randomUUID().slice(0, 8).toUpperCase()
-        : randomUUID().slice(0, 8).toUpperCase();
+      supportReference = logWebsitePublicContractFeedError("website contracts", error, { includeSupportReference: true });
     }
   } else {
     loadError = "Aktuella elavtal kan inte hämtas just nu.";
