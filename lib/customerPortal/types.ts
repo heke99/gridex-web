@@ -1,3 +1,5 @@
+import type { MeteringDirection } from '@/lib/ops/meteringQuery'
+
 import type { OpsCustomerSupportCase, OpsCustomerSupportMessage } from '@/lib/ops/client/customerSupport'
 export type CustomerProfile = {
   user_id: string
@@ -90,6 +92,7 @@ export type CustomerInvoice = {
 
 export type CustomerMeteringValue = {
   id: string
+  direction: MeteringDirection | null
   metering_point_id: string | null
   metering_point_reference?: string | null
   resolution?: string | null

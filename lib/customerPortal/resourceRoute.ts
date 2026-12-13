@@ -1,5 +1,6 @@
 import { getCanonicalCustomerResource } from '@/lib/customerPortal/service'
-import { customerApiErrorResponse } from '@/lib/customerPortal/apiErrors'
+import { customerApiErrorResponse, validationError } from '@/lib/customerPortal/apiErrors'
+import { readInvoiceCursor } from '@/lib/customerPortal/invoicePagination'
 import type { OpsCustomerReadResource } from '@/lib/ops/client'
 import { privateJsonResponse } from '@/lib/api/webBoundary'
 
@@ -30,4 +31,24 @@ export async function customerResourceResponse(
       fallbackMessage: FALLBACK_MESSAGES[resource],
     })
   }
+}
+
+export function customerResourceResponseForPage(
+  request: Request,
+  resource: 'sites' | 'legal-acceptances' | 'powers-of-attorney',
+) {
+  const query = new URL(request.url).searchParams
+  const supportsLimit = resource !== 'sites'
+  if ([...query.keys()].some(key => key !== 'cursor' && !(supportsLimit && key === 'limit'))) {
+    return validationError('Ogiltiga sidparametrar.')
+  }
+  let cursor: string | null
+  try { cursor = readInvoiceCursor(query.getAll('cursor')) }
+  catch { return validationError('Ogiltig sidmarkör.', 'cursor') }
+
+  const limits = query.getAll('limit')
+  if (limits.length > 1 || (limits[0] !== undefined && !/^(?:[1-9]\d?|100)$/.test(limits[0]))) {
+    return validationError('Sidstorleken måste vara ett heltal mellan 1 och 100.', 'limit')
+  }
+  return customerResourceResponse(resource, undefined, supportsLimit && query.size > 0 ? query : cursor)
 }

@@ -12,6 +12,7 @@ import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { createSupabaseServerClient, getVerifiedServerUser } from '@/lib/supabase/server'
 import { isAuthServiceUnavailable } from '@/lib/supabase/authAvailability'
 import { OpsError } from '@/lib/ops/errors'
+import { meteringDirectionSchema } from '@/lib/ops/meteringQuery'
 import {
   fetchOpsCustomerPortalBundle,
   fetchOpsCustomerResource,
@@ -500,6 +501,7 @@ function mapOpsSwitchStatus(row: Record<string, unknown> | null): CustomerSwitch
 function mapOpsMeteringValue(row: Record<string, unknown>): CustomerMeteringValue {
   return {
     id: stableEntityId('metering', row, ['metering_value_reference', 'id', 'metering_value_id']),
+    direction: meteringDirectionSchema.safeParse(row.direction).data ?? null,
     metering_point_id: pick(row, ['metering_point_id', 'mpan']),
     metering_point_reference: pick(row, ['metering_point_reference']),
     resolution: pick(row, ['resolution']),
@@ -794,11 +796,13 @@ export async function getCanonicalCustomerResource(
     user,
     detail: Boolean(opaqueId),
   })
+  const cursor = listQuery instanceof URLSearchParams ? listQuery.get('cursor') : listQuery
+  const expectsPage = ['sites', 'legal-acceptances', 'powers-of-attorney'].includes(resource) &&
+    (Boolean(cursor) || Object.hasOwn(asRecord(payload), 'page'))
   return {
     data: canonicalData,
-    ...((resource === 'invoices' || resource === 'metering-values' || resource === 'documents' || resource === 'notifications') ? {
-      page: customerListPage(payload, listQuery instanceof URLSearchParams ? listQuery.get('cursor') : listQuery,
-        resource === 'notifications' ? 'notifications' : undefined),
+    ...((resource === 'invoices' || resource === 'metering-values' || resource === 'documents' || resource === 'notifications' || expectsPage) ? {
+      page: customerListPage(payload, cursor, resource === 'sites' || resource === 'notifications' ? resource : undefined),
     } : {}),
     authoritative: true,
     read_only: false,
