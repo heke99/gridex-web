@@ -64,6 +64,8 @@ export function parsePublicChargingOffers(payload: unknown, portalOrigin?: typeo
       destination: portalOrigin ? `${portalOrigin}${gridexPortal ? details.path : details.legacyPath}?partner=gridex` : destination as string,
     })
   }
+  const [ordinary, combined] = result
+  if (ordinary.amountMinor <= combined.amountMinor) return null
   return { version, offers: result }
 }
 
@@ -77,6 +79,37 @@ export async function loadPublicChargingOffers() {
     return response.ok ? parsePublicChargingOffers(await response.json(), configuredPublicChargingPortalOrigin()) : null
   } catch {
     return null
+  }
+}
+
+export async function loadGridexPublicChargingOffers() {
+  const portalReady = configuredPublicChargingPortalOrigin() === gridexPublicChargingPortalOrigin
+  const catalogue = await loadPublicChargingOffers()
+  if (!catalogue || portalReady) return catalogue
+
+  if (catalogue.offers.some(offer => offer.purchaseAvailable
+    || new URL(offer.termsUrl).origin !== gridexPublicChargingPortalOrigin)) return null
+
+  const termsUrls = new Set(catalogue.offers.map(offer => offer.termsUrl))
+  try {
+    const documents = await Promise.all([...termsUrls].map(url => fetch(url, {
+      method: 'HEAD',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(2500),
+    })))
+    if (documents.some(document => document.status !== 200
+      || document.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/pdf')) return null
+  } catch {
+    return null
+  }
+
+  return {
+    ...catalogue,
+    offers: catalogue.offers.map(offer => {
+      const path = offer.id === 'flexexa' ? chargingPartnerOfferPaths.standalone : chargingPartnerOfferPaths.combined
+      return { ...offer, destination: `${gridexPublicChargingPortalOrigin}${path}?partner=gridex` }
+    }),
   }
 }
 
