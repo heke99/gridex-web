@@ -10,6 +10,7 @@ import type { OpsCustomerApplicationResult } from '@/lib/ops/client/types'
 import { scopedSupabaseService } from '@/lib/supabase/service'
 import { websiteServerSigningKeyring } from '@/lib/website/serverTokenSecret'
 import type { WebsitePriceEvidence } from '@/lib/website/priceEvidence'
+const checkoutAttemptPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export type WebsiteCommunicationItem = {
   event_type?: string
@@ -297,6 +298,40 @@ export async function createWebsiteApplicationResult(input: {
   }
 
   return token
+}
+
+export async function recoverStoredWebsiteApplicationResult(input: {
+  submissionAttemptId: string
+  userId: string
+}): Promise<string | null> {
+  if (!checkoutAttemptPattern.test(input.submissionAttemptId) || !input.userId) return null
+  const encryption = activeResultCipher()
+  if (!encryption) return null
+
+  const { confirmedReceiptApplicationNumber } = await import('./submissionStore')
+  const application = await confirmedReceiptApplicationNumber(input.submissionAttemptId, input.userId)
+  if (!application) return null
+  const { data, error } = await serviceClient()
+    .from('website_application_results')
+    .select('submission_attempt_id,user_id,public_result,expires_at')
+    .eq('submission_attempt_id', input.submissionAttemptId)
+    .eq('user_id', input.userId)
+    .maybeSingle<StoredResultRow>()
+  if (error) throw new Error('Website result recovery storage is unavailable.')
+  if (!data || data.user_id !== input.userId || data.submission_attempt_id !== input.submissionAttemptId ||
+      !validPublicResult(data.public_result) || data.public_result.applicationNumber !== application) return null
+
+  const expiresAt = Date.parse(data.expires_at)
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null
+  const token = encodeStatelessResult({
+    version: 1,
+    issuedAt: new Date(expiresAt - RESULT_TTL_MS).toISOString(),
+    expiresAt: new Date(expiresAt).toISOString(),
+    submissionAttemptId: input.submissionAttemptId,
+    userId: input.userId,
+    result: data.public_result,
+  }, encryption)
+  return isWebsiteApplicationResultTokenShape(token) ? token : null
 }
 
 export async function readWebsiteApplicationResultState(

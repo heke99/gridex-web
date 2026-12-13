@@ -3,6 +3,7 @@ import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 import nodeCrypto, { webcrypto } from 'node:crypto'
+import * as zlib from 'node:zlib'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -742,7 +743,7 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   assert.equal((await validate(quoteContext.current_resolution_token)).ok, false)
 })
 
-test('submission preparation and atomic lock use three operations and preserve accepted retries', async () => {
+test('submission preparation and atomic lock use three storage operations and preserve scoped receipt recovery', async () => {
   let row = null
   const operations = []
   const table = {
@@ -770,13 +771,15 @@ test('submission preparation and atomic lock use three operations and preserve a
     }
     return api
   }
+  const context = { apiBase: 'https://ops.example.invalid/api/v1', organization_reference: 'company-a', api_client_reference: 'client-a', channel: 'website', environment: 'test' }
   const store = harness('lib/website/submissionStore.ts', {
+    '@/lib/ops/client/core': { getVerifiedOpsIntegrationContext: async () => context, opsBaseUrl: () => context.apiBase },
     '@/lib/ops/httpSafety': httpSafety,
     'node:crypto': nodeCrypto,
     '@supabase/supabase-js': { createClient: () => ({ from: () => table }) },
-  }, { process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://synthetic.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic' } } }).exports
+  }, { AbortSignal, process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://synthetic.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic' } } }).exports
   const prepared = {
-    submissionAttemptId: 'attempt_fixture', idempotencyKey: 'idempotency_fixture',
+    userId: 'owner', submissionAttemptId: 'e11b7a30-8da8-4c6a-9f10-b49229be4941', idempotencyKey: 'website-application:e11b7a30-8da8-4c6a-9f10-b49229be4941',
     externalApplicationId: 'application_fixture', externalCustomerId: 'customer_fixture',
     offerReference: 'offer_fixture', payloadHash: 'prepared_fixture',
     requestContext: {}, pricingQuoteSnapshot: {}, contractDisplaySnapshot: {}, legalEvidenceSnapshot: {},
@@ -786,6 +789,8 @@ test('submission preparation and atomic lock use three operations and preserve a
   await store.lockWebsiteSubmissionOpsPayload(exact)
   assert.deepEqual(operations.map(([operation]) => operation), ['read', 'insert', 'update'])
   assert.equal(operations[0][1].includes('snapshot'), false)
+  assert.deepEqual({ ...row.request_context.receiptScope }, context)
+  assert.equal(first.requestContext.receiptScope, undefined)
   assert.equal(row.status, 'submitting')
   assert.equal(row.ops_payload_hash, exact.opsPayloadHash)
   assert.equal(row.attempt_count, 1)
@@ -815,6 +820,53 @@ test('submission preparation and atomic lock use three operations and preserve a
   assert.equal(conflict.status, 'rejected')
   assert.match(conflict.reason.message, /payload changed/)
   assert.equal(row.ops_payload_hash, exact.opsPayloadHash)
+  const now = new Date()
+  const receipt = {
+    submission_attempt_id: prepared.submissionAttemptId, user_id: prepared.userId,
+    expires_at: new Date(+now + 86_400_000).toISOString(),
+    public_result: { applicationNumber: 'TEST-000001', energyDirection: 'consumption', status: 'accepted',
+      contractStatus: 'signed', workflowState: 'canonical_data_committed', customerNumber: '1',
+      signedAt: now.toISOString(), signatureSnapshotSha256: 'd'.repeat(64) },
+  }
+  const receiptStore = harness('lib/website/applicationResultStore.ts', {
+    'node:crypto': nodeCrypto, 'node:zlib': zlib,
+    '@/lib/website/serverTokenSecret': { websiteServerSigningKeyring: () => null },
+    './submissionStore': store,
+    '@/lib/supabase/service': { scopedSupabaseService: () => ({ from: () => ({
+      select() { return this }, eq() { return this }, maybeSingle: async () => ({ data: receipt, error: null }),
+      upsert: async () => ({ error: null }),
+    }) }) },
+  }, { Buffer, AbortSignal, process: { env: { WEBSITE_RESULT_TOKEN_SECRET: 'synthetic-only-receipt-value-for-local-test' } } }).exports
+  const recover = () => receiptStore.recoverStoredWebsiteApplicationResult(prepared)
+  row.status = 'submitting'
+  assert.equal(await recover(), null, 'no number before OPS confirmation')
+  row.status = 'accepted'
+  row.ops_application_number = 'TEST-000001'
+  const token = await recover()
+  const verified = await receiptStore.readWebsiteApplicationResultState(token)
+  assert.equal(verified.status, 'verified')
+  assert.equal(verified.expiresAt, receipt.expires_at)
+  assert.equal(verified.result.applicationNumber, row.ops_application_number)
+  for (const field of Object.keys(context)) {
+    const original = context[field]
+    context[field] = 'different'
+    assert.equal(await recover(), null)
+    await assert.rejects(store.prepareWebsiteSubmission(prepared))
+    context[field] = original
+  }
+  row.ops_application_number = 'TEST-000002'
+  assert.equal(await recover(), null)
+  row.ops_application_number = 'TEST-000001'
+  receipt.public_result = { ...receipt.public_result, checkout: { thank_you_ready: false, page_state: 'processing' }, status: 'processing' }
+  row.status = 'submitting'
+  assert.equal((await receiptStore.readWebsiteApplicationResultState(await recover())).result.status, 'processing')
+  const expiry = receipt.expires_at
+  receipt.expires_at = new Date(+now - 1000).toISOString()
+  assert.equal(await recover(), null)
+  receipt.expires_at = expiry
+  delete row.request_context.receiptScope
+  assert.equal(await recover(), null, 'legacy rows cannot acquire a scope retrospectively')
+  await assert.rejects(store.prepareWebsiteSubmission(prepared), /context could not be confirmed/)
 })
 
 test('onboarding cron reports each outcome after the independent queue branches settle', async () => {
