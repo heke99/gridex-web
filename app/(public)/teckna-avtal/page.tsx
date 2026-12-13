@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createSupabaseServerActionClient } from "@/lib/supabase/server";
 import SignupFlowClient from "@/components/signup/SignupFlowClient";
+import CheckoutAttemptRecovery, { type CheckoutRecoveryState } from "@/components/signup/CheckoutAttemptRecovery";
 import FaqJsonLd from "@/components/seo/FaqJsonLd";
 import FaqList from "@/components/faq/FaqList";
 import {
@@ -25,8 +26,8 @@ import {
   type OpsPublicContract,
   type OpsWebsitePowerOfAttorneyInput,
 } from "@/lib/ops/client";
-import { GRIDEX_WEBSITE_API_CONTRACT_VERSION } from "@/lib/ops/contract";
 import { getGridexApiBaseUrl } from "@/lib/ops/config";
+import { GRIDEX_WEBSITE_API_CONTRACT_VERSION } from "@/lib/ops/contract";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import { invoiceContactErrors } from "@/lib/website/invoiceContact";
 import { lockedLegalDocumentLinks } from "@/lib/website/lockedLegalDocumentLinks";
@@ -53,7 +54,7 @@ import { ensureCustomerPortalOnboarding } from "@/lib/customerPortal/onboarding"
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from "@/lib/website/customerType";
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
 import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
-import { createWebsiteApplicationResult } from "@/lib/website/applicationResultStore";
+import { createWebsiteApplicationResult, recoverStoredWebsiteApplicationResult } from "@/lib/website/applicationResultStore";
 import { readWebsiteCheckoutContext } from "@/lib/website/checkoutContextStore";
 import { isPublicContractReady } from "@/lib/website/publicContractDisplay";
 import { loadWebsitePublicContractFeed, logWebsitePublicContractFeedError } from "@/lib/website/publicContractFeed";
@@ -1377,7 +1378,7 @@ export default async function TecknaPage({
       }).catch((storageError) => {
         console.error("[website signup] failed to persist submission error", storageError);
       });
-      if (outcomeUnknown) return fail("submission_outcome_unknown");
+      if (outcomeUnknown) return fail("submission_outcome_unknown", { keepPendingAttempt: true });
       const publicCode = opsErrorCode(error);
       const fieldFailure = opsFieldFailure(error);
       return fail(publicCode, {
@@ -1580,6 +1581,26 @@ export default async function TecknaPage({
     return redirect(`/teckna-avtal/tack?result=${encodeURIComponent(resultToken)}`);
   }
 
+  async function recoverApplicationReceipt(
+    _previous: CheckoutRecoveryState,
+    data: FormData,
+  ): Promise<CheckoutRecoveryState> {
+    "use server";
+
+    const pending = { message: "Vi kunde inte hitta ett kvitto för försöket ännu. Kontrollera igen eller kontakta kundservice." };
+    const currentAuth = await getCurrentPortalAuth();
+    if (!currentAuth) return { message: "Logga in med kontot som användes vid teckningen för att kontrollera kvittot." };
+    const rate = await checkRateLimit(`checkout-receipt:${currentAuth.id}`, { limit: 8, windowMs: 15 * 60 * 1000 });
+    if (!rate.allowed) return { message: "Vi kunde inte kontrollera kvittot just nu. Försök igen om en stund." };
+    const attemptId = normalizeText(data.get("submission_attempt_id"));
+    const token = await recoverStoredWebsiteApplicationResult({
+      submissionAttemptId: attemptId,
+      userId: currentAuth.id,
+    }).catch(() => null);
+    if (!token) return pending;
+    return redirect(`/teckna-avtal/tack?result=${encodeURIComponent(token)}`);
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-14 px-6 py-12 md:py-16">
       <FaqJsonLd items={checkoutFaqItems} />
@@ -1653,6 +1674,8 @@ export default async function TecknaPage({
           vill ha hjälp.
         </div>
       ) : null}
+
+      <CheckoutAttemptRecovery action={recoverApplicationReceipt} />
 
       <SignupFlowClient
         contracts={signupOptions}

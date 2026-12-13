@@ -1,3 +1,4 @@
+import { ResolvedCheckoutAttempt } from '@/components/signup/CheckoutAttemptRecovery'
 import Link from 'next/link'
 import { readWebsiteApplicationResultState, type WebsiteCommunicationItem } from '@/lib/website/applicationResultStore'
 import SwitchStatusCard from '@/components/signup/SwitchStatusCard'
@@ -96,6 +97,9 @@ export default async function SignupThanksPage({
 
   return (
     <div className="mx-auto max-w-4xl px-6 py-16">
+      {stored.checkout?.thank_you_ready !== false && resultState.submissionAttemptId ? (
+        <ResolvedCheckoutAttempt attemptId={resultState.submissionAttemptId} />
+      ) : null}
       <span
         hidden
         data-gridex-verified-application-received="true"
