@@ -1017,13 +1017,18 @@ test('admin health keeps release verification and last successful per-flow obser
     const manifest = JSON.parse(fs.readFileSync(resolve(root, 'docs/openapi/release-manifest.json'), 'utf8'))
     const release = JSON.parse(fs.readFileSync(resolve(root, 'docs/openapi/verification-status.json'), 'utf8'))
     let readinessOk = false, readsAvailable = true, isAdmin = true, checkedAt = '2026-12-08T12:00:00Z'
-    let observedKey
+    let observedKey, cachedAt, upstreamFailed = false
+    const context = () => ({ organization_reference: 'synthetic-org', api_client_reference: 'synthetic-client',
+      contract_version: 'synthetic-runtime-version', raw: {}, capabilities: { website_checkout_ready: readinessOk } })
     const createHandler = () => harness('app/api/internal/integrations/gridex/health/route.ts', {
       'next/server': { NextResponse }, 'node:crypto': nodeCrypto,
       '@/lib/admin/getAdminContext': { getAdminContext: async () => ({ userId: 'fixture-id', permissions: [], isAdmin }) },
       '@/lib/ops/client': {
-        getVerifiedOpsIntegrationContext: async () => ({ organization_reference: 'synthetic-org', api_client_reference: 'synthetic-client',
-          contract_version: 'synthetic-runtime-version', raw: {}, capabilities: { website_checkout_ready: readinessOk } }),
+        getVerifiedOpsIntegrationObservation: async forceFresh => {
+          if (upstreamFailed) throw Error('Upstream unavailable')
+          if (cachedAt && !forceFresh) return { value: context(), source: 'cache', observedAt: cachedAt }
+          return { value: context(), source: 'live', observedAt: checkedAt }
+        },
         isOpsError: () => false,
         fetchOpsPublicContractDiagnostics: async () => { if (!readinessOk) throw Error('Private upstream detail'); return { items: [] } },
       },
@@ -1059,9 +1064,29 @@ test('admin health keeps release verification and last successful per-flow obser
     assert.equal(recovered.ok, true)
     assert.equal(Date.parse(recovered.last.successful_call_at), Date.parse(checkedAt))
     assert.equal(recovered.last.failed_call_at, first.last.failed_call_at)
+    assert.equal(recovered.api_contract.observation_source, 'live')
+    assert.equal(recovered.api_contract.observed_at, checkedAt)
+    cachedAt = checkedAt
+    checkedAt = '2026-12-08T12:05:20Z'
+    const cached = await (await createHandler()(new Request('https://example.invalid/health'))).json()
+    assert.equal(cached.api_contract.observation_source, 'cache')
+    assert.equal(cached.api_contract.observed_at, cachedAt)
+    assert.equal(cached.api_contract.live_version, 'synthetic-runtime-version')
+    assert.equal(Date.parse(cached.checked_at), Date.parse(checkedAt))
+    assert.equal(cached.last.successful_call_at, recovered.last.successful_call_at)
+    for (const flow of ['integration', 'overall', 'checkout']) {
+      assert.equal(Date.parse(cached.history.flows.find(row => row.flow === flow).observed_at), Date.parse(cachedAt))
+    }
     const stale = await db.query('select * from gridex_record_ops_health_observations($1,$2,$3) where flow = $4',
       [observedKey, '2026-12-08T12:02:00Z', JSON.stringify({ overall: false }), 'overall'])
     assert.equal(stale.rows[0].ready, true)
+    upstreamFailed = true
+    const failed = await (await createHandler()(req)).json()
+    assert.equal(failed.api_contract.observation_source, 'unknown')
+    assert.equal(failed.api_contract.observed_at, null)
+    assert.equal(failed.api_contract.live_version, null)
+    assert.equal(failed.last.successful_call_at, recovered.last.successful_call_at)
+    upstreamFailed = false
     readsAvailable = false
     assert.equal((await (await createHandler()(req)).json()).history.available, false)
     isAdmin = false

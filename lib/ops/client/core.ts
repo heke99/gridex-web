@@ -1367,12 +1367,19 @@ export function extractPublicContractDiagnostics(payload: unknown): OpsPublicCon
   return [...deduped.values()];
 }
 
+type IntegrationContextObservation = {
+  value: OpsIntegrationContext;
+  observedAt: string;
+  source: 'live' | 'cache';
+};
+
 export let integrationContextCache: {
+  observedAt: string;
   key: string;
   expiresAt: number;
   value: OpsIntegrationContext;
 } | null = null;
-const integrationContextRequests = new Map<string, Promise<OpsIntegrationContext>>();
+const integrationContextRequests = new Map<string, Promise<IntegrationContextObservation>>();
 let integrationContextRequestVersion = 0;
 
 export function integrationContextFromPayload(payload: unknown): OpsIntegrationContext {
@@ -1561,12 +1568,12 @@ export function integrationContextFromPayload(payload: unknown): OpsIntegrationC
   return value
 }
 
-export async function getVerifiedOpsIntegrationContext(forceFresh = false): Promise<OpsIntegrationContext> {
+export async function getVerifiedOpsIntegrationObservation(forceFresh = false): Promise<IntegrationContextObservation> {
   const key = opsOrganizationCacheKey();
   const now = Date.now();
   if (!forceFresh && integrationContextCache?.key === key && integrationContextCache.expiresAt > now) {
     recordApiCache('integration_context', 'hit');
-    return integrationContextCache.value;
+    return { value: integrationContextCache.value, observedAt: integrationContextCache.observedAt, source: 'cache' };
   }
   // Only this API-key/base-URL identity may share a pending public context read.
   // Fresh verification bypasses both the completed cache and pending reads.
@@ -1581,11 +1588,12 @@ export async function getVerifiedOpsIntegrationContext(forceFresh = false): Prom
   const request = (async () => {
     const payload = await opsFetch("/api/v1/integration/context");
     const value = integrationContextFromPayload(payload);
+    const observedAt = new Date(Date.now()).toISOString();
     // A slow earlier response must not replace a newer verification.
     if (requestVersion === integrationContextRequestVersion) {
-      integrationContextCache = { key, expiresAt: now + 60_000, value };
+      integrationContextCache = { key, expiresAt: now + 60_000, value, observedAt };
     }
-    return value;
+    return { value, observedAt, source: 'live' as const };
   })();
   if (!forceFresh) integrationContextRequests.set(key, request);
   try {
@@ -1594,6 +1602,10 @@ export async function getVerifiedOpsIntegrationContext(forceFresh = false): Prom
     // Remove failures as well as successes; later requests may retry normally.
     if (integrationContextRequests.get(key) === request) integrationContextRequests.delete(key);
   }
+}
+
+export async function getVerifiedOpsIntegrationContext(forceFresh = false): Promise<OpsIntegrationContext> {
+  return (await getVerifiedOpsIntegrationObservation(forceFresh)).value;
 }
 
 export const fetchOpsIntegrationContext = getVerifiedOpsIntegrationContext;
