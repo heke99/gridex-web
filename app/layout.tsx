@@ -1,6 +1,7 @@
 import './globals.css'
 import { Geist, Geist_Mono } from 'next/font/google'
 import Footer from '@/components/layout/Footer'
+import PublicSiteHeader from '@/components/layout/PublicSiteHeader'
 import CookieBanner from '@/components/legal/CookieBanner'
 import GoogleMarketingTags from '@/components/analytics/GoogleMarketingTags'
 
@@ -62,7 +63,8 @@ export default function RootLayout({
           Hoppa till innehåll
         </a>
 
-        <main id="main-content" className="flex-1">
+        <PublicSiteHeader />
+        <main id="main-content" tabIndex={-1} className="flex-1 scroll-mt-24">
           {children}
         </main>
 

@@ -1,0 +1,9 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gridex energiplanering för företag",
+    "version": "2026-11-13-product-access",
+    "description": "De tidigare publika beräknings- och prisvägarna är stängda (403 PRODUCT_ACCESS_REQUIRED). Energiguidens publika kartläggning sker i webbläsaren. Företagsåtkomst och extern API-åtkomst kräver separata godkännanden."
+  },
+  "paths": {}
+}

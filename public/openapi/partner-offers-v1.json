@@ -1,0 +1,254 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gridex API för ladderbjudanden",
+    "version": "1.0.0",
+    "description": "Publika ladderbjudanden och länkar till Gridex kundresa. Svarsversionen följer den godkända katalogversionen. Kundportalen verifierar tillgänglighet, pris, rabattgrund och avtal."
+  },
+  "servers": [
+    {
+      "url": "https://gridex.se"
+    }
+  ],
+  "security": [],
+  "paths": {
+    "/api/v1/partners/{partner}/offers": {
+      "get": {
+        "operationId": "getPartnerOffers",
+        "summary": "Läs publika erbjudanden från Gridex Laddning",
+        "parameters": [
+          {
+            "name": "partner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gridex"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Publik katalog. Läs köpstatus per erbjudande och visa villkoren för det valda erbjudandet.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "public, max-age=60, s-maxage=60"
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string",
+                  "const": "*"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerCatalogue"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Okänd partnerkod.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "PARTNER_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Den kvalificerade Gridex-portalen eller den godkända katalogversionen är tillfälligt otillgänglig.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "OFFER_CATALOG_UNAVAILABLE"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Offer": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "price_condition",
+          "availability_reason",
+          "terms_version",
+          "amount_minor",
+          "currency",
+          "vat_included",
+          "interval",
+          "purchase_available",
+          "initial_binding_months",
+          "notice_months",
+          "renewal_months",
+          "renewal_binding_months",
+          "calendar_timezone",
+          "terms_url",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "laddabonnemang",
+              "el-och-laddning"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_condition": {
+            "type": "string"
+          },
+          "availability_reason": {
+            "type": ["string", "null"]
+          },
+          "terms_version": {
+            "type": "string"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "string",
+            "const": "SEK"
+          },
+          "vat_included": {
+            "type": "boolean",
+            "const": true
+          },
+          "interval": {
+            "type": "string",
+            "const": "month"
+          },
+          "purchase_available": {
+            "type": "boolean"
+          },
+          "initial_binding_months": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "notice_months": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "renewal_months": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "renewal_binding_months": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "calendar_timezone": {
+            "type": "string",
+            "const": "Europe/Stockholm"
+          },
+          "terms_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "PartnerCatalogue": {
+        "type": "object",
+        "required": [
+          "version",
+          "partner_code",
+          "integration_status",
+          "customer_data_shared",
+          "attribution",
+          "landing_url",
+          "energy_wizard_url",
+          "offers"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^gridex-partner-offers-\\d{4}-\\d{2}-\\d{2}-v[1-9]\\d*$"
+          },
+          "partner_code": {
+            "type": "string",
+            "enum": [
+              "gridex"
+            ]
+          },
+          "integration_status": {
+            "type": "string",
+            "enum": [
+              "public_handoff_only"
+            ]
+          },
+          "customer_data_shared": {
+            "type": "boolean",
+            "const": false
+          },
+          "attribution": {
+            "type": "string"
+          },
+          "landing_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "energy_wizard_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "offers": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Offer"
+            }
+          }
+        }
+      }
+    }
+  }
+}

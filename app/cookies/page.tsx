@@ -38,6 +38,10 @@ export default function CookiePolicyPage() {
           <li><strong className="text-white">Cookieval</strong> sparas lokalt i webbläsaren så att vi vet om bannern ska visas igen.</li>
           <li><strong className="text-white">Google Consent Mode</strong> startar med annons- och analyslagring avstängd. Om du accepterar uppdateras samtycket och Google kan använda cookies och full mätdata enligt ditt val.</li>
         </ul>
+        <h3 id="energiguide-lagring" className="mt-6 scroll-mt-28 text-lg font-semibold text-white lg:scroll-mt-24">Lagring i Energiguiden</h3>
+        <p className="mt-2 text-sm leading-7 text-gray-300">
+          Energiguiden sparar dina svar och ditt aktuella steg i webbläsarfliken. Du kan fortsätta i samma flik i upp till 30 minuter efter den senaste sparningen. Kartläggningen beräknas i webbläsaren och svaren skickas inte till oss. Välj Rensa mina svar i guiden om du vill ta bort utkastet direkt.
+        </p>
       </section>
 
       <section className="rounded-3xl border border-white/10 bg-gray-950 p-6">

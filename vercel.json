@@ -8,7 +8,9 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "main": false
+      "main": false,
+      "codex/gridex-public-first-release": false,
+      "codex/gridex-guide-storage": false
     }
   },
   "crons": [
