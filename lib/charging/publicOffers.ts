@@ -64,6 +64,8 @@ export function parsePublicChargingOffers(payload: unknown, portalOrigin?: typeo
       destination: portalOrigin ? `${portalOrigin}${gridexPortal ? details.path : details.legacyPath}?partner=gridex` : destination as string,
     })
   }
+  const [ordinary, combined] = result
+  if (ordinary.amountMinor <= combined.amountMinor) return null
   return { version, offers: result }
 }
 

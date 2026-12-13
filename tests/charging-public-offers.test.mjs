@@ -69,6 +69,14 @@ test('published Gridex destinations accept both canonical and legacy aliases', (
   assert.equal(parsePublicChargingOffers(catalog)?.offers[0].destination, newOrigin + checkoutPath)
 })
 
+test('the combined price must be lower than the ordinary charging price', () => {
+  for (const amount of [166000, 166001]) {
+    const catalogue = publishedCatalog()
+    catalogue.offers[1].amount_minor = amount
+    assert.equal(parsePublicChargingOffers(catalogue), null)
+  }
+})
+
 test('checkout rejects other hosts, protocols, ports, credentials, paths and parameters', () => {
   for (const url of [
     'http://ladda.gridex.se' + checkoutPath,
@@ -252,6 +260,9 @@ test('a closed Gridex catalogue can be displayed before the charging portal open
   assert.equal((await read()).status, 503)
   upstream.offers[0].purchase_available = false
   upstream.offers[0].terms_url = `${oldOrigin}/terms/${version}.pdf`
+  assert.equal((await read()).status, 503)
+  upstream.offers[0].terms_url = termsUrl
+  upstream.offers[1].amount_minor = upstream.offers[0].amount_minor
   assert.equal((await read()).status, 503)
   assert.equal(fetchCatalogue.mock.calls.filter(call => call.arguments[0] === termsUrl).length, 2)
 })
