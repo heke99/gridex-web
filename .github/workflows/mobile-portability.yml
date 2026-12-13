@@ -52,6 +52,9 @@ jobs:
           OPS_COMMIT: ${{ vars.GRIDEX_QUALIFICATION_OPS_COMMIT }}
         run: node scripts/mobile-integration/qualification-scope.mjs
   standalone-export:
+    concurrency:
+      group: mobile-portability-standalone-export-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     needs: scope
     if: needs.scope.outputs.portability == 'true'
     runs-on: ubuntu-latest
@@ -68,6 +71,9 @@ jobs:
       - run: node --experimental-strip-types --experimental-loader ./tests/mobile-read-loader.mjs --test packages/mobile-foundation/test/brand.test.mjs tests/mobile-foundation-export.test.mjs tests/mobile-app-export.test.mjs tests/mobile-backend-neutral.test.mjs tests/mobile-readiness.test.mjs tests/mobile-market-prices.test.mjs tests/mobile-account-writes.test.mjs tests/mobile-list-tools.test.mjs tests/mobile-consumption.test.mjs tests/mobile-gridex-consumption.test.mjs tests/mobile-contracts-handler.test.mjs tests/mobile-secure-storage.test.mjs tests/mobile-customer-data.test.mjs tests/mobile-customer-resources.test.mjs tests/mobile-details.test.mjs tests/mobile-detail-data.test.mjs tests/mobile-support-writes.test.mjs
 
   native-shell:
+    concurrency:
+      group: mobile-portability-native-shell-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     needs: scope
     if: needs.scope.outputs.portability == 'true'
     runs-on: ubuntu-latest
@@ -92,6 +98,9 @@ jobs:
       - run: npx expo export --platform ios --output-dir dist-ios
 
   portable-native-export:
+    concurrency:
+      group: mobile-portability-portable-native-export-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     needs: scope
     if: needs.scope.outputs.portability == 'true'
     runs-on: ubuntu-latest
