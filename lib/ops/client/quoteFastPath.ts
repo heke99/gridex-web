@@ -38,7 +38,7 @@ type AutoSelectedWebsiteQuoteInput = Omit<OpsWebsiteQuoteInput, 'price_option_re
 export async function fetchOpsWebsiteQuoteAutoSelect(
   input: AutoSelectedWebsiteQuoteInput,
   signal?: AbortSignal,
-): Promise<OpsWebsitePricingPreview> {
+): Promise<OpsWebsitePricingPreview & { upstream_request_id: string | null }> {
   signal?.throwIfAborted()
   await getVerifiedOpsIntegrationContext()
   signal?.throwIfAborted()
@@ -100,9 +100,10 @@ export async function fetchOpsWebsiteQuoteAutoSelect(
     })
   }
 
-  return mapOpsWebsiteQuote(payload, {
+  const preview = mapOpsWebsiteQuote(payload, {
     ...input,
     start_date: quoteStart,
     price_option_reference: selectedPriceOptionReference,
   })
+  return { ...preview, upstream_request_id: normalizeText(recordValue(payload)?.request_id) }
 }
