@@ -128,6 +128,42 @@ test('ordinary portal links switch together and reject origins outside the migra
   }
 })
 
+test('public offer navigation works before the Gridex customer portal opens', t => {
+  setPortalOrigin(t, newOrigin)
+  const flag = 'GRIDEX_CHARGING_CUSTOMER_PORTAL_ENABLED'
+  const previous = process.env[flag]
+  t.after(() => {
+    if (previous === undefined) delete process.env[flag]
+    else process.env[flag] = previous
+  })
+
+  const customerPaths = {
+    signIn: '/',
+    orders: '/bestallningar',
+    products: '/produkter',
+    partnerOrders: '/bestallningar?partner=gridex',
+    subscriptionInvitation: '/ta-emot-abonnemang',
+    driverInvitation: '/forarinbjudan',
+  }
+  delete process.env[flag]
+  for (const route of Object.keys(customerPaths)) {
+    assert.equal(qualifiedPublicChargingPortalHref(route), undefined, route)
+  }
+  assert.equal(qualifiedPublicChargingPortalHref('partnerChargingOffer'), newOrigin + gridexCheckoutPath)
+
+  process.env[flag] = 'true'
+  for (const [route, path] of Object.entries(customerPaths)) {
+    assert.equal(qualifiedPublicChargingPortalHref(route), newOrigin + path)
+  }
+
+  for (const origin of [oldOrigin, newOrigin + '/auth/callback']) {
+    process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN = origin
+    for (const route of [...Object.keys(customerPaths), 'partnerChargingOffer']) {
+      assert.equal(qualifiedPublicChargingPortalHref(route), undefined, route)
+    }
+  }
+})
+
 test('the Gridex portal uses canonical navigation and hosts the same released terms version', async t => {
   setPortalOrigin(t, newOrigin)
   const catalog = publishedCatalog()
