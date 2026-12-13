@@ -853,8 +853,32 @@ test('submission preparation and atomic lock use three storage operations and pr
     }) }) },
   }, { Buffer, AbortSignal, process: { env: { WEBSITE_RESULT_TOKEN_SECRET: 'synthetic-only-receipt-value-for-local-test' } } }).exports
   const recover = () => receiptStore.recoverWebsiteApplicationReceipt(prepared)
-  row.status = 'submitting'
+  // A retry can fail before OPS reaches the original request's idempotency record.
+  // Run the real action catch block against the same submission store as the lookup.
+  const source = ts.createSourceFile('page.tsx', fs.readFileSync(resolve(root, 'app/(public)/teckna-avtal/page.tsx'), 'utf8'), ts.ScriptTarget.Latest, true)
+  const findFunction = (block, name) => block.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === name)
+  const action = findFunction(findFunction(source, 'TecknaPage').body, 'submitApplicationAction')
+  const failure = action.body.statements.find(item => ts.isTryStatement(item) &&
+    item.tryBlock.getText(source).includes('await submitApplicationToOps()')).catchClause
+  const helpers = ['asRecord', 'stringFromRecord', 'opsErrorContext', 'opsErrorCode', 'opsFieldFailure']
+    .map(name => findFunction(source, name).getText(source)).join('\n')
+  const script = ts.transpileModule(helpers + '\nasync function reject(error, submissionLock) ' + failure.block.getText(source), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const reject = vm.runInNewContext(script + '\nreject', {
+    isOpsError: error => Boolean(error.status), updateWebsiteSubmission: store.updateWebsiteSubmission,
+    submissionAttemptId: prepared.submissionAttemptId, fail: (code, options) => ({ code, ...options }), console: { error() {} },
+  })
+  const retry = async error => reject(error, await store.lockWebsiteSubmissionOpsPayload(exact))
+  row.status = 'prepared'
+  row.ops_payload_hash = null
   local = null
+  assert.equal((await retry({ status: 408 })).keepPendingAttempt, true)
+  assert.equal(row.last_error_code, 'submission_outcome_unknown')
+  const timeoutRow = { ...row }
+  await retry({ status: 429 })
+  assert.equal(row.status, 'submitting', 'rate limiting a retry cannot disprove the first submission')
+  assert.equal(row.last_error_code, 'submission_outcome_unknown')
   const result = await receiptStore.recoverWebsiteApplicationReceipt({
     ...prepared, externalCustomerId: 'ignored', offerReference: 'ignored',
   })
@@ -864,6 +888,26 @@ test('submission preparation and atomic lock use three storage operations and pr
   } }])
   assert.equal(row.status, 'submitting')
   assert.equal(row.ops_application_number, undefined)
+  for (const error of [
+    new TypeError('network'), { status: 408 }, { status: 425 }, { status: 429 }, { status: 503 },
+    { status: 409, details: { code: 'idempotency_in_progress' } },
+    { status: 409, details: { code: 'application_business_in_progress' } },
+    { status: 409, details: { code: 'idempotency_key_payload_mismatch' } }, { status: 422 },
+  ]) {
+    row = { ...timeoutRow }
+    assert.equal((await retry(error)).keepPendingAttempt, true)
+    assert.equal(row.status, 'submitting')
+    assert.equal((await recover()).kind, 'received')
+  }
+  const terminal = await retry({ status: 409, details: { code: 'idempotent_failed' } })
+  assert.equal(terminal.confirmedTerminalFailure, true)
+  assert.equal(row.status, 'failed')
+  assert.equal(row.last_error_code, 'idempotent_failed')
+  assert.equal(await recover(), null)
+  row = { ...timeoutRow, status: 'prepared', ops_payload_hash: null }
+  await retry({ status: 422 })
+  assert.equal(row.status, 'failed', 'initial validation rejection is definitive')
+  row = { ...timeoutRow }
   for (response of [
     Object.assign(new Error('unknown'), { status: 404 }),
     { status: 201, payload: received.payload },

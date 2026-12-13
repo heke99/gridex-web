@@ -195,7 +195,7 @@ export async function prepareWebsiteSubmission(input: {
 export async function lockWebsiteSubmissionOpsPayload(input: {
   submissionAttemptId: string
   opsPayloadHash: string
-}): Promise<void> {
+}): Promise<'started' | 'pending' | 'accepted'> {
   const supabase = serviceClient()
   const statusPatch = {
     status: 'submitting',
@@ -218,27 +218,30 @@ export async function lockWebsiteSubmissionOpsPayload(input: {
     .select('submission_attempt_id')
     .maybeSingle()
   if (error) throw new Error(`Submission payload lock failed: ${error.message}`)
-  if (data) return
+  if (data) return 'started'
 
-  // A retry may resume only the exact locked payload. An accepted attempt is
-  // recognized below without resetting its status or attempt count.
+  // Only a previously rejected attempt may restart. An in-flight attempt must
+  // retain its original uncertainty marker through retries and page reloads.
   const retry = await supabase
     .from('website_application_submissions')
     .update(statusPatch)
     .eq('submission_attempt_id', input.submissionAttemptId)
     .eq('ops_payload_hash', input.opsPayloadHash)
-    .neq('status', 'accepted')
+    .eq('status', 'failed')
     .select('submission_attempt_id')
     .maybeSingle()
   if (retry.error) throw new Error(`Submission payload lock failed: ${retry.error.message}`)
-  if (retry.data) return
+  if (retry.data) return 'started'
 
   const existing = await readSubmission<{ ops_payload_hash: string | null; status: string }>(
     input.submissionAttemptId,
     'ops_payload_hash,status',
   )
   if (!existing) throw new Error('Submission attempt was not prepared.')
-  if (existing.status === 'accepted' && existing.ops_payload_hash === input.opsPayloadHash) return
+  if (existing.ops_payload_hash === input.opsPayloadHash) {
+    if (existing.status === 'accepted') return 'accepted'
+    if (existing.status === 'submitting') return 'pending'
+  }
   throw new Error('OPS payload changed for an existing idempotency key.')
 }
 

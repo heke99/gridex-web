@@ -52,7 +52,7 @@ test('PROD-73 only a confirmed terminal rejection releases an uncertain attempt 
     item.tryBlock.getText(source).includes('await submitApplicationToOps()')).catchClause
   const helpers = ['asRecord', 'stringFromRecord', 'opsErrorContext', 'opsErrorCode', 'opsFieldFailure']
     .map(name => findFunction(source, name).getText(source)).join('\n')
-  const script = ts.transpileModule(helpers + '\nasync function reject(error) ' + failure.block.getText(source), {
+  const script = ts.transpileModule(helpers + '\nasync function reject(error, submissionLock = "pending") ' + failure.block.getText(source), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText
   const reject = runInNewContext(script + '\nreject', {

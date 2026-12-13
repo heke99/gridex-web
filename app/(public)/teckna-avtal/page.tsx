@@ -1340,8 +1340,9 @@ export default async function TecknaPage({
       powerOfAttorney,
     } satisfies OpsCustomerApplicationInput;
 
+    let submissionLock: Awaited<ReturnType<typeof lockWebsiteSubmissionOpsPayload>>;
     try {
-      await lockWebsiteSubmissionOpsPayload({
+      submissionLock = await lockWebsiteSubmissionOpsPayload({
         submissionAttemptId,
         opsPayloadHash: submissionPayloadHash(
           buildOpsCustomerApplicationPayload(applicationInput),
@@ -1368,8 +1369,14 @@ export default async function TecknaPage({
       }
     } catch (error) {
       const context = opsErrorContext(error);
+      // A retry can fail before OPS reaches the original submission. Only an
+      // explicit rejection of that same attempt can settle an unknown outcome.
+      const terminalRejection = isOpsError(error) && error.status === 409 && context.code === 'idempotent_failed';
+      if (submissionLock === 'accepted' || (submissionLock === 'pending' && !terminalRejection)) {
+        return fail("submission_outcome_unknown", { keepPendingAttempt: true });
+      }
       const outcomeUnknown = !isOpsError(error) || error.status >= 500 || error.status === 408 ||
-        context.code === 'idempotency_in_progress';
+        context.code === 'idempotency_in_progress' || context.code === 'application_business_in_progress';
       await updateWebsiteSubmission({
         submissionAttemptId,
         status: outcomeUnknown ? "submitting" : "failed",
@@ -1387,7 +1394,7 @@ export default async function TecknaPage({
           publicCode === "offer"
             ? 0
             : fieldFailure.step,
-        confirmedTerminalFailure: publicCode === "idempotency_retry_failed",
+        confirmedTerminalFailure: terminalRejection,
         rotateSubmissionAttempt:
           publicCode === "idempotency_mismatch" ||
           publicCode === "idempotency_retry_failed",
