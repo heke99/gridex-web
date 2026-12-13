@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { loadPublicChargingOffers, parsePublicChargingOffers } from '../lib/charging/publicOffers.ts'
-import { publicChargingPortalHref } from '../lib/charging/publicPortal.mjs'
+import { publicChargingPortalHref, qualifiedPublicChargingPortalHref } from '../lib/charging/publicPortal.mjs'
 
 const oldOrigin = 'https://ladda.flexexa.com'
 const newOrigin = 'https://ladda.gridex.se'
