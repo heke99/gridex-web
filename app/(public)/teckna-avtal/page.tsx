@@ -1387,6 +1387,7 @@ export default async function TecknaPage({
           publicCode === "offer"
             ? 0
             : fieldFailure.step,
+        confirmedTerminalFailure: publicCode === "idempotency_retry_failed",
         rotateSubmissionAttempt:
           publicCode === "idempotency_mismatch" ||
           publicCode === "idempotency_retry_failed",

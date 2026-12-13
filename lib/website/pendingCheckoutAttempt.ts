@@ -25,6 +25,17 @@ export function rememberPendingCheckoutAttempt(attemptId: string): void {
   }
 }
 
+export function settleCheckoutAttempt(
+  attemptId: string,
+  previous: string | null,
+  result: { keepPendingAttempt?: boolean; confirmedTerminalFailure?: boolean },
+): void {
+  // A retry can itself fail validation or have a changed payload while the
+  // original submission is still being processed. Only its final rejection settles it.
+  if (result.keepPendingAttempt || (previous && !result.confirmedTerminalFailure)) return
+  clearPendingCheckoutAttempt(attemptId)
+}
+
 export function clearPendingCheckoutAttempt(attemptId: string): void {
   if (readPendingCheckoutAttempt() !== attemptId) return
   try {
