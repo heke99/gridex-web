@@ -1,11 +1,10 @@
-import { gridexChargingDisplayText, loadPublicChargingOffers } from './publicOffers'
-import { configuredPublicChargingPortalOrigin, gridexPublicChargingPortalOrigin } from './publicPortal.mjs'
+import { gridexChargingDisplayText, loadGridexPublicChargingOffers } from './publicOffers'
+import { gridexPublicChargingPortalOrigin } from './publicPortal.mjs'
 
 export const partnerCatalogueUrl = 'https://gridex.se/api/v1/partners/gridex/offers'
 
 export async function loadGridexPartnerCatalogue() {
-  if (configuredPublicChargingPortalOrigin() !== gridexPublicChargingPortalOrigin) return null
-  const catalogue = await loadPublicChargingOffers()
+  const catalogue = await loadGridexPublicChargingOffers()
   if (!catalogue) return null
 
   const offers = []

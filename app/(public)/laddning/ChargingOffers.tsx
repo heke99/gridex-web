@@ -1,24 +1,25 @@
 import { Suspense, type ReactNode } from 'react'
-import { formatChargingPrice, gridexChargingDisplayText, loadPublicChargingOffers } from '@/lib/charging/publicOffers'
+import { formatChargingPrice, gridexChargingDisplayText, loadGridexPublicChargingOffers } from '@/lib/charging/publicOffers'
 import { configuredPublicChargingPortalOrigin, gridexPublicChargingPortalOrigin } from '@/lib/charging/publicPortal.mjs'
 import ChargingOfferAnnouncements, { ChargingOffersUnavailable } from './ChargingOfferAnnouncements'
 
 export default function ChargingOffers({ children }: { children?: ReactNode }) {
   return (
     <ChargingOfferAnnouncements>
-      {configuredPublicChargingPortalOrigin() === gridexPublicChargingPortalOrigin ? (
-        <Suspense fallback={<p role="status">Hämtar aktuella priser och villkor …</p>}>
-          <ChargingOfferCatalogue />
-        </Suspense>
-      ) : <p className="text-[var(--gx-text-muted)]">Aktuella priser och villkor visas här när Gridex laddportal öppnar.</p>}
+      <Suspense fallback={<p role="status">Hämtar aktuella priser och villkor …</p>}>
+        <ChargingOfferCatalogue />
+      </Suspense>
       {children}
     </ChargingOfferAnnouncements>
   )
 }
 
 async function ChargingOfferCatalogue() {
-  const catalog = await loadPublicChargingOffers()
+  const catalog = await loadGridexPublicChargingOffers()
   if (!catalog || catalog.offers.some(offer => new URL(offer.termsUrl).origin !== gridexPublicChargingPortalOrigin)) {
+    if (configuredPublicChargingPortalOrigin() !== gridexPublicChargingPortalOrigin) {
+      return <p className="text-[var(--gx-text-muted)]">Aktuella priser och villkor visas här när Gridex laddportal öppnar.</p>
+    }
     return <ChargingOffersUnavailable />
   }
 

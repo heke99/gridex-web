@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { loadPublicChargingOffers, parsePublicChargingOffers } from '../lib/charging/publicOffers.ts'
-import { publicChargingPortalHref } from '../lib/charging/publicPortal.mjs'
+import { publicChargingPortalHref, qualifiedPublicChargingPortalHref } from '../lib/charging/publicPortal.mjs'
 
 const oldOrigin = 'https://ladda.flexexa.com'
 const newOrigin = 'https://ladda.gridex.se'
@@ -207,5 +207,51 @@ test('Gridex partner API returns only Gridex names and links, preserving approve
 
   process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN = oldOrigin
   assert.equal((await get('gridex')).status, 503)
+  assert.equal(fetchCatalogue.mock.callCount(), 3)
+})
+
+test('a closed Gridex catalogue can be displayed before the charging portal opens', async t => {
+  const { GET } = await import('../app/api/v1/partners/[partner]/offers/route.ts')
+  setPortalOrigin(t, oldOrigin)
+  delete process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN
+
+  const upstream = publishedCatalog()
+  const version = 'privat-2026-12-11-v6'
+  const termsUrl = `${newOrigin}/terms/${version}.pdf`
+  upstream.offers.forEach(offer => {
+    offer.terms_version = version
+    offer.terms_url = termsUrl
+  })
+  let termsStatus = 200
+  const fetchCatalogue = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.redirect, 'error')
+    if (url === termsUrl) {
+      assert.equal(options.method, 'HEAD')
+      return new Response(null, { status: termsStatus, headers: { 'Content-Type': 'application/pdf' } })
+    }
+    assert.equal(url, 'https://www.flexexa.com/api/v1/partners/gridex/offers')
+    return Response.json(upstream)
+  })
+  const request = new Request('https://gridex.se/api/v1/partners/gridex/offers')
+  const read = () => GET(request, { params: Promise.resolve({ partner: 'gridex' }) })
+
+  const response = await read()
+  assert.equal(response.status, 200)
   assert.equal(fetchCatalogue.mock.callCount(), 2)
+  const catalogue = await response.json()
+  assert.deepEqual(catalogue.offers.map(offer => [offer.purchase_available, offer.terms_url, offer.url]), [
+    [false, termsUrl, newOrigin + gridexCheckoutPath],
+    [false, termsUrl, newOrigin + gridexCombinedPath],
+  ])
+  assert.equal(qualifiedPublicChargingPortalHref('orders'), undefined)
+
+  termsStatus = 404
+  assert.equal((await read()).status, 503)
+  termsStatus = 200
+  upstream.offers[0].purchase_available = true
+  assert.equal((await read()).status, 503)
+  upstream.offers[0].purchase_available = false
+  upstream.offers[0].terms_url = `${oldOrigin}/terms/${version}.pdf`
+  assert.equal((await read()).status, 503)
+  assert.equal(fetchCatalogue.mock.calls.filter(call => call.arguments[0] === termsUrl).length, 2)
 })
