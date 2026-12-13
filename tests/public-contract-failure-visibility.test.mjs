@@ -9,6 +9,7 @@ import * as checkoutAddress from '../lib/website/checkoutAddress.ts'
 import { invoiceContactErrors } from '../lib/website/invoiceContact.ts'
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from '../lib/website/customerFacingCopy.ts'
 import * as priceOptionTerms from '../lib/website/priceOptionTerms.ts'
+import { checkoutRateLimitResponse } from '../lib/website/checkoutRateLimit.ts'
 
 function read(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -378,13 +379,15 @@ assert.equal(legalConflict.legalRefresh.contract.legal.legal_bundle_version_id, 
 const legalModule = { exports: {} }
 const legalCalls = []
 let legalRateAllowed = false
+let legalRateSource = 'shared'
 const legalModules = {
   'next/server': { NextResponse: Response },
+  '@/lib/website/checkoutRateLimit': { checkoutRateLimitResponse },
   '@/lib/security/rateLimit': {
     clientIpFromHeaders: () => 'test',
     checkRateLimit: async () => {
       legalCalls.push('quota')
-      return { allowed: legalRateAllowed }
+      return { allowed: legalRateAllowed, source: legalRateSource, resetAt: Date.now() - 1000 }
     },
   },
   '@/lib/ops/client': {
@@ -415,10 +418,23 @@ for (const query of ['', '?offer_reference=%20', '?offer_reference=first&offer_r
   assert.equal(response.headers.get('cache-control'), 'private, no-store')
 }
 assert.deepEqual(legalCalls, [])
-assert.equal((await legalRequest('?offer_reference=valid')).status, 429)
+const legalQuota = await legalRequest('?offer_reference=valid')
+assert.equal(legalQuota.status, 429)
+assert.deepEqual(await legalQuota.json(), { error: { code: 'rate_limited' } })
 assert.deepEqual(legalCalls, ['quota'])
+
+legalRateSource = 'unavailable'
+const legalUnavailable = await legalRequest('?offer_reference=valid')
+assert.equal(legalUnavailable.status, 503, 'legal bundle must report limiter unavailability separately from customer quota')
+assert.deepEqual(await legalUnavailable.json(), { error: { code: 'rate_limit_unavailable' } })
+assert.equal(legalUnavailable.headers.get('Retry-After'), '1')
+assert.equal(legalUnavailable.headers.get('Cache-Control'), 'private, no-store')
+assert.equal(legalQuota.headers.get('Retry-After'), '1')
+assert.equal(legalQuota.headers.get('Cache-Control'), 'private, no-store')
+assert.deepEqual(legalCalls, ['quota', 'quota'])
+
 legalRateAllowed = true
 const legalResponse = await legalRequest('?offer_reference=%20valid%20')
 assert.equal(legalResponse.status, 200)
 assert.deepEqual(await legalResponse.json(), { data: { offer_reference: 'valid' } })
-assert.deepEqual(legalCalls, ['quota', 'quota', 'valid'])
+assert.deepEqual(legalCalls, ['quota', 'quota', 'quota', 'valid'])

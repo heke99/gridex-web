@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { fetchOpsWebsiteLegalBundle, getOpsClientStatus, isOpsError } from '@/lib/ops/client'
 import { toBrowserLegalBundle } from '@/lib/website/publicDtos'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -24,7 +25,10 @@ export async function GET(request: Request) {
     )
   }
   const rate = await checkRateLimit(`legal-bundle:${clientIpFromHeaders(request.headers)}`, { limit: 60, windowMs: 10 * 60_000 })
-  if (!rate.allowed) return NextResponse.json({ error: { code: 'rate_limited' } }, { status: 429 })
+  if (!rate.allowed) {
+    const { code, init } = checkoutRateLimitResponse(rate)
+    return NextResponse.json({ error: { code } }, init)
+  }
   const status = getOpsClientStatus()
   if (!status.configured) {
     return NextResponse.json({ error: 'Juridiska underlag kan inte hämtas just nu.' }, { status: 503 })

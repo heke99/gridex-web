@@ -552,12 +552,15 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   let opsValid = true
   let writeFailed = true
   let cachedHandoff = null
+  let checkoutRate = { allowed: true }
+  const rateLimitClock = class extends Date { static now() { return 100_000 } }
   const stored = []
   const boundaries = {
     'next/server': { NextResponse },
     '@/lib/api/webBoundary': webBoundary,
     '@/lib/website/checkoutAddress': harness('lib/website/checkoutAddress.ts').exports,
-    '@/lib/security/rateLimit': { checkRateLimit: async () => ({ allowed: true }), clientIpFromHeaders: () => '192.0.2.1' },
+    '@/lib/security/rateLimit': { checkRateLimit: async () => checkoutRate, clientIpFromHeaders: () => '192.0.2.1' },
+    '@/lib/website/checkoutRateLimit': harness('lib/website/checkoutRateLimit.ts', {}, { Date: rateLimitClock }).exports,
     '@/lib/ops/client': {
       fetchOpsPublicContractsSnapshot: async () => ({ contracts: [offer] }),
       fetchOpsWebsiteEnergyArea: async () => {
@@ -625,9 +628,8 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   boundaries['@/lib/website/canonicalQuoteValidation'] = harness('lib/website/canonicalQuoteValidation.ts', boundaries).exports
   boundaries['@/lib/website/checkoutHandoffContext'] = harness('lib/website/checkoutHandoffContext.ts', boundaries).exports
   boundaries['@/lib/observability/apiPerformance'] = { observeApiOperation: (_name, operation) => operation(), observeCheckoutStep: (_name, operation) => operation() }
-  const route = harness('app/api/checkout/context/route.ts', boundaries, { Headers, AbortSignal, console: { error() {} } }).exports
+  const route = harness('app/api/checkout/context/route.ts', boundaries, { Date: rateLimitClock, Headers, AbortSignal, console: { error() {} } }).exports
   boundaries['@/lib/ops/errors'] = { opsRetryAfterHeaders: () => ({}) }
-  boundaries['@/lib/website/checkoutRateLimit'] = harness('lib/website/checkoutRateLimit.ts', {}).exports
   const validation = harness('app/api/checkout/quote/validate/route.ts', {
     ...boundaries,
     '@/lib/website/canonicalQuoteValidation': {
@@ -648,6 +650,23 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
       estimated_monthly_kwh: 100, annual_consumption_kwh: 1200, consumption_profile: { annual_kwh: 1200 },
     }),
   }))
+
+  checkoutRate = { allowed: false, source: 'shared', resetAt: 123_100 }
+  const limited = await submit()
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('Retry-After'), '24')
+  assert.deepEqual(await limited.json(), { error: 'För många försök. Vänta en stund och försök igen.' })
+
+  checkoutRate = { allowed: false, source: 'unavailable', resetAt: 130_000 }
+  const unavailable = await submit()
+  assert.equal(unavailable.status, 503, 'checkout context must report limiter unavailability separately from customer quota')
+  assert.equal(unavailable.headers.get('Retry-After'), '30')
+  assert.equal(unavailable.headers.get('Cache-Control'), 'private, no-store')
+  assert.match((await unavailable.json()).error, /tillfälligt/i)
+  assert.equal(checks, 0)
+  assert.equal(stored.length, 0)
+
+  checkoutRate = { allowed: true }
   assert.equal((await submit()).status, 503)
   assert.equal(stored.length, 0)
   writeFailed = false
