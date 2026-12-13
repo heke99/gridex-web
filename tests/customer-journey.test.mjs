@@ -243,7 +243,7 @@ test('agreement documents match the owned contract and each approved document ve
   const reference = state.contract.contract_reference
   const base = { document_reference: 'document_synthetic_version', status: 'published', secure_url: 'https://files.example.test/current' }
   state.contract.status = 'terminated'
-  const card = renderToStaticMarkup(await Contracts())
+  const card = renderToStaticMarkup(await Contracts({}))
   assert.match(card, /\/dashboard\/documents\?contract=contract_synthetic_customer/)
   state.resource = async (_identity, resource, _id, query) => {
     assert.equal(resource, 'documents')
@@ -276,7 +276,7 @@ test('variable contract shows its fees and settlement wording without a fabricat
   state.contract.contract_type = 'variable_monthly'
   state.contract.fixed_price_ore_per_kwh = null
   state.contract.markup_ore_per_kwh = 3.5
-  const html = renderToStaticMarkup(await Contracts())
+  const html = renderToStaticMarkup(await Contracts({}))
   assert.ok(html.includes('3,5 öre/kWh'))
   assert.ok(html.includes('faktureringsperioden enligt avtalet'))
   assert.equal(html.includes('Fast energipris'), false)
@@ -285,7 +285,7 @@ test('variable contract shows its fees and settlement wording without a fabricat
 test('mixed contract distinguishes fixed and variable energy components', async () => {
   state.contract.contract_type = 'mixed'
   state.contract.variable_fee_ore_per_kwh = 2.5
-  const html = renderToStaticMarkup(await Contracts())
+  const html = renderToStaticMarkup(await Contracts({}))
   assert.match(html, /Fast del<\/dt><dd[^>]*>86,25 öre\/kWh/)
   assert.match(html, /Rörlig del<\/dt><dd[^>]*>Beräknas enligt avtalet/)
   assert.match(html, /Rörlig avgift<\/dt><dd[^>]*>2,5 öre\/kWh/)
@@ -315,7 +315,7 @@ test('signed-price history uses the contract and the immutable customer-owned pr
     }, limit: async () => ({ data: [row] }) }
   }
   const render = contract => ContractPriceEvidence({ searchParams: Promise.resolve({ contract }) }).then(renderToStaticMarkup)
-  const current = renderToStaticMarkup(await Contracts())
+  const current = renderToStaticMarkup(await Contracts({}))
   assert.match(current, /\/dashboard\/contracts\/prisunderlag\?contract=contract_synthetic_customer/)
   const history = await render(state.contract.contract_reference)
   assert.match(history, /Avtalad månadsavgift/)
@@ -414,18 +414,18 @@ test('Mina avtal distinguishes contract lifecycle statuses in the same view', as
     contract_name: `Avtal ${status}`,
     status,
   }))
-  const html = renderToStaticMarkup(await Contracts())
+  const html = renderToStaticMarkup(await Contracts({}))
   for (const [status, label] of cases) {
     assert.match(html, new RegExp(`Avtal ${status}</h2><p[^>]*>Status: <span[^>]*>${label}</span>`))
   }
 })
 
 test('Mina avtal displays recorded end date and a Swedish withdrawal deadline', async () => {
-  const withoutDates = renderToStaticMarkup(await Contracts())
+  const withoutDates = renderToStaticMarkup(await Contracts({}))
   assert.doesNotMatch(withoutDates, /Slutdatum|Ångerfrist/)
   state.contract.end_date = '2026-10-25'
   state.contract.withdrawal_deadline_at = '2026-10-24T22:30:00Z'
-  const html = renderToStaticMarkup(await Contracts())
+  const html = renderToStaticMarkup(await Contracts({}))
   assert.match(html, /Slutdatum<\/div><div[^>]*>2026-10-25<\/div>/)
   assert.match(html, /Ångerfrist<\/div><div[^>]*>2026-10-25<\/div>/)
 })
@@ -433,12 +433,12 @@ test('Mina avtal displays recorded end date and a Swedish withdrawal deadline', 
 test('Mina avtal shows the recorded variable fee independently of markup', async () => {
   state.contract.markup_ore_per_kwh = 3
   state.contract.variable_fee_ore_per_kwh = 7
-  const html = renderToStaticMarkup(await Contracts())
+  const html = renderToStaticMarkup(await Contracts({}))
   assert.match(html, /Påslag<\/dt><dd[^>]*>3 öre\/kWh/)
   assert.match(html, /Rörlig avgift<\/dt><dd[^>]*>7 öre\/kWh/)
 
   state.contract.markup_ore_per_kwh = null
-  const feeOnly = renderToStaticMarkup(await Contracts())
+  const feeOnly = renderToStaticMarkup(await Contracts({}))
   assert.match(feeOnly, /Påslag<\/dt><dd[^>]*>Uppgift saknas/)
   assert.match(feeOnly, /Rörlig avgift<\/dt><dd[^>]*>7 öre\/kWh/)
 })
@@ -584,7 +584,7 @@ test('historical document opening uses the same customer and reference on all th
 test('Mina avtal requests only its bundle projection and skips support entirely', async () => {
   let supportCalls = 0
   state.support = async () => { supportCalls++; throw Error('Support unavailable') }
-  const html = renderToStaticMarkup(await Contracts())
+  const html = renderToStaticMarkup(await Contracts({}))
   assert.match(html, /Syntetiskt kundavtal/)
   assert.equal(state.bundleView, 'contracts')
   assert.equal(supportCalls, 0)
@@ -818,7 +818,7 @@ test('partial OPS bundle distinguishes unavailable documents and notifications f
   assert.deepEqual(response.unavailableSections, ['documents', 'notifications'])
   assert.equal(response.authoritative, false)
   assert.equal(response.dataFreshness, 'partial')
-  const overview = renderToStaticMarkup(await Dashboard())
+  const overview = renderToStaticMarkup(await Dashboard({}))
   assert.match(overview, /Meddelanden kunde inte hämtas just nu/)
   assert.doesNotMatch(overview, /Inga meddelanden ännu/)
   assert.match(overview, /Syntetiskt kundavtal/)
@@ -827,18 +827,18 @@ test('partial OPS bundle distinguishes unavailable documents and notifications f
   assert.doesNotMatch(customer, /Inga dokument visas ännu/)
 
   unavailable = ['documents']
-  assert.match(renderToStaticMarkup(await Dashboard()), /Inga meddelanden ännu/)
+  assert.match(renderToStaticMarkup(await Dashboard({})), /Inga meddelanden ännu/)
 })
 
 test('only the displayed unread notification can be marked read', async () => {
   const newest = { notification_reference: 'latest_notification', title: 'Senaste', is_read: true }
   const older = { notification_reference: 'older_notification', title: 'Äldre', is_read: false }
   state.notifications = [newest, older]
-  const alreadyRead = renderToStaticMarkup(await Dashboard())
+  const alreadyRead = renderToStaticMarkup(await Dashboard({}))
   assert.match(alreadyRead, /Senaste/)
   assert.doesNotMatch(alreadyRead, /Äldre|Markera som läst/)
   newest.is_read = false
-  const unread = renderToStaticMarkup(await Dashboard())
+  const unread = renderToStaticMarkup(await Dashboard({}))
   assert.match(unread, /Senaste/)
   assert.match(unread, /Markera som läst/)
 })

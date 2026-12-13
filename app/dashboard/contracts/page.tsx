@@ -21,7 +21,7 @@ function priceValue(value: unknown, unit: string): string {
 
 
 
-export default async function DashboardContractsPage({ searchParams }: { searchParams?: Promise<{ contract?: string | string[] }> } = {}) {
+export default async function DashboardContractsPage({ searchParams }: { searchParams?: Promise<{ contract?: string | string[] }> }) {
   const overview = await getCustomerPortalOverview('contracts').catch((error: unknown) => {
     if (isOpsError(error)) return null
     throw error

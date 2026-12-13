@@ -52,7 +52,7 @@ function getCustomerLabel(
   return profile.customer_number ? `Kundnummer ${profile.customer_number}` : null
 }
 
-export default async function DashboardPage({ searchParams }: { searchParams?: Promise<{ flytt?: string | string[] }> } = {}) {
+export default async function DashboardPage({ searchParams }: { searchParams?: Promise<{ flytt?: string | string[] }> }) {
   const moveOutParameter = (await searchParams)?.flytt
   const moveOutReference = typeof moveOutParameter === 'string' && moveOutParameter.length <= 200 ? moveOutParameter : undefined
   const overview = await getCustomerPortalOverview('summary').catch((error: unknown) => {

@@ -493,7 +493,7 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
   [{}, 'Inväntas', 'Inväntas'],
  ]) {
   contractBundle.contracts = [{ contract_reference: 'contract_terms', status: 'active', ...terms }]
-  const html = renderToStaticMarkup(await ContractsPage())
+  const html = renderToStaticMarkup(await ContractsPage({}))
   assert.match(html, new RegExp(`Energiriktning</[^>]+><[^>]+>${direction}</`))
   assert.match(html, new RegExp(`Automatisk förlängning</[^>]+><[^>]+>${renewal}</`))
  }
