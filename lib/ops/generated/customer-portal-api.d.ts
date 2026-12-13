@@ -1,7 +1,7 @@
 /**
  * Generated from docs/openapi/customer-portal-v1.json.
- * Contract version: 2026-12-07.1.
- * Source SHA-256: 55bbea41ff6ea27065089eedc3d02834d18307e176c6a51f78025c045c9fd98d.
+ * Contract version: 2026-12-10.1.
+ * Source SHA-256: b8d21829fce33136a9cf8d09762f846d495e49ac9e2b401e11b39598583db95f.
  * Run `npm run api:refresh` after the public OpenAPI documents change.
  */
 
@@ -54,6 +54,7 @@ export interface paths {
   "/api/v1/openapi/2026-10-09.1/customer-portal-v1.json": { get: { parameters: never; requestBody: never; responses: { "200": { content: { "application/json": { [key: string]: unknown } } }; "304": Record<string, never> } }; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never }
   "/api/v1/openapi/2026-10-12.1/customer-portal-v1.json": { get: { parameters: never; requestBody: never; responses: { "200": { content: { "application/json": { [key: string]: unknown } } }; "304": Record<string, never> } }; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never }
   "/api/v1/openapi/2026-11-10.1/customer-portal-v1.json": { get: { parameters: never; requestBody: never; responses: { "200": { content: { "application/json": { [key: string]: unknown } } }; "304": Record<string, never> } }; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never }
+  "/api/v1/openapi/2026-12-10.1/customer-portal-v1.json": { get: { parameters: never; requestBody: never; responses: { "200": { content: { "application/json": { [key: string]: unknown } } }; "304": Record<string, never> } }; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never }
   "/api/v1/openapi/2026-12-07.1/customer-portal-v1.json": { get: { parameters: never; requestBody: never; responses: { "200": { content: { "application/json": { [key: string]: unknown } } }; "304": Record<string, never> } }; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never }
   "/api/v1/openapi/2026-12-01.2/customer-portal-v1.json": { get: { parameters: never; requestBody: never; responses: { "200": { content: { "application/json": { [key: string]: unknown } } }; "304": Record<string, never> } }; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never }
   "/api/v1/openapi/2026-12-01.1/customer-portal-v1.json": { get: { parameters: never; requestBody: never; responses: { "200": { content: { "application/json": { [key: string]: unknown } } }; "304": Record<string, never> } }; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never }
@@ -107,8 +108,8 @@ export interface components {
     "CustomerSupportMessageCreateRequest": { message: string; [key: string]: unknown }
     "PortalPage": { limit: number; offset: number; returned: number; has_more: boolean; next_cursor: string | null }
     "CustomerSupportAttachment": { attachment_reference: string; file_name: string; mime_type: "application/pdf" | "image/png" | "image/jpeg"; byte_size: number; sha256: string; uploaded_by: "customer" | "staff"; created_at: string }
-    "OpenApiReleaseManifest": { release_version: "2026-12-07.1"; website_openapi_version: "2026-12-07.1"; customer_portal_openapi_version: "2026-12-07.1"; staff_openapi_version: "2026-12-07.1"; runtime_contract_version: "2026-10-09.1"; guide_version: "2026-12-07.1"; released_at: string; generated_at: string; build_commit: string; compatibility_classification: "backward-compatible" | "breaking-client-update-required" | "breaking"; deprecated_features: Array<{ feature: string; replacement: string; sunset_at: string }>; minimum_tenant_integration_version: "2026-10-02.3"; specifications: { website: components["schemas"]["OpenApiReleaseSpecification"]; customer_portal: components["schemas"]["OpenApiReleaseSpecification"]; staff: components["schemas"]["OpenApiReleaseSpecification"] } }
-    "OpenApiReleaseSpecification": { contract_name: string; contract_version: "2026-12-07.1"; url: string; immutable_url: string; sha256: string; compatibility: "backward-compatible" | "breaking-client-update-required" | "breaking" }
+    "OpenApiReleaseManifest": { release_version: "2026-12-10.1"; website_openapi_version: "2026-12-10.1"; customer_portal_openapi_version: "2026-12-10.1"; staff_openapi_version: "2026-12-10.1"; runtime_contract_version: "2026-10-09.1"; guide_version: "2026-12-10.1"; released_at: string; generated_at: string; build_commit: string; compatibility_classification: "backward-compatible" | "breaking-client-update-required" | "breaking"; deprecated_features: Array<{ feature: string; replacement: string; sunset_at: string }>; minimum_tenant_integration_version: "2026-10-02.3"; specifications: { website: components["schemas"]["OpenApiReleaseSpecification"]; customer_portal: components["schemas"]["OpenApiReleaseSpecification"]; staff: components["schemas"]["OpenApiReleaseSpecification"] } }
+    "OpenApiReleaseSpecification": { contract_name: string; contract_version: "2026-12-10.1"; url: string; immutable_url: string; sha256: string; compatibility: "backward-compatible" | "breaking-client-update-required" | "breaking" }
     "PortalBundleUnavailableEnvelope": { data: { bundle_status: { status: "unavailable"; complete: false; unavailable_sections: Array<string>; warnings: Array<{ [key: string]: unknown }>; [key: string]: unknown }; [key: string]: unknown }; request_id: string; correlation_id?: string | null; contract_schema_version: "2026-10-09.1"; page?: components["schemas"]["PortalPage"] | { sites: components["schemas"]["PortalPage"] } }
   }
 }
