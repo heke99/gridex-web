@@ -29,14 +29,17 @@ function RecoverReceiptButton() {
   </button>
 }
 
-export default function CheckoutAttemptRecovery({
-  action,
-}: {
+type RecoveryProps = {
   action: (state: CheckoutRecoveryState, data: FormData) => Promise<CheckoutRecoveryState>
-}) {
+}
+
+export default function CheckoutAttemptRecovery({ action }: RecoveryProps) {
   const previousAttempt = usePendingCheckoutAttempt()
+  return previousAttempt ? <ReceiptCheck key={previousAttempt} action={action} previousAttempt={previousAttempt} /> : null
+}
+
+function ReceiptCheck({ action, previousAttempt }: RecoveryProps & { previousAttempt: string }) {
   const [state, recover] = useActionState(action, {})
-  if (!previousAttempt) return null
   return (
     <section aria-label="Tidigare teckningsförsök" className="rounded-2xl border border-amber-500/30 p-4 text-sm text-white">
       <p>Ett teckningsförsök har påbörjats i den här fliken. Kontrollera om ett kvitto finns innan du tecknar igen.</p>

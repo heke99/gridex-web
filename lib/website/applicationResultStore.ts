@@ -300,17 +300,43 @@ export async function createWebsiteApplicationResult(input: {
   return token
 }
 
-export async function recoverStoredWebsiteApplicationResult(input: {
+type ReceiptRecovery =
+  | { kind: 'receipt'; token: string }
+  | { kind: 'received'; applicationNumber: string }
+
+// This endpoint only confirms receipt. It cannot issue a signed result or advance checkout.
+async function lookupApplicationReceipt(attempt: NonNullable<Awaited<ReturnType<
+  typeof import('./submissionStore').confirmedReceiptAttempt
+>>>): Promise<ReceiptRecovery | null> {
+  const { opsRequest, recordValue } = await import('@/lib/ops/client/core')
+  const { isOpsError } = await import('@/lib/ops/errors')
+  try {
+    const { status, payload } = await opsRequest('/api/v1/website/application-receipts/lookup', {
+      method: 'POST',
+      body: JSON.stringify(attempt.lookup),
+    })
+    const envelope = recordValue(payload)
+    const data = recordValue(envelope?.data)
+    const number = data?.application_number
+    if (status !== 200 || typeof envelope?.request_id !== 'string' || !envelope.request_id.trim() ||
+        typeof number !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(number) ||
+        (attempt.applicationNumber && number !== attempt.applicationNumber)) return null
+    return { kind: 'received', applicationNumber: number }
+  } catch (error) {
+    if (isOpsError(error) && error.status === 404) return null
+    throw error
+  }
+}
+
+export async function recoverWebsiteApplicationReceipt(input: {
   submissionAttemptId: string
   userId: string
-}): Promise<string | null> {
+}): Promise<ReceiptRecovery | null> {
   if (!checkoutAttemptPattern.test(input.submissionAttemptId) || !input.userId) return null
-  const encryption = activeResultCipher()
-  if (!encryption) return null
-
-  const { confirmedReceiptApplicationNumber } = await import('./submissionStore')
-  const application = await confirmedReceiptApplicationNumber(input.submissionAttemptId, input.userId)
-  if (!application) return null
+  const { confirmedReceiptAttempt } = await import('./submissionStore')
+  const attempt = await confirmedReceiptAttempt(input.submissionAttemptId, input.userId)
+  if (!attempt) return null
+  if (!attempt.applicationNumber) return lookupApplicationReceipt(attempt)
   const { data, error } = await serviceClient()
     .from('website_application_results')
     .select('submission_attempt_id,user_id,public_result,expires_at')
@@ -318,8 +344,10 @@ export async function recoverStoredWebsiteApplicationResult(input: {
     .eq('user_id', input.userId)
     .maybeSingle<StoredResultRow>()
   if (error) throw new Error('Website result recovery storage is unavailable.')
-  if (!data || data.user_id !== input.userId || data.submission_attempt_id !== input.submissionAttemptId ||
-      !validPublicResult(data.public_result) || data.public_result.applicationNumber !== application) return null
+  if (!data) return lookupApplicationReceipt(attempt)
+  const encryption = activeResultCipher()
+  if (!encryption || data.user_id !== input.userId || data.submission_attempt_id !== input.submissionAttemptId ||
+      !validPublicResult(data.public_result) || data.public_result.applicationNumber !== attempt.applicationNumber) return null
 
   const expiresAt = Date.parse(data.expires_at)
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null
@@ -331,7 +359,7 @@ export async function recoverStoredWebsiteApplicationResult(input: {
     userId: input.userId,
     result: data.public_result,
   }, encryption)
-  return isWebsiteApplicationResultTokenShape(token) ? token : null
+  return isWebsiteApplicationResultTokenShape(token) ? { kind: 'receipt', token } : null
 }
 
 export async function readWebsiteApplicationResultState(

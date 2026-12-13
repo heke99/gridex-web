@@ -54,7 +54,7 @@ import { ensureCustomerPortalOnboarding } from "@/lib/customerPortal/onboarding"
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from "@/lib/website/customerType";
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
 import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
-import { createWebsiteApplicationResult, recoverStoredWebsiteApplicationResult } from "@/lib/website/applicationResultStore";
+import { createWebsiteApplicationResult, recoverWebsiteApplicationReceipt } from "@/lib/website/applicationResultStore";
 import { readWebsiteCheckoutContext } from "@/lib/website/checkoutContextStore";
 import { isPublicContractReady } from "@/lib/website/publicContractDisplay";
 import { loadWebsitePublicContractFeed, logWebsitePublicContractFeedError } from "@/lib/website/publicContractFeed";
@@ -1593,12 +1593,15 @@ export default async function TecknaPage({
     const rate = await checkRateLimit(`checkout-receipt:${currentAuth.id}`, { limit: 8, windowMs: 15 * 60 * 1000 });
     if (!rate.allowed) return { message: "Vi kunde inte kontrollera kvittot just nu. Försök igen om en stund." };
     const attemptId = normalizeText(data.get("submission_attempt_id"));
-    const token = await recoverStoredWebsiteApplicationResult({
+    const recovered = await recoverWebsiteApplicationReceipt({
       submissionAttemptId: attemptId,
       userId: currentAuth.id,
     }).catch(() => null);
-    if (!token) return pending;
-    return redirect(`/teckna-avtal/tack?result=${encodeURIComponent(token)}`);
+    if (!recovered) return pending;
+    if (recovered.kind === "received") {
+      return { message: `Vi har tagit emot din ansökan med nummer ${recovered.applicationNumber}.` };
+    }
+    return redirect(`/teckna-avtal/tack?result=${encodeURIComponent(recovered.token)}`);
   }
 
   return (

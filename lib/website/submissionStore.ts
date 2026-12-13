@@ -103,21 +103,30 @@ function verifyImmutableSubmission(existing: PreparedSubmission, scope: ReceiptS
 
 // A stored receipt may be reopened only if its original submission is confirmed
 // by this website installation. Never infer the producer for pre-binding rows.
-export async function confirmedReceiptApplicationNumber(attempt: string, userId: string): Promise<string | null> {
+export async function confirmedReceiptAttempt(attempt: string, userId: string) {
   const { data, error } = await serviceClient(AbortSignal.timeout(2500))
     .from('website_application_submissions')
-    .select('submission_attempt_id,user_id,idempotency_key,request_context,status,ops_application_number')
+    .select('submission_attempt_id,user_id,idempotency_key,request_context,status,ops_application_number,external_customer_id,offer_reference,ops_payload_hash')
     .eq('submission_attempt_id', attempt)
     .eq('user_id', userId)
-    .maybeSingle<Pick<PreparedSubmission, 'user_id' | 'idempotency_key' | 'request_context'> & {
-      submission_attempt_id: string; status: string; ops_application_number: string | null
+    .maybeSingle<Pick<PreparedSubmission, 'user_id' | 'idempotency_key' | 'request_context' | 'external_customer_id' | 'offer_reference'> & {
+      submission_attempt_id: string; status: string; ops_application_number: string | null; ops_payload_hash: string | null
     }>()
   if (error) throw new Error('Submission confirmation is unavailable.')
   if (!data || !userId || data.user_id !== userId || data.submission_attempt_id !== attempt ||
-    data.idempotency_key !== `website-application:${attempt}` || !data.ops_application_number ||
+    data.idempotency_key !== `website-application:${attempt}` || !data.ops_payload_hash ||
+    !data.external_customer_id || !data.offer_reference ||
     !['accepted', 'submitting'].includes(data.status) || !data.request_context?.receiptScope) return null
   const scope = await receiptScope(true)
-  return scope && sameReceiptScope(data.request_context.receiptScope, scope) ? data.ops_application_number : null
+  if (!scope || !sameReceiptScope(data.request_context.receiptScope, scope)) return null
+  return {
+    applicationNumber: data.ops_application_number,
+    lookup: {
+      submission_attempt_id: data.submission_attempt_id,
+      external_customer_id: data.external_customer_id,
+      offer_reference: data.offer_reference,
+    },
+  }
 }
 
 export async function prepareWebsiteSubmission(input: {

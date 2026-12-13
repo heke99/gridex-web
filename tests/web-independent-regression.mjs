@@ -828,21 +828,60 @@ test('submission preparation and atomic lock use three storage operations and pr
       contractStatus: 'signed', workflowState: 'canonical_data_committed', customerNumber: '1',
       signedAt: now.toISOString(), signatureSnapshotSha256: 'd'.repeat(64) },
   }
+  const calls = []
+  let local = receipt
+  const received = { status: 200, payload: { request_id: 'ops-request', data: {
+    application_number: 'TEST-000001',
+  } } }
+  let response = received
   const receiptStore = harness('lib/website/applicationResultStore.ts', {
+    '@/lib/ops/client/core': {
+      recordValue: value => value && typeof value === 'object' && !Array.isArray(value) ? value : null,
+      opsRequest: async (path, init) => {
+        calls.push({ path, method: init.method, body: JSON.parse(init.body) })
+        if (response instanceof Error) throw response
+        return response
+      },
+    },
+    '@/lib/ops/errors': { isOpsError: error => error instanceof Error && Number.isInteger(error.status) },
     'node:crypto': nodeCrypto, 'node:zlib': zlib,
     '@/lib/website/serverTokenSecret': { websiteServerSigningKeyring: () => null },
     './submissionStore': store,
     '@/lib/supabase/service': { scopedSupabaseService: () => ({ from: () => ({
-      select() { return this }, eq() { return this }, maybeSingle: async () => ({ data: receipt, error: null }),
+      select() { return this }, eq() { return this }, maybeSingle: async () => ({ data: local, error: null }),
       upsert: async () => ({ error: null }),
     }) }) },
   }, { Buffer, AbortSignal, process: { env: { WEBSITE_RESULT_TOKEN_SECRET: 'synthetic-only-receipt-value-for-local-test' } } }).exports
-  const recover = () => receiptStore.recoverStoredWebsiteApplicationResult(prepared)
+  const recover = () => receiptStore.recoverWebsiteApplicationReceipt(prepared)
   row.status = 'submitting'
-  assert.equal(await recover(), null, 'no number before OPS confirmation')
+  local = null
+  const result = await receiptStore.recoverWebsiteApplicationReceipt({
+    ...prepared, externalCustomerId: 'ignored', offerReference: 'ignored',
+  })
+  assert.deepEqual({ ...result }, { kind: 'received', applicationNumber: 'TEST-000001' })
+  assert.deepEqual(calls, [{ path: '/api/v1/website/application-receipts/lookup', method: 'POST', body: {
+    submission_attempt_id: prepared.submissionAttemptId, external_customer_id: 'customer_fixture', offer_reference: 'offer_fixture',
+  } }])
+  assert.equal(row.status, 'submitting')
+  assert.equal(row.ops_application_number, undefined)
+  for (response of [
+    Object.assign(new Error('unknown'), { status: 404 }),
+    { status: 201, payload: received.payload },
+    { status: 200, payload: { data: received.payload.data } },
+    { status: 200, payload: { ...received.payload, data: {} } },
+    { status: 200, payload: { ...received.payload, data: { ...received.payload.data, application_number: 'bad number' } } },
+  ]) assert.equal(await recover(), null)
+  response = received
+  row.ops_application_number = 'TEST-000002'
+  assert.equal(await recover(), null, 'different application number')
+  const lookupCount = calls.length
+  row.status = 'failed'
+  assert.equal(await recover(), null)
+  local = receipt
   row.status = 'accepted'
   row.ops_application_number = 'TEST-000001'
-  const token = await recover()
+  const { kind, token } = await recover()
+  assert.equal(kind, 'receipt')
   const verified = await receiptStore.readWebsiteApplicationResultState(token)
   assert.equal(verified.status, 'verified')
   assert.equal(verified.expiresAt, receipt.expires_at)
@@ -859,14 +898,16 @@ test('submission preparation and atomic lock use three storage operations and pr
   row.ops_application_number = 'TEST-000001'
   receipt.public_result = { ...receipt.public_result, checkout: { thank_you_ready: false, page_state: 'processing' }, status: 'processing' }
   row.status = 'submitting'
-  assert.equal((await receiptStore.readWebsiteApplicationResultState(await recover())).result.status, 'processing')
+  assert.equal((await receiptStore.readWebsiteApplicationResultState((await recover()).token)).result.status, 'processing')
   const expiry = receipt.expires_at
   receipt.expires_at = new Date(+now - 1000).toISOString()
   assert.equal(await recover(), null)
   receipt.expires_at = expiry
+  local = null
   delete row.request_context.receiptScope
   assert.equal(await recover(), null, 'legacy rows cannot acquire a scope retrospectively')
   await assert.rejects(store.prepareWebsiteSubmission(prepared), /context could not be confirmed/)
+  assert.equal(calls.length, lookupCount, 'stored or unbound receipts must not cause another lookup')
 })
 
 test('onboarding cron reports each outcome after the independent queue branches settle', async () => {
@@ -1494,3 +1535,30 @@ test('login checks privileges only for admin destinations and starts portal work
  admin=false;
  await assert.rejects(submit('/admin/agreements'),{path:'/login?reason=forbidden'});
 });
+
+test('PROD-73 receipt check distinguishes received applications from locally signed results', async () => {
+  const file = 'app/(public)/teckna-avtal/page.tsx'
+  const source = ts.createSourceFile(file, fs.readFileSync(resolve(root, file), 'utf8'), ts.ScriptTarget.Latest, true)
+  const page = source.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === 'TecknaPage')
+  const action = page.body.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === 'recoverApplicationReceipt')
+  const code = ts.transpileModule(action.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  let response = { kind: 'received', applicationNumber: 'TEST-000001' }
+  const check = vm.runInNewContext(code + '\nrecoverApplicationReceipt', {
+    getCurrentPortalAuth: async () => ({ id: 'verified-fixture' }),
+    checkRateLimit: async () => ({ allowed: true }),
+    normalizeText: value => value,
+    recoverWebsiteApplicationReceipt: async input => {
+      assert.deepEqual({ ...input }, { userId: 'verified-fixture', submissionAttemptId: 'attempt' })
+      return response
+    },
+    redirect: target => ({ target }),
+  })
+  const data = new FormData()
+  data.set('submission_attempt_id', 'attempt')
+  data.set('external_customer_id', 'ignored')
+  assert.deepEqual({ ...await check({}, data) }, { message: 'Vi har tagit emot din ansökan med nummer TEST-000001.' })
+  response = null
+  assert.match((await check({}, data)).message, /inte hitta ett kvitto/)
+  response = { kind: 'receipt', token: 'fixture' }
+  assert.equal((await check({}, data)).target, '/teckna-avtal/tack?result=fixture')
+})
