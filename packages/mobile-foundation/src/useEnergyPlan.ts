@@ -1,4 +1,4 @@
-import {body,decode,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
+import {body,decode,publishedForecast,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
 
 type Action='preview'|'load'|'clear'|'save'|'move'|'skip'|'restore'|'keep'
 type State={form:Form;version:number;extended:boolean;exception:boolean;deadline:number|null}
@@ -19,6 +19,13 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const [validate,setValidate]=useState(false)
  const pending=useRef<AbortController|null>(null)
  useEffect(()=>()=>pending.current?.abort(),[])
+ useEffect(()=>{
+   if(!plan?.validUntil)return ()=>{}
+   const timer=setTimeout(()=>{
+     setPlan(old=>old===plan?null:old)
+   },Math.max(0,plan.validUntil-Date.now()))
+   return ()=>clearTimeout(timer)
+ },[plan])
  const change=(patch:Partial<Form>)=>{
    if(pending.current)return
    setPlan(null)
@@ -45,11 +52,13 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
        ...(editing?{change:action==='restore'?null:action==='skip'?{skip:true}:{departure:form.once}}:{}),
        ...(action==='preview'||action==='save'?body(form,action==='preview'):{}),
        ...(writing?{version:server?.version}:{})}
-     const result=await read(input,action==='preview')
+     const raw=await call({account,vehicle,apiVersion:2,...input},controller.signal)
+     const result=decode(raw,account,vehicle,action==='preview')
      if(controller.signal.aborted)return
      if(result.plan)setPlan(result.plan)
      else if(result.form){
        if(writing&&(result.version!==Number(server?.version)+1||(action==='clear')!==(result.form===initial)))throw Error()
+       if(action==='load')setPlan(publishedForecast(raw,account,vehicle))
        setServer({...result,extended:result.extended||!!server?.extended})
        setConflict(false)
        setForm({...result.form,soc:action==='save'?form.soc:''})

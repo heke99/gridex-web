@@ -35,7 +35,7 @@ export function body(f:Form,preview:boolean){
   ...(preview&&f.once?{once:f.once}:{}),...(preview&&f.unit==='%'&&f.soc!==''?{soc:value(f.soc,0,100)}:{})}
 }
 type Slot={from:number;to:number;ore:number|null;kwh:number;cost:number|null}
-export type Preview={required:number;complete:boolean;ready:number|null;deadline:number;earliest:number;missing:number;delivered:number;cost:number|null;projected:number|null;slots:Slot[]}
+export type Preview={validUntil?:number;createdAt?:number;required:number;complete:boolean;ready:number|null;deadline:number;earliest:number;missing:number;delivered:number;cost:number|null;projected:number|null;slots:Slot[]}
 export function decode(data:unknown,account:string,vehicle:string,preview:boolean){
  if(!data||typeof data!=='object')throw Error()
  const x=data as Record<string,unknown>
@@ -66,7 +66,7 @@ export function decode(data:unknown,account:string,vehicle:string,preview:boolea
 }
 export function summary(plan:Preview,form:Form){
  const first=plan.slots?.find(s=>s.kwh>0)
- return ['Laddförslag – bilen styrs inte',plan.ready===null?'Målet hinns inte med. Tidigast klar '+local(plan.earliest):'Beräknas klar '+local(plan.ready),
+ return ['Laddförslag – bilen styrs inte',plan.createdAt?'Serverprognos från '+local(plan.createdAt):'',plan.ready===null?'Målet hinns inte med. Tidigast klar '+local(plan.earliest):'Beräknas klar '+local(plan.ready),
  Number.isFinite(plan.required)?'Behövs '+num(plan.required)+' kWh vid boxen · planerad energi med konstant effekt':'',
  first?'Första laddkvart '+local(first.from)+' – '+local(first.to):'',
  'Avresa '+local(plan.deadline)+' · '+num(plan.delivered)+' kWh'+(plan.projected===null?'':' · cirka '+num(plan.projected)+' %'),
@@ -99,4 +99,20 @@ export function fieldError(f:Form,k:keyof Form){
  const min=k==='ore'?-10000:k==='soc'?0:k==='efficiency'?50:Number.MIN_VALUE
  const max=k==='ore'?10000:k==='kw'?1000:k==='capacity'||(k==='amount'&&f.unit==='kWh')?2000:100
  try{value(v,min,max);return ''}catch{return 'Ange ett tal '+(min>0&&min<1?'över 0':'från '+min)+' till '+max+'.'}
+}
+
+
+// Keep the editable rule available even if the prior server computation has expired.
+export function publishedForecast(data:unknown,account:string,vehicle:string,now=Date.now()):Preview|null{
+ if(!data||typeof data!=='object')return null
+ const state=data as Record<string,unknown>
+ const f=state.forecast as Record<string,unknown>|undefined
+ if(!state.rule||state.account!==account||state.vehicle!==vehicle||!f||
+    f.scheduleVersion!==state.version||f.deadline!==state.deadline||f.needsSoc||
+    typeof f.createdAt!=='number'||typeof f.validUntil!=='number'||!Number.isSafeInteger(f.createdAt)||
+    !Number.isSafeInteger(f.validUntil)||f.createdAt>now||f.validUntil<=now||f.validUntil-f.createdAt>900000)return null
+ try{
+   const p=decode({account,vehicle,...f},account,vehicle,true).plan
+   return p&&p.deadline>=f.validUntil&&p.slots[0].from===f.createdAt&&p.slots[p.slots.length-1].to===p.deadline?p:null
+ }catch{return null}
 }

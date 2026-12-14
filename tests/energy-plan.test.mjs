@@ -41,3 +41,14 @@ test('Swedish decimals, small amounts, absent level and strict weekdays',()=>{
  assert.throws(()=>decode({account:'a',vehicle:'v',needsSoc:true},'a','v',true),/soc/)
  assert.throws(()=>decode({account:'a',vehicle:'v',version:1},'a','v',false))
 })
+test('T17 server forecast must belong to this rule, client and validity window',async()=>{
+ const {publishedForecast}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const forecast={execution:'not_dispatched',scheduleVersion:3,complete:true,createdAt:10,validUntil:20,
+  required:1,deadline:30,earliest:20,ready:20,missing:0,delivered:1,cost:0,projected:null,
+  slots:[{from:10,to:30,ore:0,cost:0,kwh:1}]}
+ const state={account:'a',vehicle:'v',rule:body(form,false).schedule,version:3,deadline:30,forecast}
+ assert.equal(publishedForecast(state,'a','v',19).cost,0)
+ for(const patch of [{account:'x'},{vehicle:'x'},{version:4},{deadline:31},{rule:null},{forecast:{...forecast,needsSoc:true}}])
+  assert.equal(publishedForecast({...state,...patch},'a','v',19),null)
+ assert.equal(publishedForecast(state,'a','v',20),null)
+})
