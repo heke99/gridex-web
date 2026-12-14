@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-14T14:46:04.201Z",
-  "migration_count": 79,
+  "generated_at": "2026-12-14T14:50:38.436Z",
+  "migration_count": 80,
   "version_collisions": [],
   "migrations": [
     {
@@ -298,6 +298,11 @@
       "file": "20261208202759_web_monthly_spot_revisions.sql",
       "version": "20261208202759",
       "sha256": "2b2d7fde95259bef51e02862da9c3b25d8a6d9955f9d649e3f4ab29b8113c668"
+    },
+    {
+      "file": "20261208204000_web_invoice_webhook_format.sql",
+      "version": "20261208204000",
+      "sha256": "0792186de0f0131f69e4e7849001c8cbf82b67fcc816b7f3ee9c02a4d8b41b6e"
     },
     {
       "file": "20261208204550_web_invoice_event_projection.sql",
