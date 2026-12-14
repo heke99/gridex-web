@@ -1,4 +1,4 @@
-import {body,decode,publishedForecast,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
+import {body,closedPeriodSummary,decode,publishedForecast,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
 
 type Action='preview'|'load'|'clear'|'save'|'move'|'skip'|'restore'|'keep'
 type State={form:Form;version:number;extended:boolean;exception:boolean;deadline:number|null}
@@ -13,6 +13,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const [form,setForm]=useState(initial)
  const [server,setServer]=useState<State|null>(null)
  const [conflict,setConflict]=useState(false)
+ const [periodReport,setReport]=useState<ReturnType<typeof closedPeriodSummary>>(null)
  const [plan,setPlan]=useState<Preview|null>(null)
  const [message,setMessage]=useState('')
  const [busy,setBusy]=useState(false)
@@ -43,7 +44,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
    if(writing&&(!server||conflict||editing&&!clean))return
    const controller=new AbortController()
    pending.current=controller
-   setBusy(true);setMessage('');setPlan(null)
+   setReport(null);setBusy(true);setMessage('');setPlan(null)
    setValidate(action==='preview'||action==='save'||action==='move')
    const read=async(input:object,preview=false)=>decode(await call({account,vehicle,apiVersion:2,...input},controller.signal),account,vehicle,preview)
    try{
@@ -58,13 +59,24 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
      if(result.plan)setPlan(result.plan)
      else if(result.form){
        if(writing&&(result.version!==Number(server?.version)+1||(action==='clear')!==(result.form===initial)))throw Error()
-       if(action==='load')setPlan(publishedForecast(raw,account,vehicle))
+       let observation=''
+       if(action==='load'){
+         const f=(raw as {forecast?:{scheduleVersion:number;createdAt:number;validUntil:number;disconnected?:boolean;needsSoc?:boolean}}).forecast
+         const now=Date.now()
+         if(f&&f.scheduleVersion===result.version&&Number.isSafeInteger(f.createdAt)&&Number.isSafeInteger(f.validUntil)&&
+           f.createdAt<=now&&now<f.validUntil&&f.validUntil-f.createdAt<=900000){
+           const status=f.disconnected===true?'Frånkopplad':f.needsSoc===true?'Aktuell batterinivå saknas':''
+           if(status)observation=' '+status+' vid beräkningen '+local(f.createdAt)+'.'
+         }
+         setPlan(publishedForecast(raw,account,vehicle))
+         setReport(closedPeriodSummary(raw,account,vehicle))
+       }
        setServer({...result,extended:result.extended||!!server?.extended})
        setConflict(false)
        setForm({...result.form,soc:action==='save'?form.soc:''})
        setMessage(action==='save'?'Veckoschemat sparades. Tidigare undantag upphör.':
          editing?'Undantaget uppdaterades. Veckoschemat ligger kvar.':
-         action==='clear'?'Schemat har rensats.':result.form===initial?'Inget sparat schema.':'Veckoschemat hämtades.')
+         action==='clear'?'Schemat har rensats.':result.form===initial?'Inget sparat schema.':'Veckoschemat hämtades.'+observation)
      }
    }catch(e){
      if(controller.signal.aborted)return
@@ -97,7 +109,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  }
  const comparison=conflict&&server?(stored?'Serverns version '+server.version+' · '+server.form.days.join(', ')+' · '+server.form.departure+' · '+server.form.amount+' '+server.form.unit+' · '+server.form.kw+' kW · '+server.form.kind+' '+server.form.ore:'Serverns schema är rensat.'):''
  const status=server?.deadline?'Nästa avresa '+local(server.deadline)+(server.exception?' · engångsändring':''):''
- return {form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+ return {periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
 }
 
 export const batteryFields=[

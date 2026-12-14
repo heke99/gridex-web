@@ -15,3 +15,9 @@ Kör ordinarie migreringar i Laddning före de valfria filerna gridex-customer-s
 Privata batteriprov kräver separat tidsbunden rätt. Företag behåller energy_optimization med external_api. Laddkontot måste fortfarande vara kopplat och ha laddprodukt. Elkund utan laddprodukt har ingen ny rätt. Inga kundbundna avtalspriser, enhetsorder eller nya köp ingår. Se [separat underlag](OPS-UNDERLAG-SMARTLADDNING.md).
 
 V2 load kan innehålla en serverberäknad forecast om Laddning har installerat gridex-schedule-publication.sql efter undantagsmigreringen och aktiverat GRIDEX_PLAN_WORKER i test. Klienterna visar prognosen vid hämtning och rensar den vid utgång eller redigering. Saknad, inaktuell eller oförenlig prognos blockerar inte mallen. Stäng workerflaggan i Laddning vid återgång. Ingen separat Web-flagga krävs utöver V2-flaggorna.
+
+## Intervall och provperiod
+
+Plan.tsx och EnergyEditor.tsx använder energyPlan.ts för dygn, månad och enskilda kvartar i Stockholm. V2 totals omfattar bara förslagets tidsfönster. Vid saknad totals visas ingen delsumma. En frånkoppling ger tidsstämplad status vid hämtning. En giltig nivå från serverjobbet visas med mättid. Manuell beräkning är fortsatt möjlig.
+
+I ett isolerat prov kan V2 load också ge closedPeriod för vald bil. Enbart syntetiska perioder med rätt konto, bil, sammanhängande kvartar och tomt fakturabelopp visas. Priser och kostnader kommer från Laddning. Vid saknat mätvärde eller pris visas ofullständigt underlag. Ingen ny flagga, migrering eller verklig datakälla tillkommer.

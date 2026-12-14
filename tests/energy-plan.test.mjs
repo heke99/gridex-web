@@ -52,3 +52,30 @@ test('T17 server forecast must belong to this rule, client and validity window',
   assert.equal(publishedForecast({...state,...patch},'a','v',19),null)
  assert.equal(publishedForecast(state,'a','v',20),null)
 })
+test('period drilldown uses Stockholm boundaries and distinguishes repeated hours, missing and negative prices',async()=>{
+ const {forecastView}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const values=[['2026-10-25T00:30Z',-50],['2026-10-25T01:30Z',0],['2026-10-31T23:00Z',null]]
+ const slots=values.map(([date,ore])=>({from:Date.parse(date),to:Date.parse(date)+900000,kwh:2,ore,cost:ore===null?null:ore/50}))
+ const view=(period,key)=>forecastView({slots,totals:{'2026-10':{kwh:4,cost:-1},'2026-11':{kwh:2,cost:null}}},period,key,'ore',slots[0].from,{kind:'spot'})
+ const october=view('month','2026-10')
+ assert.deepEqual(october.keys,['2026-10','2026-11'])
+ assert.match(october.caption,/−1 kr/)
+ assert.equal(october.slots.length,2)
+ assert.notEqual(october.detail(slots[0]).split(' · ')[0],october.detail(slots[1]).split(' · ')[0])
+ assert.match(october.selected,/Spotreferens/)
+ assert.equal(view('day','2026-11-01').selected,null)
+ assert.match(view('month','2026-11').caption,/Ofullständigt/)
+ assert.equal(view('all','').slots.length,3)
+})
+test('closed synthetic report requires a complete binding and separates missing from zero',async()=>{
+ const {closedPeriodSummary}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const interval={from:0,measuredWh:0,measurementQuality:'validated',ore:0,priceStatus:'preliminary',measuredEnergyCost:0}
+ const report={from:0,to:900000,account:'a',vehicle:'v',synthetic:true,invoiceAmount:null,measuredWh:0,measuredEnergyCost:0,intervals:[interval]}
+ const view=patch=>closedPeriodSummary({closedPeriod:{...report,...patch}},'a','v')
+ assert.match(view({}).rows[0],/0 Wh · Preliminärt 0 öre/)
+ for(const patch of [{account:'b'},{vehicle:'z'},{to:1800000},{synthetic:false},{invoiceAmount:0},
+  {intervals:[{...interval,priceStatus:'other'}]},{intervals:[{...interval,measuredWh:null}]}])assert.equal(view(patch),null)
+ const gap={...interval,ore:null,priceStatus:'missing',measuredEnergyCost:null}
+ assert.equal(view({intervals:[gap]}),null)
+ assert.match(view({intervals:[gap],measuredEnergyCost:null}).total,/Ofullständigt/)
+})

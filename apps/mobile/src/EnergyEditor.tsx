@@ -1,6 +1,6 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
-import {fieldError,series,chart,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
+import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
 import {batteryFields,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
@@ -11,14 +11,18 @@ export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
   <Text accessibilityRole="header" style={{color:props.theme.text}}>Smartladdning · Välj bil</Text>
   <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" key={car.id} onPress={()=>choose(car.id===vehicle?'':car.id)}>
    <Text style={{padding:14,color:car.id===vehicle?props.theme.accent:props.theme.text}}>{car.plate}</Text></Pressable>)}</ScrollView>
-  {cars.some(c=>c.id===vehicle)&&<Editor {...props} vehicle={vehicle} key={vehicle}/>}
+  {cars.some(c=>c.id===vehicle)&&<Editor {...props} vehicle={vehicle} key={props.account+vehicle}/>}
  </View>
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ const {periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
- const graph=plan?chart(plan,metric):null
+ const [period,setPeriod]=React.useState<Period>('all')
+ const [selected,setSelected]=React.useState('')
+ const [focus,setFocus]=React.useState<number|null>(null)
+ const periods={all:'Hela förslaget',day:'Dygn',month:'Månad'}
+ const graph=plan?forecastView(plan,period,selected,metric,focus,f):null
  const button=(label:string,active:boolean,fn:()=>void)=><Pressable key={label} disabled={busy} accessibilityRole="button"
   accessibilityState={{selected:active,disabled:busy}} onPress={fn} style={{padding:12,minHeight:44,borderRadius:8,borderWidth:1,borderColor:active?theme.accent:theme.muted}}>
   <Text style={{color:active?theme.accent:theme.text}}>{label}</Text></Pressable>
@@ -37,16 +41,22 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
   {inputs(['ore'])}
   {actions.map(([key,label])=>button(label,false,()=>key==='clear'?Alert.alert('Rensa bilens schema?',undefined,[{text:'Avbryt'},{text:'Rensa',onPress:()=>void run(key)}]):void run(key)))}
   <Text accessibilityLiveRegion="polite" style={text}>{busy?'Hämtar…':message}</Text>
+  {periodReport&&<><Text accessibilityRole="header" style={text}>{periodReport.title}</Text>
+    <Text style={text}>{periodReport.total}</Text>{periodReport.rows.map((row,i)=><Text key={i} style={text}>{row}</Text>)}</>}
   {plan&&graph&&<>{summary(plan,f).map((s,i)=><Text key={i} style={text}>{s}</Text>)}
+   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(periods).map(([k,label])=>button(label,period===k,()=>{setPeriod(k as Period);setSelected('');setFocus(null)}))}</View>
+   {period!=='all'&&<ScrollView horizontal>{graph.keys.map(k=>button(k,k===graph.active,()=>{setSelected(k);setFocus(null)}))}</ScrollView>}
+   <Text style={text}>{graph.caption}</Text>
+   <Text accessibilityLiveRegion="polite" style={text}>{graph.selected??'Välj en kvart för pris och energimängd.'}</Text>
    <Text style={text}>Per kvart · konstant effekt · streck anger saknat värde</Text>
    <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(series).map(([k,label])=>button(label,metric===k,()=>setMetric(k as Metric)))}</View>
-   <ScrollView horizontal>{plan.slots.map((s,i)=><View key={s.from} style={{width:110}}>
+   <ScrollView horizontal>{graph.slots.map((s,i)=><Pressable accessibilityRole="button" accessibilityLabel={graph.detail(s)} accessibilityState={{selected:focus===s.from}} onPress={()=>setFocus(s.from)} key={s.from} style={{width:110}}>
     <View style={{height:102}}>
      <View style={{position:'absolute',height:1,width:110,bottom:graph.baseline,backgroundColor:theme.muted}}/>
      <View style={{position:'absolute',bottom:graph.points[i].bottom,height:graph.points[i].height,width:90,backgroundColor:graph.points[i].negative?'#fbbf24':theme.accent}}/>
     </View>
     <Text style={text}>{local(s.from)} – {local(s.to)}{'\n'}{num(s.kwh)} kWh{'\n'}{s.ore===null?'—':num(s.ore)} öre/kWh{'\n'}{s.cost===null?s.kwh?'—':'0':num(s.cost)} kr</Text>
-   </View>)}</ScrollView></>}
+   </Pressable>)}</ScrollView></>}
  </View>
 }
 
