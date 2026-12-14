@@ -310,6 +310,35 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
    assert.equal(saved[1].p_source_updated_at, sourceUpdatedAt)
    assert.equal(auditErrors[0][0], 'website_application_status_audit_sync_failed')
    assert.match(auditErrors[0][1].message, /Simulated write failure/)
+
+   const calls = []
+   const local = { submission_attempt_id: receiptInput.submissionAttemptId, ops_customer_number: 'CUSTOMER-1' }
+   const snapshot = { ...compactStatus, status: 'accepted', customer_number: 'CUSTOMER-1', updated_at: sourceUpdatedAt }
+   globalThis.__auditApplicationStatus = () => ({ ...snapshot, raw: snapshot })
+   globalThis.__auditSubmissionDb = {
+    from: () => ({ select: () => ({ eq: () => ({ limit: () => ({ data: [local] }) }) }) }),
+    rpc: async (name, args) => {
+     calls.push([name, args])
+     return { data: name === 'gridex_confirm_checkout_status_readback', error: null }
+    },
+   }
+   const poll = async () => {
+    const response = await readApplicationStatus(receiptStatusUrl, { params: Promise.resolve({ applicationId: 'APP-TEST' }) })
+    assert.equal(response.status, 200)
+    await globalThis.__auditAfterStatus.shift()()
+   }
+   await poll()
+   assert.equal(calls[0][0], 'gridex_sync_website_submission_status')
+   assert.deepEqual(calls[1], ['gridex_confirm_checkout_status_readback', {
+    p_attempt: receiptInput.submissionAttemptId, p_application_number: 'APP-TEST', p_source_time: sourceUpdatedAt,
+   }])
+   local.ops_customer_number = 'OTHER'
+   await poll()
+   local.ops_customer_number = 'CUSTOMER-1'
+   local.submission_attempt_id = 'OTHER'
+   await poll()
+   assert.equal(calls.length, 2)
+   assert.equal(auditErrors.length, 3)
   } finally {
    console.error = originalConsoleError
   }

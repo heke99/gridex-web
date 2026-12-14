@@ -47,6 +47,15 @@ async function readApplication(job: Job, db: ReturnType<typeof scopedSupabaseSer
     p_attempt: local.submission_attempt_id, p_application_number: number, p_source_time: status.updated_at,
   })
   if (finalizeError) throw finalizeError
+  if (!confirmed && ['accepted', 'completed'].includes(status.status)) {
+    // A newer webhook or a concurrent receipt poll may have finalized the row.
+    // Retry an incomplete signature even if its status revision was already saved.
+    const { data: current, error: currentError } = await db.from('website_application_submissions')
+      .select('status').eq('submission_attempt_id', local.submission_attempt_id)
+      .eq('ops_application_number', number).limit(1).maybeSingle()
+    if (currentError) throw currentError
+    if (!current || current.status === 'submitting') return { state: 'retry', result: 'signature_pending' }
+  }
   return { state: applied || confirmed ? 'status_applied' : 'superseded', result: confirmed ? 'signature_confirmed' : 'canonical_status_read' }
 }
 

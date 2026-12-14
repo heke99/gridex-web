@@ -56,6 +56,7 @@ export async function GET(
   try {
     const data = await fetchOpsWebsiteApplicationStatus(applicationNumber, { includeWebhookDiagnostics: false })
     after(() => syncWebsiteSubmissionStatus({
+      receiptAttemptId: receipt.submissionAttemptId,
       opsApplicationNumber: data.application_number,
       opsStatus: data.status,
       sourceUpdatedAt: data.updated_at,

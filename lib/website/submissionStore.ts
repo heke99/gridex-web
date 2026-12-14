@@ -364,6 +364,7 @@ export async function updateWebsiteSubmission(input: WebsiteSubmissionUpdateInpu
 }
 
 export async function syncWebsiteSubmissionStatus(input: {
+  receiptAttemptId?: string
   opsApplicationNumber: string
   opsStatus: string
   sourceUpdatedAt: string | null
@@ -380,7 +381,19 @@ export async function syncWebsiteSubmissionStatus(input: {
   if (!sourceUpdatedAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(sourceUpdatedAt)
     || !Number.isFinite(Date.parse(sourceUpdatedAt))) return null
 
-  const { data, error } = await serviceClient(signal).rpc('gridex_sync_website_submission_status', {
+  const db = serviceClient(signal)
+  const attempt = input.receiptAttemptId
+  const confirm = attempt && ['accepted', 'completed'].includes(input.opsStatus)
+  if (confirm) {
+    const { data: local, error: lookupError } = await db.from('website_application_submissions')
+      .select('submission_attempt_id,ops_customer_number').eq('ops_application_number', applicationNumber).limit(2)
+    if (lookupError) throw new Error('Checkout attempt lookup failed.')
+    if (local?.length !== 1 || local[0].submission_attempt_id !== attempt ||
+        (local[0].ops_customer_number && local[0].ops_customer_number !== input.opsCustomerNumber)) {
+      throw new Error('Checkout status does not match the verified attempt.')
+    }
+  }
+  const { data, error } = await db.rpc('gridex_sync_website_submission_status', {
     p_application_number: applicationNumber,
     p_source_updated_at: sourceUpdatedAt,
     p_status: input.opsStatus,
@@ -391,6 +404,14 @@ export async function syncWebsiteSubmissionStatus(input: {
     p_snapshot: input.snapshot,
   })
   if (error) throw new Error(`Submission status sync failed: ${error.message}`)
+  // A replay at the same revision can repair an interrupted confirmation.
+  // The SQL function checks the attempt, revision and canonical signature evidence.
+  if (confirm) {
+    const { error: confirmationError } = await db.rpc('gridex_confirm_checkout_status_readback', {
+      p_attempt: attempt, p_application_number: applicationNumber, p_source_time: sourceUpdatedAt,
+    })
+    if (confirmationError) throw new Error('Checkout signature confirmation failed.')
+  }
   return data === true
 }
 
