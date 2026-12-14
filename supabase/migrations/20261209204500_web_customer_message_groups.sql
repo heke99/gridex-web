@@ -111,8 +111,24 @@ revoke all on function public.gridex_create_customer_message_group(uuid,text,tex
   from public, anon, authenticated;
 grant execute on function public.gridex_create_customer_message_group(uuid,text,text,text[],timestamptz,timestamptz,boolean) to service_role;
 
-insert into public.permissions(permission, description)
-values ('customer_messages.withdraw', 'Withdraw a scheduled or published customer message')
-on conflict (permission) do nothing;
+-- Register a permission definition only. Existing role assignments stay unchanged.
+do $$
+declare
+  code constant text := 'customer_messages.withdraw';
+  label constant text := 'Withdraw a scheduled or published customer message';
+begin
+  if exists (select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'permissions' and column_name = 'permission') then
+    insert into public.permissions(permission, description) values (code, label)
+    on conflict (permission) do nothing;
+  else
+    insert into public.permissions(name, key, description)
+    values (code, code, label) on conflict do nothing;
+    if not exists (select 1 from public.permissions where coalesce(key, name) = code) then
+      raise exception 'Conflicting permission definition for %', code;
+    end if;
+  end if;
+end;
+$$;
 
 commit;

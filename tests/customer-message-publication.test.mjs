@@ -39,6 +39,8 @@ test('admin test publication is visible once in both inboxes with one stable rea
     ${await readFile(pushMigration, 'utf8')}
     ${await readFile(groupsMigration, 'utf8')}`);
 
+  assert.equal((await db.query("select count(*)::int as n from public.permissions where permission='customer_messages.withdraw'")).rows[0].n, 1);
+
   const procedures = {
     gridex_create_customer_message: ['p_actor','p_title','p_body','p_audience','p_recipient_number','p_target_type','p_target_reference','p_send_at','p_expires_at'],
     gridex_create_customer_message_group: ['p_actor','p_title','p_body','p_recipient_numbers','p_send_at','p_expires_at','p_push_requested'],
@@ -225,4 +227,25 @@ test('publication retains audience limits, scheduling, revocation and access bou
   assert.equal((await db.query('select * from gridex_customer_message_page($1)', [customerB])).rows.length, 0);
   await db.query("update public.customer_profiles set onboarding_state = 'pending' where user_id = $1", [customerA]);
   assert.equal((await db.query('select * from gridex_customer_message_page($1)', [customerA])).rows.length, 0);
+});
+
+test('message groups register withdrawal on the name/key catalog without changing existing definitions', async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const groups = await readFile(groupsMigration, 'utf8');
+  const registration = groups.slice(groups.indexOf('-- Register a permission definition'), groups.lastIndexOf('commit;'));
+  await db.exec(`create table public.permissions(
+    id uuid primary key default gen_random_uuid(), name text not null unique,
+    key text, description text, created_at timestamptz default now());
+    create unique index permissions_key_unique_idx on public.permissions(key) where key is not null;
+    insert into public.permissions(name,key) values ('Existing', 'customer_messages.read');
+    ${registration}
+    update public.permissions set description='Preserve' where key='customer_messages.withdraw';
+    ${registration}`);
+  assert.deepEqual((await db.query('select name,key,description from public.permissions order by key')).rows, [
+    { name: 'Existing', key: 'customer_messages.read', description: null },
+    { name: 'customer_messages.withdraw', key: 'customer_messages.withdraw', description: 'Preserve' },
+  ]);
+  await db.exec("update public.permissions set key='different' where name='customer_messages.withdraw'");
+  await assert.rejects(db.exec(registration), /Conflicting permission definition/);
 });

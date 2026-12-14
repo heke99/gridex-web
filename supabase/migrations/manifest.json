@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-09T03:44:57.544Z",
+  "generated_at": "2026-12-14T11:42:44.795Z",
   "migration_count": 77,
   "version_collisions": [],
   "migrations": [
@@ -342,7 +342,7 @@
     {
       "file": "20261209204500_web_customer_message_groups.sql",
       "version": "20261209204500",
-      "sha256": "d66275472520a71e32b269e47646922dd8bd8149461e42c5c7b7afe33ee47fd6"
+      "sha256": "f100f7e75eb63f5584152822c01174cca07f0a037426d099ffb922cba92fbe22"
     },
     {
       "file": "20261209205500_web_push_capacity_retry.sql",
