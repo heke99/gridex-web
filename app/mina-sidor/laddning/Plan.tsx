@@ -19,7 +19,7 @@ export function Plan({account,cars}:{account:string;cars:Car[]}){
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
 function Editor({account,vehicle}:{account:string;vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const {preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
  const [period,setPeriod]=React.useState<Period>('all')
  const [selected,setSelected]=React.useState('')
  const [focus,setFocus]=React.useState<number|null>(null)
@@ -47,6 +47,10 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
   <div className="flex flex-wrap gap-2">{actions.map(([key,label])=><button type="button" key={key} className={style} onClick={()=>{if(key!=='clear'||confirm('Rensa bilens veckoschema?'))void run(key)}}>{label}</button>)}</div>
  </fieldset>
  <div role="status" className="my-3">{busy?'Hämtar…':message}</div>
+ {preferences.length>0&&<fieldset disabled={busy}><legend>Lokala testaviseringar för denna schemaversion</legend>
+  {preferences.map(item=><label key={item.label} className="block p-2"><input type="checkbox" checked={item.active} onChange={item.toggle}/> {item.label}</label>)}
+  <p>{noticeMessage}</p>
+ </fieldset>}
  {periodReport&&<section><h3>{periodReport.title}</h3><p>{periodReport.total}</p>
    <details><summary>Visa mätvärden och priser</summary>{periodReport.rows.map((row,i)=><p key={i}>{row}</p>)}</details></section>}
  {p&&graph&&<section>

@@ -16,7 +16,7 @@ export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ const {preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
  const [period,setPeriod]=React.useState<Period>('all')
  const [selected,setSelected]=React.useState('')
@@ -41,6 +41,9 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
   {inputs(['ore'])}
   {actions.map(([key,label])=>button(label,false,()=>key==='clear'?Alert.alert('Rensa bilens schema?',undefined,[{text:'Avbryt'},{text:'Rensa',onPress:()=>void run(key)}]):void run(key)))}
   <Text accessibilityLiveRegion="polite" style={text}>{busy?'Hämtar…':message}</Text>
+  {preferences.length>0&&<><Text style={text}>Lokala testaviseringar för denna schemaversion</Text>
+   {preferences.map(item=>button(item.label,item.active,item.toggle))}
+   <Text style={text}>{noticeMessage}</Text></>}
   {periodReport&&<><Text accessibilityRole="header" style={text}>{periodReport.title}</Text>
     <Text style={text}>{periodReport.total}</Text>{periodReport.rows.map((row,i)=><Text key={i} style={text}>{row}</Text>)}</>}
   {plan&&graph&&<>{summary(plan,f).map((s,i)=><Text key={i} style={text}>{s}</Text>)}

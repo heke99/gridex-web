@@ -21,3 +21,7 @@ V2 load kan innehålla en serverberäknad forecast om Laddning har installerat g
 Plan.tsx och EnergyEditor.tsx använder energyPlan.ts för dygn, månad och enskilda kvartar i Stockholm. V2 totals omfattar bara förslagets tidsfönster. Vid saknad totals visas ingen delsumma. En frånkoppling ger tidsstämplad status vid hämtning. En giltig nivå från serverjobbet visas med mättid. Manuell beräkning är fortsatt möjlig.
 
 I ett isolerat prov kan V2 load också ge closedPeriod för vald bil. Enbart syntetiska perioder med rätt konto, bil, sammanhängande kvartar och tomt fakturabelopp visas. Priser och kostnader kommer från Laddning. Vid saknat mätvärde eller pris visas ofullständigt underlag. Ingen ny flagga, migrering eller verklig datakälla tillkommer.
+
+## Aviseringsval i lokal testkanal
+
+Efter gridex-schedule-publication.sql tillkommer valfri gridex-schedule-notices.sql i Laddning. Bara en uttryckligen vald testidentitet kan se valen med GRIDEX_LOCAL_NOTICES och workerflaggorna aktiva i Laddning. Stäng den lokala flaggan först vid återgång. Inga nya byggflaggor. Via lib/charging/plan.ts använder webb och app befintlig V2 med action notices, konto, bil, version, revision och choices för risk, ready och interruption. Varje val sparas direkt för den hämtade schemaversionen. En ny schemaversion återställer valen. Senaste giltiga testhändelse visas vid hämtning. Ingen extern sändning.

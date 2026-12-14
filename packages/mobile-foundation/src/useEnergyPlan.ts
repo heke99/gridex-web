@@ -1,6 +1,10 @@
 import {body,closedPeriodSummary,decode,publishedForecast,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
 
-type Action='preview'|'load'|'clear'|'save'|'move'|'skip'|'restore'|'keep'
+const noticeLabels={risk:'Risk att missa målet',ready:'Målet uppnått',interruption:'Avbrott'}
+type Kind=keyof typeof noticeLabels
+type Notices={revision:number;choices:Record<Kind,boolean>;event?:{kind:Kind;at:number}}
+const kinds=Object.keys(noticeLabels) as Kind[]
+type Action='notices'|'preview'|'load'|'clear'|'save'|'move'|'skip'|'restore'|'keep'
 type State={form:Form;version:number;extended:boolean;exception:boolean;deadline:number|null}
 // The exported foundation resolves no React package of its own.
 type Hooks={
@@ -13,6 +17,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const [form,setForm]=useState(initial)
  const [server,setServer]=useState<State|null>(null)
  const [conflict,setConflict]=useState(false)
+ const [notices,setNotices]=useState<Notices|null>(null)
  const [periodReport,setReport]=useState<ReturnType<typeof closedPeriodSummary>>(null)
  const [plan,setPlan]=useState<Preview|null>(null)
  const [message,setMessage]=useState('')
@@ -36,15 +41,17 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const toggle=(day:number)=>change({days:form.days.includes(day)?form.days.filter(d=>d!==day):[...form.days,day]})
  const stored=server&&server.form!==initial
  const clean=stored&&JSON.stringify({...form,soc:'',once:''})===JSON.stringify(server.form)
- async function run(action:Action){
+ async function run(action:Action,toggleNotice?:Kind){
    if(pending.current)return
    if(action==='keep'){setConflict(false);return}
+   const updating=action==='notices'
+   if(updating&&(!notices||!toggleNotice||!clean||conflict))return
    const editing=['move','skip','restore'].includes(action)
    const writing=editing||action==='save'||action==='clear'
    if(writing&&(!server||conflict||editing&&!clean))return
    const controller=new AbortController()
    pending.current=controller
-   setReport(null);setBusy(true);setMessage('');setPlan(null)
+   setNotices(null);setReport(null);setBusy(true);setMessage('');setPlan(null)
    setValidate(action==='preview'||action==='save'||action==='move')
    const read=async(input:object,preview=false)=>decode(await call({account,vehicle,apiVersion:2,...input},controller.signal),account,vehicle,preview)
    try{
@@ -52,13 +59,23 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
      const input={action:editing?'exception':action,
        ...(editing?{change:action==='restore'?null:action==='skip'?{skip:true}:{departure:form.once}}:{}),
        ...(action==='preview'||action==='save'?body(form,action==='preview'):{}),
-       ...(writing?{version:server?.version}:{})}
+       ...(writing||updating?{version:server?.version}:{}),
+       ...(updating&&toggleNotice&&notices?{revision:notices.revision,choices:{...notices.choices,[toggleNotice]:!notices.choices[toggleNotice]}}:{})}
      const raw=await call({account,vehicle,apiVersion:2,...input},controller.signal)
      const result=decode(raw,account,vehicle,action==='preview')
      if(controller.signal.aborted)return
      if(result.plan)setPlan(result.plan)
      else if(result.form){
        if(writing&&(result.version!==Number(server?.version)+1||(action==='clear')!==(result.form===initial)))throw Error()
+       if(action==='load'||updating){
+         const n=(raw as {notices?:Notices}).notices
+         if(n&&Number.isSafeInteger(n.revision)&&n.revision>=0&&kinds.every(k=>typeof n.choices?.[k]==='boolean')){
+           if(updating&&(result.version!==server?.version||n.revision!==Number(notices?.revision)+1||
+             !kinds.every(k=>n.choices[k]===input.choices?.[k])))throw Error()
+           setNotices(n)
+         }else if(updating)throw Error()
+         if(updating){setMessage('Lokalt aviseringsval sparat.');return}
+       }
        let observation=''
        if(action==='load'){
          const f=(raw as {forecast?:{scheduleVersion:number;createdAt:number;validUntil:number;disconnected?:boolean;needsSoc?:boolean}}).forecast
@@ -109,7 +126,11 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  }
  const comparison=conflict&&server?(stored?'Serverns version '+server.version+' · '+server.form.days.join(', ')+' · '+server.form.departure+' · '+server.form.amount+' '+server.form.unit+' · '+server.form.kw+' kW · '+server.form.kind+' '+server.form.ore:'Serverns schema är rensat.'):''
  const status=server?.deadline?'Nästa avresa '+local(server.deadline)+(server.exception?' · engångsändring':''):''
- return {periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+ const event=notices?.event
+ const noticeMessage=event&&kinds.includes(event.kind)&&notices.choices[event.kind]&&Number.isSafeInteger(event.at)&&event.at>=0&&event.at<=Date.now()
+   ?'Lokal testavisering · '+noticeLabels[event.kind]+' · '+local(event.at):''
+ const preferences=notices&&clean&&!conflict?kinds.map(k=>({label:noticeLabels[k],active:notices.choices[k],toggle:()=>void run('notices',k)})):[]
+ return {preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
 }
 
 export const batteryFields=[
