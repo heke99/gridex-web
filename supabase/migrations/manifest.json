@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-14T11:42:44.795Z",
-  "migration_count": 77,
+  "generated_at": "2026-12-14T12:09:17.437Z",
+  "migration_count": 78,
   "version_collisions": [],
   "migrations": [
     {
@@ -388,6 +388,11 @@
       "file": "20261209221000_web_ops_health_observations.sql",
       "version": "20261209221000",
       "sha256": "a75774162e3a48679797f6030a14ea72af5e1fe47aa409fa584a9e491f8f4843"
+    },
+    {
+      "file": "20261214131500_web_permission_catalog.sql",
+      "version": "20261214131500",
+      "sha256": "3a22d81ef94633ffb5e214cfbd8747ca9a07100c9140dbbc72dd5a6f79fb00af"
     }
   ]
 }
