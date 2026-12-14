@@ -9,15 +9,17 @@ export const dynamic = "force-dynamic";
 export default async function ContactRequests({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; status?: string }>;
+  searchParams: Promise<{ page?: string; status?: string; referral?: string }>;
 }) {
   const search = await searchParams;
   const result = await publicInquiries.list({
     page: pageNumber(search.page),
     status: search.status || undefined,
+    referral: search.referral || undefined,
   });
   const pageLink = (page: number) =>
-    `/contact-requests?${new URLSearchParams({ page: String(page), ...(search.status ? { status: search.status } : {}) })}`;
+    `/contact-requests?${new URLSearchParams({ page: String(page), ...(search.status ? { status: search.status } : {}), ...(search.referral ? { referral: search.referral } : {}) })}`;
+  const source = result.items[0]?.referral;
   return (
     <>
       <div className="heading">
@@ -31,7 +33,14 @@ export default async function ContactRequests({
         </div>
       </div>
       <section className="panel">
+        {search.referral && (
+          <p className="muted">
+            Visar förfrågningar från {source ? [source.company, source.person].filter(Boolean).join(" · ") : "vald QR-kod"}.{" "}
+            <Link href="/contact-requests">Visa alla</Link>
+          </p>
+        )}
         <form className="filters">
+          {search.referral && <input type="hidden" name="referral" value={search.referral} />}
           <label>
             Status
             <select name="status" defaultValue={search.status ?? ""}>
@@ -49,7 +58,7 @@ export default async function ContactRequests({
       <section className="panel">
         <div className="row">
           <h2>Inkomna förfrågningar</h2>
-          <span className="small muted">{result.total} förfrågningar</span>
+          <span className="small muted">{result.total} {result.total === 1 ? "förfrågan" : "förfrågningar"}</span>
         </div>
         <div className="table-wrap">
           <table>
@@ -57,7 +66,8 @@ export default async function ContactRequests({
               <tr>
                 <th>Ämne</th>
                 <th>Uppgivet namn</th>
-                <th>Uppgiven e-post</th>
+                <th>Kontaktuppgifter</th>
+                <th>Hänvisad av</th>
                 <th>Status</th>
                 <th>Inkom</th>
               </tr>
@@ -74,7 +84,18 @@ export default async function ContactRequests({
                     </Link>
                   </td>
                   <td>{item.contact.name ?? "—"}</td>
-                  <td>{item.contact.email ?? "—"}</td>
+                  <td className="pre">
+                    {item.contact.email ?? item.contact.phone ?? "—"}
+                    {item.contact.email && item.contact.phone && <div>{item.contact.phone}</div>}
+                  </td>
+                  <td className="pre">
+                    {item.referral ? (
+                      <Link href={`/contact-requests?referral=${item.referral.id}`} prefetch={false}>
+                        {item.referral.company}
+                        {item.referral.person && <div className="small">{item.referral.person}</div>}
+                      </Link>
+                    ) : "—"}
+                  </td>
                   <td>
                     <span className="badge">
                       {PUBLIC_INQUIRY_LABELS[item.status]}

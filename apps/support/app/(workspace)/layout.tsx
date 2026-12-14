@@ -27,6 +27,7 @@ export default async function Workspace({
           <nav aria-label="Huvudnavigation">
             <Link href="/" prefetch={false}>Ärenden</Link>
             <Link href="/contact-requests" prefetch={false}>Kontaktförfrågningar</Link>
+            <Link href="/qr-koder" prefetch={false}>QR-koder</Link>
             <Link href="/customers" prefetch={false}>Kunder</Link>
             <Link href="/team" prefetch={false}>Personal</Link>
           </nav>

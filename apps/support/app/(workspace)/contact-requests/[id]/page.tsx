@@ -32,6 +32,18 @@ export default async function ContactRequest({
         <section className="panel">
           <h2>Meddelande</h2>
           <p className="pre">{item.description}</p>
+          {item.referral && (
+            <>
+              <dl className="pre">
+                <dt>Hänvisad av</dt>
+                <dd>{item.referral.company}</dd>
+                {item.referral.person && <><dt>Person eller plats</dt><dd>{item.referral.person}</dd></>}
+              </dl>
+              <Link href={`/contact-requests?referral=${item.referral.id}`} prefetch={false}>
+                Visa alla förfrågningar från samma QR-kod
+              </Link>
+            </>
+          )}
         </section>
         <aside>
           <section className="panel">
@@ -44,9 +56,13 @@ export default async function ContactRequest({
               <dt>Namn</dt>
               <dd>{item.contact.name ?? "—"}</dd>
               <dt>E-post</dt>
-              <dd>{item.contact.email ?? "—"}</dd>
+              <dd className="pre">{item.referral && item.contact.email
+                ? <a href={`mailto:${encodeURIComponent(item.contact.email).replace("%40", "@")}`}>{item.contact.email}</a>
+                : item.contact.email ?? "—"}</dd>
               <dt>Telefon</dt>
-              <dd>{item.contact.phone ?? "—"}</dd>
+              <dd>{item.referral && item.contact.phone && /^\+?[0-9]{7,15}$/.test(item.contact.phone)
+                ? <a href={`tel:${item.contact.phone}`}>{item.contact.phone}</a>
+                : item.contact.phone ?? "—"}</dd>
             </dl>
             <Link className="button" href={searchLink}>
               Sök i kundregistret →

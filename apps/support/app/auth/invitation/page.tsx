@@ -3,6 +3,7 @@ import Link from "next/link";
 import InvitationForm from "@/support/components/InvitationForm";
 import PasswordRecoveryForm from "@/support/components/PasswordRecoveryForm";
 import { acceptPasswordRecovery } from "../../login/actions";
+import { acceptPartnerLink } from "../../partner/actions";
 import { acceptInvitation } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,17 @@ export default async function InvitationPage({
   }>;
 }) {
   const params = await searchParams;
+  if (params.flow === "qr") {
+    return (
+      <main className="staff-login">
+        <section className="staff-login-card">
+          <h1>Gridex QR-koder</h1>
+          <p>Logga in för att acceptera dina inbjudningar och visa de koder som delats med dig.</p>
+          <PasswordRecoveryForm action={acceptPartnerLink} partner />
+        </section>
+      </main>
+    );
+  }
   if (params.flow === "password-recovery") {
     return (
       <main className="staff-login">

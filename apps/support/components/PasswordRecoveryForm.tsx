@@ -3,7 +3,7 @@ import { useActionState, useEffect, useReducer, useRef } from "react";
 import Link from "next/link";
 import type { FormAction } from "./ActionForm";
 
-export default function PasswordRecoveryForm({ action }: { action: FormAction }) {
+export default function PasswordRecoveryForm({ action, partner = false }: { action: FormAction; partner?: boolean }) {
   const [revision, replaceLink] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
     // A second email link can replace only the fragment in an existing tab.
@@ -12,10 +12,10 @@ export default function PasswordRecoveryForm({ action }: { action: FormAction })
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
-  return <RecoveryLinkForm key={revision} action={action} />;
+  return <RecoveryLinkForm key={revision} action={action} partner={partner} />;
 }
 
-function RecoveryLinkForm({ action }: { action: FormAction }) {
+function RecoveryLinkForm({ action, partner = false }: { action: FormAction; partner?: boolean }) {
   const [state, dispatch, pending] = useActionState(action, {});
   const codeInput = useRef<HTMLInputElement>(null);
   const accessInput = useRef<HTMLInputElement>(null);
@@ -47,11 +47,11 @@ function RecoveryLinkForm({ action }: { action: FormAction }) {
       {state.error ? <p className="alert" role="alert">{state.error}</p> : null}
       {!state.error ? (
         <button className="primary" type="submit" disabled={pending}>
-          {pending ? "Kontrollerar…" : "Fortsätt och välj lösenord"}
+          {pending ? "Kontrollerar…" : partner ? "Logga in och visa mina QR-koder" : "Fortsätt och välj lösenord"}
         </button>
       ) : (
         <>
-          <Link href="/login/forgot-password">Begär en ny länk</Link>
+          <Link href={partner ? "/partner" : "/login/forgot-password"}>Begär en ny länk</Link>
         </>
       )}
     </form>

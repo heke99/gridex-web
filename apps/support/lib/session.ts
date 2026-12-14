@@ -8,7 +8,7 @@ import { createStaffApiClient, StaffApiError, type StaffApiClient } from '../../
 import { STAFF_SUBJECT_UUID } from '../../../lib/staff-api/config'
 import { resolveStaffIdentity } from '../../../lib/staff-api/identity'
 import type { StaffIdentityBinding } from '../../../lib/staff-api/assertion'
-import { readSupportAuthConfig, SupportAuthError, SUPPORT_AUTH_COOKIE_NAME, type SupportAuthConfig } from './auth-config'
+import { readSupportAuthConfig, SupportAuthError, SUPPORT_AUTH_COOKIE_NAME, PARTNER_AUTH_COOKIE_NAME, isPartnerCookie, type SupportAuthConfig } from './auth-config'
 
 export { SupportAuthError } from './auth-config'
 
@@ -19,7 +19,11 @@ const OWN_COOKIE = /^gridex-support-auth(?:\.\d+|-code-verifier(?:\.\d+)?)?$/
 
 /** Cookie domain and security settings cannot be widened by SDK options. */
 export function writeSupportAuthCookies(store: Pick<SupportCookieStore, 'set'>, updates: CookieUpdate[], secure: boolean): void {
-  if (updates.some(({ name }) => !OWN_COOKIE.test(name))) throw new SupportAuthError('support_auth_cookie_invalid')
+  writePortalCookies(store, updates, secure, name => OWN_COOKIE.test(name))
+}
+
+function writePortalCookies(store: Pick<SupportCookieStore, 'set'>, updates: CookieUpdate[], secure: boolean, own: (name: string) => boolean): void {
+  if (updates.some(({ name }) => !own(name))) throw new SupportAuthError('support_auth_cookie_invalid')
   try {
     for (const { name, value, options } of updates) {
       const hostOptions = { ...options }
@@ -45,14 +49,22 @@ export async function createSupportRecoveryRequestClient(): Promise<SupabaseClie
   } })
 }
 export async function createSupportAuthClient(dependencies: SupportAuthDependencies = {}): Promise<SupabaseClient> {
+  return createPortalClient(dependencies, SUPPORT_AUTH_COOKIE_NAME, name => OWN_COOKIE.test(name))
+}
+
+export async function createPartnerAuthClient(): Promise<SupabaseClient> {
+  return createPortalClient({}, PARTNER_AUTH_COOKIE_NAME, isPartnerCookie)
+}
+
+async function createPortalClient(dependencies: SupportAuthDependencies, cookieName: string, own: (name: string) => boolean) {
   const config = dependencies.config ?? readSupportAuthConfig()
   const cookieStore = dependencies.cookieStore ?? await cookies()
   const serverClient = dependencies.serverClient ?? createServerClient
   return serverClient(config.url, config.anonKey, {
-    cookieOptions: { name: SUPPORT_AUTH_COOKIE_NAME, path: '/', httpOnly: true, secure: config.cookieSecure, sameSite: 'lax' },
+    cookieOptions: { name: cookieName, path: '/', httpOnly: true, secure: config.cookieSecure, sameSite: 'lax' },
     cookies: {
-      getAll: () => cookieStore.getAll().filter(({ name }) => OWN_COOKIE.test(name)),
-      setAll: (updates) => writeSupportAuthCookies(cookieStore, updates, config.cookieSecure),
+      getAll: () => cookieStore.getAll().filter(({ name }) => own(name)),
+      setAll: (updates) => writePortalCookies(cookieStore, updates, config.cookieSecure, own),
     },
   })
 }
