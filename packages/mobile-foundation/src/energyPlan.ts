@@ -44,7 +44,7 @@ export function decode(data:unknown,account:string,vehicle:string,preview:boolea
   const p=data as Preview
   const optional=(n:number|null)=>n===null||Number.isFinite(n)
   if(x.execution!=='not_dispatched'||![p.deadline,p.earliest,p.missing,p.delivered].every(Number.isFinite)||
-    ![p.ready,p.projected,p.cost].every(optional)||!Array.isArray(p.slots)||p.slots.length>700||
+    ![p.ready,p.projected,p.cost].every(optional)||!Array.isArray(p.slots)||!p.slots.length||p.slots.length>700||
     !p.slots.every(s=>[s.from,s.to,s.kwh].every(Number.isFinite)&&s.to>s.from&&s.kwh>=0&&optional(s.cost)&&optional(s.ore)))throw Error()
   return {plan:p}
  }
@@ -65,4 +65,22 @@ export function summary(plan:Preview,form:Form){
  'Avresa '+local(plan.deadline)+' · '+num(plan.delivered)+' kWh'+(plan.projected===null?'':' · cirka '+num(plan.projected)+' %'),
  plan.missing>0?'Saknas '+num(plan.missing)+' kWh vid avresa':'',
  plan.cost===null?'Kostnad saknas. Planen räknar från nu.':num(plan.cost)+' kr · '+(form.kind==='spot'?'spot exkl. moms, påslag och nät':'eget pris inkl. moms')].filter(Boolean)
+}
+
+export const series={kwh:'Energi (kWh)',ore:'Pris (öre/kWh)',cost:'Kostnad (kr)'}
+export type Metric=keyof typeof series
+export function chart(plan:Preview,metric:Metric){
+ const values=plan.slots.map(s=>metric==='cost'&&s.kwh===0?0:s[metric])
+ const low=Math.min(0,...values.map(v=>v??0))
+ const high=Math.max(0,...values.map(v=>v??0))
+ const range=high-low||1
+ const baseline=100*(-low/range)
+ return {baseline,points:values.map((v,i)=>({
+   key:plan.slots[i].from,
+   label:local(plan.slots[i].from)+' · '+(v===null?'Saknas':num(v)),
+   missing:v===null,
+   height:100*Math.abs((v??0)/range),
+   bottom:baseline+100*(Math.min(0,v??0)/range),
+   negative:v!==null&&v<0,
+ }))}
 }

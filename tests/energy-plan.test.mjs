@@ -22,3 +22,15 @@ test('incomplete price is not free energy',()=>{
  const p={deadline:1,ready:1,earliest:1,delivered:1,projected:null,cost:null,missing:0}
  assert.match(summary(p,form).join(' '),/Kostnad saknas/)
 })
+test('price and cost charts keep negative, missing and zero distinct',async()=>{
+ const {chart}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const p={slots:[{from:0,kwh:1,ore:-50,cost:-.5},{from:1,kwh:1,ore:50,cost:.5},{from:2,kwh:0,ore:null,cost:null}]}
+ const price=chart(p,'ore')
+ assert.equal(price.baseline,50)
+ assert.equal(price.points[0].bottom,0)
+ assert.equal(price.points[1].bottom,50)
+ assert.equal(price.points[2].missing,true)
+ assert.equal(chart(p,'cost').points[2].height,0)
+ assert.equal(chart(p,'cost').points[2].missing,false)
+ assert.equal(chart({...p,slots:p.slots.slice(0,1)},'ore').baseline,100)
+})

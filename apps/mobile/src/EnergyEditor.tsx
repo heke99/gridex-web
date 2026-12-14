@@ -1,6 +1,6 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
-import {areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
+import {series,chart,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
 import {useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
@@ -15,8 +15,10 @@ export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
  </View>
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
+ const [metric,setMetric]=React.useState<Metric>("kwh")
  const {form:f,change,toggle,run,busy,plan,message,actions}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
+ const graph=plan?chart(plan,metric):null
  const button=(label:string,active:boolean,fn:()=>void)=><Pressable key={label} disabled={busy} accessibilityRole="button"
   accessibilityState={{selected:active,disabled:busy}} onPress={fn} style={{padding:12,minHeight:44,borderRadius:8,borderWidth:1,borderColor:active?theme.accent:theme.muted}}>
   <Text style={{color:active?theme.accent:theme.text}}>{label}</Text></Pressable>
@@ -30,10 +32,14 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
    <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k])} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/></View>)}
   {actions.map(([key,label])=>button(label,false,()=>key==='clear'?Alert.alert('Rensa bilens schema?',undefined,[{text:'Avbryt'},{text:'Rensa',onPress:()=>void run(key)}]):void run(key)))}
   <Text accessibilityLiveRegion="polite" style={text}>{busy?'Hämtar…':message}</Text>
-  {plan&&<>{summary(plan,f).map((s,i)=><Text key={i} style={text}>{s}</Text>)}
-   <Text style={text}>Beräknad energi per kvart · konstant effekt</Text>
-   <ScrollView horizontal>{plan.slots.map(s=><View key={s.from} style={{width:110,justifyContent:'flex-end'}}>
-    <View style={{backgroundColor:theme.accent,width:90,height:Math.max(1,320*s.kwh/Number(f.kw))}}/>
+  {plan&&graph&&<>{summary(plan,f).map((s,i)=><Text key={i} style={text}>{s}</Text>)}
+   <Text style={text}>Per kvart · konstant effekt · streck anger saknat värde</Text>
+   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(series).map(([k,label])=>button(label,metric===k,()=>setMetric(k as Metric)))}</View>
+   <ScrollView horizontal>{plan.slots.map((s,i)=><View key={s.from} style={{width:110}}>
+    <View style={{height:102}}>
+     <View style={{position:'absolute',height:1,width:110,bottom:graph.baseline,backgroundColor:theme.muted}}/>
+     <View style={{position:'absolute',bottom:graph.points[i].bottom,height:graph.points[i].height,width:90,backgroundColor:graph.points[i].negative?'#fbbf24':theme.accent}}/>
+    </View>
     <Text style={text}>{local(s.from)}{'\n'}{num(s.kwh)} kWh{'\n'}{s.ore===null?'—':num(s.ore)} öre/kWh{'\n'}{s.cost===null?s.kwh?'—':'0':num(s.cost)} kr</Text>
    </View>)}</ScrollView></>}
  </View>

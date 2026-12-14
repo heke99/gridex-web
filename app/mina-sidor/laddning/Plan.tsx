@@ -1,6 +1,6 @@
 'use client'
 import * as React from 'react'
-import {fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
+import {series,chart,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
 import {useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
 import {requestPlan} from './plan-action'
 
@@ -18,7 +18,9 @@ export function Plan({account,cars}:{account:string;cars:Car[]}){
 }
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
 function Editor({account,vehicle}:{account:string;vehicle:string}){
+ const [metric,setMetric]=React.useState<Metric>("kwh")
  const {form:f,change,toggle,run,busy,plan:p,message,actions}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const graph=p?chart(p,metric):null
  return <>
  <fieldset disabled={busy} className="mt-4 grid gap-4">
   <div className="flex flex-wrap gap-2">{weekdays.map((day,i)=>
@@ -35,11 +37,24 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
   <div className="flex flex-wrap gap-2">{actions.map(([key,label])=><button type="button" key={key} className={style} onClick={()=>{if(key!=='clear'||confirm('Rensa bilens veckoschema?'))void run(key)}}>{label}</button>)}</div>
  </fieldset>
  <div role="status" className="my-3">{busy?'Hämtar…':message}</div>
- {p&&<section>
+ {p&&graph&&<section>
   {summary(p,f).map((s,i)=><p key={i} className={i?'':'text-xl font-semibold text-teal-300'}>{s}</p>)}
-  <p className="my-2">Beräknad energi per kvart · konstant effekt</p>
-  <div className="flex h-24 items-end gap-px overflow-x-auto" aria-hidden>{p.slots.map(s=>
-   <div key={s.from} className="min-w-1 flex-1 bg-teal-300" style={{height:Math.max(1,400*s.kwh/Number(f.kw))+'%'}} title={local(s.from)+' · '+num(s.kwh)+' kWh'}/>)}</div>
+  <label className="my-3 flex items-center gap-3">Graf per kvart
+   <select className={style} value={metric} onChange={e=>setMetric(e.target.value as Metric)}>
+    {Object.entries(series).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+   </select>
+  </label>
+  <div className="overflow-x-auto">
+   <div className="relative flex h-32 gap-px" style={{minWidth:graph.points.length*6}} aria-hidden>
+    <div className="absolute inset-x-0 border-t border-white/50" style={{bottom:graph.baseline+'%'}}/>
+    {graph.points.map(pt=><div key={pt.key} className="relative flex-1" title={pt.label}>
+     <span data-sign={pt.missing?'unknown':pt.negative?'negative':'positive'}
+      className={'absolute inset-x-0 '+(pt.missing?'bg-white/10':pt.negative?'bg-amber-400':'bg-teal-300')}
+      style={{height:(pt.missing?100:pt.height)+'%',bottom:(pt.missing?0:pt.bottom)+'%'}}/>
+    </div>)}
+   </div>
+  </div>
+  <p className="my-2 text-sm">Från {local(p.slots[0].from)} till {local(p.deadline)} · konstant effekt. Grått visar saknat värde.</p>
   <div className="max-h-72 overflow-auto"><table className="w-full text-right text-sm"><thead><tr><th className="text-left">Start</th><th>kWh</th><th>öre/kWh</th><th>kr</th></tr></thead>
   <tbody>{p.slots.map(s=><tr key={s.from}><td className="text-left">{local(s.from)}</td><td>{num(s.kwh)}</td><td>{s.ore===null?'—':num(s.ore)}</td><td>{s.cost===null?s.kwh?'—':'0':num(s.cost)}</td></tr>)}</tbody></table></div>
  </section>}
