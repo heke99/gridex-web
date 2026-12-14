@@ -65,7 +65,7 @@ test('actual invoice route authenticates first and bounds malformed or oversized
  }finally{if(original===undefined)delete process.env.GRIDEX_INTEGRATION_API_KEY;else process.env.GRIDEX_INTEGRATION_API_KEY=original;delete globalThis.__invoiceRoute}
 })
 
-test('invoice import and signed webhooks preserve ownership, receipts and ordered settlement state', async () => {
+for (const variant of ['canonical', 'compact']) test(`invoice import and signed webhooks preserve ownership, receipts and ordered settlement state (${variant})`, async () => {
   const { PGlite } = await import('@electric-sql/pglite')
   const { readFile } = await import('node:fs/promises')
   const db = new PGlite()
@@ -76,6 +76,15 @@ test('invoice import and signed webhooks preserve ownership, receipts and ordere
     const ordering = await readMigration('20261208202039_web_receipt_ordering')
     const baselineEvents = await readMigration('20260612_website_ops_webhooks_notifications')
     const eventsMetadata = await readMigration('20260722230000_ops_publication_state_20260722_1')
+    let webhook = await readMigration('20260819194500_ops_domain_webhook_organization_reference')
+    if (variant === 'compact') {
+      const fixture = await readFile(new URL('./fixtures/compact-domain-event-v2.sql', import.meta.url), 'utf8')
+      const parts = webhook.split('$$')
+      const tokens = sql => sql.match(/'(?:''|[^'])*'|[a-zA-Z0-9_]+|[^\s]/g)
+      assert.deepEqual(tokens(fixture), tokens(parts[1]))
+      parts[1] = '\n' + fixture
+      webhook = parts.join('$$')
+    }
     const projection = await readMigration('20261208204550_web_invoice_event_projection')
     const availability = await readMigration('20261209201000_web_invoice_availability_notice')
     const ddl = table => originalSchema.match(new RegExp(`create table if not exists public\\.${table} \\(\\n[\\s\\S]+?\\n\\);`))[0]
@@ -107,13 +116,14 @@ test('invoice import and signed webhooks preserve ownership, receipts and ordere
       alter table public.customer_notifications add column identity_resolution_status text not null default 'resolved',
         add column identity_resolution_error text, add column identity_resolution_attempt_count integer not null default 0,
         add column identity_resolution_last_attempt_at timestamptz;
-      ${await readMigration('20260819194500_ops_domain_webhook_organization_reference')}
+      ${webhook}
       ${migration}
       create table public.website_submission_reconciliation_jobs (
         submission_attempt_id uuid primary key, status text, payload jsonb, last_error text, next_attempt_at timestamptz,
         updated_at timestamptz, locked_at timestamptz, completed_at timestamptz, attempt_count integer default 0
       );
       ${ordering}
+      ${await readMigration('20261208204000_web_invoice_webhook_format')}
       ${projection}
       ${availability}
     `)
