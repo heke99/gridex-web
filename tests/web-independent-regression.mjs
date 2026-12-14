@@ -1100,8 +1100,8 @@ test('a signed checkout webhook durably queues a readback and applies only the m
     // string supplied by PostgREST to the real worker.
     await db.exec("update ops_webhook_events set checkout_readback_at = date_trunc('milliseconds', checkout_readback_at) where checkout_readback_at is not null")
     let ready = false, reads = 0
-    const sourceTime = '2026-12-08T14:00:00Z'
-    const sha = 'e'.repeat(64)
+    let sourceTime = '2026-12-08T14:00:00Z'
+    let sha = 'e'.repeat(64)
     const worker = harness('lib/website/checkoutStatusReadback.ts', {
       '@/lib/supabase/service': { scopedSupabaseService: () => ({ from: name => new Query(name), rpc: async (name, args) => {
         assert.equal(name, 'gridex_confirm_checkout_status_readback')
@@ -1142,6 +1142,26 @@ test('a signed checkout webhook durably queues a readback and applies only the m
     await db.exec("update ops_webhook_events set status='processed' where id='webhook-id'")
     assert.equal((await state()).checkout_readback_state, 'status_applied')
     assert.equal((await db.query('select gridex_confirm_checkout_status_readback($1,$2,$3) as confirmed', [attempt, 'OTHER-APPLICATION', sourceTime])).rows[0].confirmed, false)
+
+    const requeue = attempts => db.query(`update ops_webhook_events set checkout_readback_state='retry',
+      checkout_readback_attempts=$1, checkout_readback_at=date_trunc('milliseconds', now()-interval '1 minute') where id='webhook-id'`, [attempts])
+    await requeue(0)
+    assert.equal((await worker.processWebsiteStatusWebhookJobs()).completed, 1)
+    assert.equal((await state()).checkout_readback_state, 'superseded')
+    await db.exec("update website_application_submissions set status='submitting', ops_status_snapshot=null, ops_status_source_updated_at=null, signature_snapshot_sha256=null, signed_at=null")
+    sha = null
+    await requeue(0)
+    assert.equal((await worker.processWebsiteStatusWebhookJobs()).failed, 1)
+    assert.deepEqual(await state(), { checkout_readback_attempts: 1, checkout_readback_state: 'retry', checkout_readback_result: 'signature_pending' })
+    await requeue(7)
+    assert.equal((await worker.processWebsiteStatusWebhookJobs()).failed, 1)
+    assert.equal((await state()).checkout_readback_state, 'manual_review')
+    assert.equal((await db.query('select status from website_application_submissions')).rows[0].status, 'submitting')
+    sourceTime = '2026-12-08T14:05:00Z'
+    sha = 'a'.repeat(64)
+    await requeue(0)
+    assert.equal((await worker.processWebsiteStatusWebhookJobs()).completed, 1)
+    assert.equal((await state()).checkout_readback_result, 'signature_confirmed')
   } finally { await db.close() }
 })
 
