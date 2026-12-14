@@ -1,6 +1,6 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
-import {series,chart,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
+import {fieldError,series,chart,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
 import {useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
@@ -16,20 +16,25 @@ export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {form:f,change,toggle,run,busy,plan,message,actions}=useEnergyPlan(React,account,vehicle,call)
+ const {form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
  const graph=plan?chart(plan,metric):null
  const button=(label:string,active:boolean,fn:()=>void)=><Pressable key={label} disabled={busy} accessibilityRole="button"
   accessibilityState={{selected:active,disabled:busy}} onPress={fn} style={{padding:12,minHeight:44,borderRadius:8,borderWidth:1,borderColor:active?theme.accent:theme.muted}}>
   <Text style={{color:active?theme.accent:theme.text}}>{label}</Text></Pressable>
+ const inputs=(keys:(keyof Form)[])=>fields(f).filter(([k])=>keys.includes(k)).map(([k,label])=><View key={k}><Text style={text}>{label}</Text>
+   <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k])} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/>{validate&&<Text style={text}>{fieldError(f,k)}</Text>}</View>)
  return <View style={{gap:10}}>
   <Text style={text}>Förslag från nu i svensk tid. Du styr själv laddningen. Hämta schemat innan du ändrar det.</Text>
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{weekdays.map((d,i)=>button(d,f.days.includes(i+1),()=>toggle(i+1)))}</View>
+  <View style={{flexDirection:'row',gap:4}}>{button('Vardagar',false,()=>change({days:[1,2,3,4,5]}))}{button('Helg',false,()=>change({days:[6,7]}))}</View>
+  {!f.days.length&&<Text style={text}>Välj minst en veckodag.</Text>}
+  {inputs(['departure','once'])}
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{(['kWh','%'] as const).map(unit=>button(unit,f.unit===unit,()=>change({unit,amount:''})))}</View>
+  {inputs(['amount','capacity','efficiency','soc','kw'])}
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(labels).map(([k,label])=>button(label,f.kind===k,()=>change({kind:k as Form['kind']})))}</View>
   {f.kind==='spot'&&<View style={{flexDirection:'row',flexWrap:'wrap'}}>{areas.map(area=>button(area,f.area===area,()=>change({area})))}</View>}
-  {fields(f).map(([k,label])=><View key={k}><Text style={text}>{label}</Text>
-   <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k])} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/></View>)}
+  {inputs(['ore'])}
   {actions.map(([key,label])=>button(label,false,()=>key==='clear'?Alert.alert('Rensa bilens schema?',undefined,[{text:'Avbryt'},{text:'Rensa',onPress:()=>void run(key)}]):void run(key)))}
   <Text accessibilityLiveRegion="polite" style={text}>{busy?'Hämtar…':message}</Text>
   {plan&&graph&&<>{summary(plan,f).map((s,i)=><Text key={i} style={text}>{s}</Text>)}
@@ -40,7 +45,7 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
      <View style={{position:'absolute',height:1,width:110,bottom:graph.baseline,backgroundColor:theme.muted}}/>
      <View style={{position:'absolute',bottom:graph.points[i].bottom,height:graph.points[i].height,width:90,backgroundColor:graph.points[i].negative?'#fbbf24':theme.accent}}/>
     </View>
-    <Text style={text}>{local(s.from)}{'\n'}{num(s.kwh)} kWh{'\n'}{s.ore===null?'—':num(s.ore)} öre/kWh{'\n'}{s.cost===null?s.kwh?'—':'0':num(s.cost)} kr</Text>
+    <Text style={text}>{local(s.from)} – {local(s.to)}{'\n'}{num(s.kwh)} kWh{'\n'}{s.ore===null?'—':num(s.ore)} öre/kWh{'\n'}{s.cost===null?s.kwh?'—':'0':num(s.cost)} kr</Text>
    </View>)}</ScrollView></>}
  </View>
 }

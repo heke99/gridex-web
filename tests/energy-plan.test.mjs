@@ -34,3 +34,10 @@ test('price and cost charts keep negative, missing and zero distinct',async()=>{
  assert.equal(chart(p,'cost').points[2].missing,false)
  assert.equal(chart({...p,slots:p.slots.slice(0,1)},'ore').baseline,100)
 })
+test('Swedish decimals, small amounts, absent level and strict weekdays',()=>{
+ assert.equal(body({...form,soc:'',kw:'0,005'},true).soc,undefined)
+ for(const patch of [{days:[1,1]},{days:[8]},{kw:''},{ore:' '},{kind:'spot',area:'SE5'},{kind:'x'}])
+  assert.throws(()=>body({...form,...patch},true))
+ assert.throws(()=>decode({account:'a',vehicle:'v',needsSoc:true},'a','v',true),/soc/)
+ assert.throws(()=>decode({account:'a',vehicle:'v',version:1},'a','v',false))
+})

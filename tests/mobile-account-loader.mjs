@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 const moduleUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
-const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|CustomerAccess|CustomerInvoiceList|ChargingPanel|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
+const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|CustomerAccess|CustomerInvoiceList|ChargingPanel|EnergyEditor|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
 const chargingPushStubs = {
   './src/ContractActions': 'export const ContractActions = () => null;',
   './src/MarketPrices': 'export const MarketPrices = () => null;',
@@ -17,7 +17,7 @@ export async function resolve(specifier, context, next) {
     if (specifier === 'react-native') return { url: moduleUrl(`
       export const ActivityIndicator='ActivityIndicator', InputAccessoryView='InputAccessoryView', Pressable='Pressable',
         ScrollView='ScrollView', StatusBar='StatusBar', Text='Text', TextInput='TextInput', View='View';
-      export const Keyboard={dismiss(){}}, Platform={OS:'ios'}, StyleSheet={create:styles=>styles};
+      export const Alert={alert:(...args)=>globalThis.__energyAlert(...args)}, Keyboard={dismiss(){}}, Platform={OS:'ios'}, StyleSheet={create:styles=>styles};
       export const Linking={openURL:(url)=>globalThis.__customerAppLinkFixture.open(url)};
     `), shortCircuit: true };
     if (specifier === 'react-native-safe-area-context') return { url: moduleUrl(`

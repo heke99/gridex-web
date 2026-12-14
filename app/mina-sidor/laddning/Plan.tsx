@@ -1,13 +1,13 @@
 'use client'
 import * as React from 'react'
-import {series,chart,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
+import {fieldError,series,chart,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
 import {useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
 import {requestPlan} from './plan-action'
 
 export function Plan({account,cars}:{account:string;cars:Car[]}){
  const [chosen,setChosen]=React.useState('')
  const vehicle=cars.find(c=>c.id===chosen)?.id??cars[0]?.id
- if(!vehicle)return null
+ if(!vehicle)return <p>Lägg till en bil för att planera laddning manuellt.</p>
  return <details className="rounded-2xl border border-white/20 p-5">
   <summary className="cursor-pointer font-semibold">Smartladdning · Planera din avresa</summary>
   <p className="my-3">Laddförslag från nu, svensk tid. Du styr själv laddningen. Hämta schemat innan du ändrar det.</p>
@@ -19,20 +19,26 @@ export function Plan({account,cars}:{account:string;cars:Car[]}){
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
 function Editor({account,vehicle}:{account:string;vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {form:f,change,toggle,run,busy,plan:p,message,actions}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const {form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
  const graph=p?chart(p,metric):null
+ const inputs=(keys:(keyof Form)[])=>fields(f).filter(([k])=>keys.includes(k)).map(([k,label])=><label key={k} className="grid gap-1">{label}
+    <input className={style} type={k==='departure'||k==='once'?'time':'text'} value={String(f[k])} onChange={e=>change({[k]:e.target.value})}/>{validate&&<span role="alert">{fieldError(f,k)}</span>}</label>)
  return <>
  <fieldset disabled={busy} className="mt-4 grid gap-4">
   <div className="flex flex-wrap gap-2">{weekdays.map((day,i)=>
    <button type="button" className={style+' aria-pressed:border-teal-300 aria-pressed:text-teal-300'} key={day} aria-pressed={f.days.includes(i+1)} onClick={()=>toggle(i+1)}>{day}</button>)}</div>
+  <div className="flex gap-2"><button type="button" className={style} onClick={()=>change({days:[1,2,3,4,5]})}>Vardagar</button>
+   <button type="button" className={style} onClick={()=>change({days:[6,7]})}>Helg</button>
+   {!f.days.length&&<span role="alert">Välj minst en veckodag.</span>}</div>
   <div className="grid gap-3 sm:grid-cols-2">
+  {inputs(['departure','once'])}
    <label className="grid gap-1">Måltyp<select className={style} value={f.unit} onChange={e=>change({unit:e.target.value as Form['unit'],amount:''})}>
     <option value="kWh">Lägg till kWh</option><option value="%">Nå batterinivå i %</option></select></label>
+  {inputs(['amount','capacity','efficiency','soc','kw'])}
    <label className="grid gap-1">Prisunderlag<select className={style} value={f.kind} onChange={e=>change({kind:e.target.value as Form['kind']})}>
     {Object.entries(labels).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
    {f.kind==='spot'&&<label className="grid gap-1">Elområde<select className={style} value={f.area} onChange={e=>change({area:e.target.value})}>{areas.map(a=><option key={a}>{a}</option>)}</select></label>}
-   {fields(f).map(([k,label])=><label key={k} className="grid gap-1">{label}
-    <input className={style} type={k==='departure'||k==='once'?'time':'text'} value={String(f[k])} onChange={e=>change({[k]:e.target.value})}/></label>)}
+   {inputs(['ore'])}
   </div>
   <div className="flex flex-wrap gap-2">{actions.map(([key,label])=><button type="button" key={key} className={style} onClick={()=>{if(key!=='clear'||confirm('Rensa bilens veckoschema?'))void run(key)}}>{label}</button>)}</div>
  </fieldset>
@@ -56,7 +62,7 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
   </div>
   <p className="my-2 text-sm">Från {local(p.slots[0].from)} till {local(p.deadline)} · konstant effekt. Grått visar saknat värde.</p>
   <div className="max-h-72 overflow-auto"><table className="w-full text-right text-sm"><thead><tr><th className="text-left">Start</th><th>kWh</th><th>öre/kWh</th><th>kr</th></tr></thead>
-  <tbody>{p.slots.map(s=><tr key={s.from}><td className="text-left">{local(s.from)}</td><td>{num(s.kwh)}</td><td>{s.ore===null?'—':num(s.ore)}</td><td>{s.cost===null?s.kwh?'—':'0':num(s.cost)}</td></tr>)}</tbody></table></div>
+  <tbody>{p.slots.map(s=><tr key={s.from}><td className="text-left">{local(s.from)} – {local(s.to)}</td><td>{num(s.kwh)}</td><td>{s.ore===null?'—':num(s.ore)}</td><td>{s.cost===null?s.kwh?'—':'0':num(s.cost)}</td></tr>)}</tbody></table></div>
  </section>}
  </>
 }
