@@ -16,7 +16,7 @@ const defaultOption = { price_option_reference: 'synthetic-default', customer_ty
 // Execute both actual HTTP handlers and their shared error module. OPS I/O,
 // signature verification and admission control are isolated synthetic boundaries;
 // no external network, account or business operation is reachable.
-function harness(route, { wait = 25, nested = false, localLimit = false, startWindow, observeAbort, knownOffer = true, catalogueEmpty = false, catalogueGate, observeQuote, catalogueTag, quoteTag, catalogueRevision, quoteRevision, onPersist, handoff, contractTerms, priceOptions = [defaultOption], quotedOption = defaultOption.price_option_reference } = {}) {
+function harness(route, { wait = 25, nested = false, localLimit = false, startWindow, observeAbort, knownOffer = true, catalogueEmpty = false, catalogueGate, observeQuote, quoteEnvelope, catalogueTag, quoteTag, catalogueRevision, quoteRevision, onPersist, handoff, contractTerms, priceOptions = [defaultOption], quotedOption = defaultOption.price_option_reference } = {}) {
   const modules = new Map(), counts = { snapshots: 0, quotes: 0 }
   const now = Date.now()
   let upstream
@@ -76,6 +76,25 @@ function harness(route, { wait = 25, nested = false, localLimit = false, startWi
     crypto: webcrypto, process: { env: {} }, console: { error() {} },
     fetch() { throw Error('Network prohibited') }, setTimeout, clearTimeout }, { filename: file })
     return mod.exports
+  }
+  if (quoteEnvelope) {
+    // Exercise the real automatic selection client with a synthetic OPS transport.
+    const buildPreview = boundaries['@/lib/ops/client'].fetchOpsWebsiteQuoteAutoSelect
+    let preview
+    boundaries['@/lib/ops/canonicalJson'] = { canonicalSha256: () => 'synthetic' }
+    boundaries['@/lib/ops/validators/openapi'] = { assertWebsiteRequest() {}, assertWebsiteOperationRequest() {} }
+    boundaries['./core'] = {
+      getVerifiedOpsIntegrationContext: async () => ({}), verifiedOrganizationReference: async () => 'fixture',
+      opsRequest: async () => ({ status: 201, payload: quoteEnvelope, headers: new Headers({ 'Preference-Applied': 'earliest-switch-start' }) }),
+      observeRuntimeSchemaValidation() {}, extractQuoteRow: payload => payload.data,
+      recordValue: value => value, normalizeText: value => typeof value === 'string' ? value.trim() || null : null,
+      mapOpsWebsiteQuote: () => preview,
+    }
+    const fast = load('lib/ops/client/quoteFastPath.ts')
+    boundaries['@/lib/ops/client'].fetchOpsWebsiteQuoteAutoSelect = async (input, signal) => {
+      preview = await buildPreview(input, signal)
+      return fast.fetchOpsWebsiteQuoteAutoSelect(input, signal)
+    }
   }
   const { OpsError } = load('lib/ops/errors.ts')
   const details = { code: 'rate_limited', retry_after_seconds: wait, request_id: 'synthetic-upstream', retryable: false }
@@ -240,10 +259,28 @@ test('quote issuance and validation reject overly long streets before reaching O
   }
 })
 
-test('checkout-enabled quote returns one link with the signed quote and recovers the same response without OPS', async () => {
+const successfulEnvelope = { request_id: 'a0e9bcfd-e357-4211-9924-ffe51ac6a255',
+  data: { input: { start_date: '2026-12-06' }, price_option_reference: 'synthetic-default', request_id: 'nested-ignored' } }
+
+test('PROD-215 forwards only the upstream quote envelope ID without changing the saved preview', async () => {
+  for (const id of [successfulEnvelope.request_id, undefined, ' ', 42]) {
+    let saved
+    const h = harness('app/api/checkout/quote/route.ts', {
+      startWindow: '2026-12-06', quoteEnvelope: { ...successfulEnvelope, request_id: id }, onPersist: value => { saved = value },
+    })
+    const response = await h.call()
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.upstream_request_id, id === successfulEnvelope.request_id ? id : null)
+    assert.equal('upstream_request_id' in body.data, false)
+    assert.equal('upstream_request_id' in saved, false)
+  }
+})
+
+test('PROD-215 checkout recovery reuses the signed quote without claiming another OPS call', async () => {
   let stored, writes = 0, lookups = 0
   const quote = harness('app/api/checkout/quote/route.ts', {
-    startWindow: '2026-12-06',
+    startWindow: '2026-12-06', quoteEnvelope: successfulEnvelope,
     handoff: {
       readWebsiteCheckoutHandoff: async () => { lookups++; return stored ?? null },
       prepareWebsiteCheckoutHandoff: async (intent, context, receipt) => {
@@ -263,8 +300,23 @@ test('checkout-enabled quote returns one link with the signed quote and recovers
   assert.equal(body.checkout_token, 'a'.repeat(43))
   assert.equal(body.data.pricing_token, 'signed-test-quote')
   assert.equal(lookups, 0)
-  assert.deepEqual(await (await quote.call({ checkout_consumption_profile: profile, resume_checkout_attempt: true })).json(), body)
+  assert.equal(body.upstream_request_id, successfulEnvelope.request_id)
+  assert.deepEqual(await (await quote.call({ checkout_consumption_profile: profile, resume_checkout_attempt: true })).json(), { ...body, upstream_request_id: null })
   assert.deepEqual(quote.counts, { snapshots: 1, quotes: 1 })
   assert.equal(writes, 1)
   assert.equal(lookups, 1)
+})
+
+test('PROD-215 a concurrent handoff returning another quote cannot receive the current OPS ID', async () => {
+  const h = harness('app/api/checkout/quote/route.ts', {
+    startWindow: '2026-12-06', quoteEnvelope: successfulEnvelope,
+    handoff: { prepareWebsiteCheckoutHandoff: async (_intent, context) => ({
+      token: 'b'.repeat(43), context: { ...context, pricingPreview: { ...context.pricingPreview, ops_quote_reference: 'prior-quote' } },
+    }) },
+  })
+  const response = await h.call({ checkout_consumption_profile: { version: 1, source: 'customer_entered', annual_kwh: 12000, monthly_kwh: 1000 } })
+  const body = await response.json()
+  assert.equal(response.status, 200)
+  assert.equal(body.data.ops_quote_reference, 'prior-quote')
+  assert.equal(body.upstream_request_id, null)
 })

@@ -2,6 +2,7 @@ import { CHECKOUT_STREET_TOO_LONG, normalizeCheckoutStreet } from '@/lib/website
 import { NextResponse } from 'next/server'
 import { fetchOpsPublicContractsSnapshot } from '@/lib/ops/client'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from '@/lib/website/customerType'
 import { createWebsiteCheckoutContext, prepareWebsiteCheckoutHandoff, readWebsiteCheckoutHandoff, type WebsiteCheckoutIntent } from '@/lib/website/checkoutContextStore'
 import { checkoutHandoffContext } from '@/lib/website/checkoutHandoffContext'
@@ -31,13 +32,11 @@ async function handlePost(req: Request) {
     { limit: 12, windowMs: 10 * 60_000 },
   )
   if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: 'För många försök. Vänta en stund och försök igen.' },
-      {
-        status: 429,
-        headers: { 'Retry-After': String(Math.max(1, Math.ceil((rateLimit.resetAt - Date.now()) / 1_000))) },
-      },
-    )
+    const { code, init } = checkoutRateLimitResponse(rateLimit)
+    const error = code === 'rate_limit_unavailable'
+      ? 'Teckningen är tillfälligt otillgänglig. Försök igen om en stund.'
+      : 'För många försök. Vänta en stund och försök igen.'
+    return NextResponse.json({ error }, init)
   }
 
   const parsedBody = await readWebJson<Record<string, unknown>>(req)

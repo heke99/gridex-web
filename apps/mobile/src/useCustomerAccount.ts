@@ -265,10 +265,35 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
             return 'failed';
           }
         }
-        if (link && response.status === 404 && (next === 'invoiceDetail' || next === 'supportDetail')) {
+        const rejectedSupportPage = response.status === 400 && Boolean(cursor) && (next === 'support' || next === 'supportDetail');
+        const missingSupportCase = response.status === 404 && next === 'supportDetail';
+        const missingLinkedInvoice = response.status === 404 && next === 'invoiceDetail' && link;
+        if (rejectedSupportPage || missingSupportCase || missingLinkedInvoice) {
           const failure = await abortable(response.json(), controller.signal);
-          if (attempt !== generation.current || controller.signal.aborted || !link.isCurrent(link.sequence)) return;
-          if (failure?.code === (next === 'invoiceDetail' ? 'invoice_not_found' : 'support_case_not_found')) return 'missing';
+          if (attempt !== generation.current || controller.signal.aborted || (link && !link.isCurrent(link.sequence))) return;
+          if (missingLinkedInvoice && failure?.code === 'invoice_not_found') return 'missing';
+          if (missingSupportCase && failure?.code === 'support_case_not_found') {
+            if (link) return 'missing';
+            clearDetails();
+            supportList.current = null;
+            supportMessageCursors.current.clear();
+            selected.current = { view: 'support' };
+            setResource('support');
+            setListError('Ärendet hittades inte. Hämta ärendelistan igen.');
+            return 'failed';
+          }
+          if (rejectedSupportPage && failure?.code === 'invalid_cursor') {
+            setNextCursor(null);
+            if (next === 'support') {
+              supportList.current = null;
+              setListError('Fler ärenden kunde inte hämtas. Hämta ärendelistan igen.');
+            } else {
+              setSupport(previous => previous && previous.reference === reference ? { ...previous, moreMessages: false } : previous);
+              supportMessageCursors.current.clear();
+              setListError('Fler meddelanden kunde inte hämtas. Hämta ärendet igen för att läsa om tråden.');
+            }
+            return 'failed';
+          }
         }
         if (!response.ok) throw new Error('resource unavailable');
         const body = await abortable(response.json(), controller.signal);

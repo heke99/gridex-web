@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { getVerifiedOpsIntegrationContext } from '../lib/ops/client.ts'
+import { getVerifiedOpsIntegrationContext, getVerifiedOpsIntegrationObservation } from '../lib/ops/client.ts'
 import { GRIDEX_WEBSITE_API_CONTRACT_VERSION as version } from '../lib/ops/contract.ts'
 
 const names = ['GRIDEX_API_KEY', 'GRIDEX_OPS_API_URL', 'VERCEL_ENV']
@@ -76,8 +76,19 @@ try {
   let before = calls
   const burst = Array.from({ length: 20 }, () => getVerifiedOpsIntegrationContext())
   await new Promise(resolve => setImmediate(resolve))
+  const joined = getVerifiedOpsIntegrationObservation()
+  clock += 100
   gate.resolve()
   const values = await Promise.all(burst)
+  const live = await joined
+  assert.equal(live.source, 'live')
+  assert.equal(live.observedAt, new Date(clock).toISOString())
+  assert.equal(live.value, values[0])
+  clock += 20_000
+  const cached = await getVerifiedOpsIntegrationObservation()
+  assert.equal(cached.source, 'cache')
+  assert.equal(cached.observedAt, live.observedAt)
+  assert.equal(cached.value, values[0])
   evidence.simultaneous_readers = values.length
   evidence.upstream_requests = calls - before
   assert.equal(calls - before, 1, 'concurrent reads for one API identity share a single OPS request')
@@ -92,6 +103,9 @@ try {
   await new Promise(resolve => setImmediate(resolve))
   gate.resolve()
   await Promise.all(expired)
+  const refreshed = await getVerifiedOpsIntegrationObservation()
+  assert.equal(refreshed.observedAt, new Date(clock).toISOString())
+  assert.notEqual(refreshed.observedAt, cached.observedAt)
   assert.equal(calls - before, 1, 'expired context is revalidated once for the burst')
 
   selectApiKey('isolation_a')

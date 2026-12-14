@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { getAdminContext } from '@/lib/admin/getAdminContext'
 import {
   fetchOpsPublicContractDiagnostics,
-  getVerifiedOpsIntegrationContext,
+  getVerifiedOpsIntegrationObservation,
   isOpsError,
 } from '@/lib/ops/client'
 import { GRIDEX_WEBSITE_API_CONTRACT_VERSION } from '@/lib/ops/contract'
@@ -81,8 +81,8 @@ export async function GET(request: Request) {
   const checkedAt = new Date().toISOString()
 
   try {
-    const [context, feed, diagnosticsResult] = await Promise.all([
-      getVerifiedOpsIntegrationContext(forceFresh),
+    const [observation, feed, diagnosticsResult] = await Promise.all([
+      getVerifiedOpsIntegrationObservation(forceFresh),
       loadWebsitePublicContractFeed({
         context: 'gridex integration health',
         customerType: 'private',
@@ -93,6 +93,7 @@ export async function GET(request: Request) {
         .catch((error) => ({ ok: false as const, error: safeOpsError(error) })),
     ])
 
+    const context = observation.value
     const durableSnapshotStore = await inspectWebsitePublicContractSnapshotStore(context.organization_reference)
       .catch((error) => ({
         available: false as const,
@@ -118,8 +119,17 @@ export async function GET(request: Request) {
     const catalogueReady = feed.contracts.length > 0 && !feed.snapshot.stale
     const checkoutReady = catalogueReady && context.capabilities.website_checkout_ready && durableSnapshotStore.available
     const ok = checkoutReady && diagnosticsResult.ok
-    const history = await recordHealth(deployment, checkedAt, { overall: ok, integration: true, catalogue: catalogueReady,
-      checkout: checkoutReady, diagnostics: diagnosticsResult.ok })
+    // A cached context cannot renew a successful integration, checkout or overall observation.
+    // Still record independent failures discovered during this check.
+    const cached = observation.source === 'cache'
+    const checkoutDependenciesReady = catalogueReady && durableSnapshotStore.available
+    const history = await recordHealth(deployment, cached ? checkedAt : observation.observedAt, {
+      ...(cached ? {} : { integration: true }),
+      ...(cached && checkoutDependenciesReady ? {} : { checkout: checkoutReady }),
+      ...(cached && checkoutDependenciesReady && diagnosticsResult.ok ? {} : { overall: ok }),
+      catalogue: catalogueReady,
+      diagnostics: diagnosticsResult.ok,
+    })
 
     return NextResponse.json({
       ok,
@@ -144,6 +154,8 @@ export async function GET(request: Request) {
       api_contract: {
         expected_version: GRIDEX_WEBSITE_API_CONTRACT_VERSION,
         live_version: context.contract_version || null,
+        observation_source: observation.source,
+        observed_at: observation.observedAt,
         breaking: releaseManifest.specifications.website.compatibility === 'breaking',
         compatible: context.contract_version === GRIDEX_WEBSITE_API_CONTRACT_VERSION,
       },
@@ -213,6 +225,8 @@ export async function GET(request: Request) {
         api_contract: {
           expected_version: GRIDEX_WEBSITE_API_CONTRACT_VERSION,
           live_version: null,
+          observation_source: 'unknown',
+          observed_at: null,
           breaking: releaseManifest.specifications.website.compatibility === 'breaking',
           compatible: false,
         },

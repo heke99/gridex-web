@@ -84,7 +84,7 @@ function requestedPriceArea(value: unknown): OpsWebsitePriceArea | null {
   return AREAS.has(area as OpsWebsitePriceArea) ? area as OpsWebsitePriceArea : null
 }
 
-function quoteReply(preview: WebsitePricingPreview, checkoutToken?: string) {
+function quoteReply(preview: WebsitePricingPreview, checkoutToken?: string, upstreamRequestId: string | null = null) {
   const data = {
     ...preview,
     customerNotice: CUSTOMER_NETWORK_FEE_NOTICE,
@@ -92,7 +92,7 @@ function quoteReply(preview: WebsitePricingPreview, checkoutToken?: string) {
     token_issuer: 'website' as const,
     canonical_source: 'ops' as const,
   }
-  return NextResponse.json({ data, ...(checkoutToken ? { checkout_token: checkoutToken } : {}) },
+  return NextResponse.json({ data, upstream_request_id: upstreamRequestId, ...(checkoutToken ? { checkout_token: checkoutToken } : {}) },
     { headers: { 'Cache-Control': 'private, no-store' } })
 }
 
@@ -310,7 +310,9 @@ async function handlePost(req: Request) {
     }
 
     req.signal.throwIfAborted()
-    const preview = { ...opsQuote, price_option_terms: priceOptionTerms }
+    // Request metadata belongs to this response only, outside the stored and signed preview.
+    const { upstream_request_id: upstreamRequestId, ...pricing } = opsQuote
+    const preview = { ...pricing, price_option_terms: priceOptionTerms }
     const pricingSnapshotReference = await persistWebsitePricingSnapshot({
       preview,
       contract,
@@ -336,9 +338,13 @@ async function handlePost(req: Request) {
         status: 'issued', pricingSnapshotReference, quoteReference: websiteQuote.quote.ops_quote_reference, issuedAt: websiteQuote.quote.issued_at,
       }, AbortSignal.any([req.signal, AbortSignal.timeout(2_500)]))).catch(() => null)
       req.signal.throwIfAborted()
-      if (prepared) return quoteReply(prepared.context.pricingPreview, prepared.token)
+      if (prepared) {
+        const returned = prepared.context.pricingPreview
+        return quoteReply(returned, prepared.token,
+          returned.ops_quote_reference === opsQuote.ops_quote_reference ? upstreamRequestId : null)
+      }
     }
-    return quoteReply(quoteToWebsitePricingPreview(websiteQuote.quote, websiteQuote.token))
+    return quoteReply(quoteToWebsitePricingPreview(websiteQuote.quote, websiteQuote.token), undefined, upstreamRequestId)
   } catch (error) {
     if (req.signal.aborted) return new Response(null, { status: 499 })
     const opsCode = isOpsError(error) ? error.code : null

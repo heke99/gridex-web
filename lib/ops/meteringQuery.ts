@@ -1,10 +1,14 @@
 import { z } from 'zod'
 
+export const meteringDirectionSchema = z.enum(['consumption', 'production', 'net_consumption', 'net_production'])
+export type MeteringDirection = z.infer<typeof meteringDirectionSchema>
+
 const timestamp = z.union([z.iso.date(), z.iso.datetime({ offset: true })])
 const schema = z.strictObject({
   from: timestamp.optional(),
   to: timestamp.optional(),
   facility_id: z.string().regex(/^\d{1,32}$/).optional(),
+  direction: meteringDirectionSchema.optional(),
   cursor: z.string().min(1).max(2048).refine(value => value.trim() === value).optional(),
   limit: z.string().regex(/^(?:[1-9]\d?|100)$/).optional(),
 })

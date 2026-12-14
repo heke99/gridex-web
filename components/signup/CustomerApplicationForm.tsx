@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { useActionState, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
+import { usePendingCheckoutAttempt } from "./CheckoutAttemptRecovery";
+import {
+  settleCheckoutAttempt,
+  readPendingCheckoutAttempt,
+  rememberPendingCheckoutAttempt,
+} from "@/lib/website/pendingCheckoutAttempt";
 import {
   buildPublicContractDisplay,
   publicContractTypeLabel,
@@ -37,6 +43,8 @@ export type SignupSubmissionState = {
   fieldErrors?: Record<string, string>;
   step?: 0 | 1;
   rotateSubmissionAttempt?: boolean;
+  keepPendingAttempt?: boolean;
+  confirmedTerminalFailure?: boolean;
   requiresQuoteRefresh?: boolean;
   legalRefresh?: { contract?: SignupContractOption; blockedVersion?: string };
 };
@@ -267,16 +275,30 @@ export default function CustomerApplicationForm({
     values: {},
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [submissionState, formAction] = useActionState(action, { errorMessage: null });
+  function rotateSubmissionAttempt() {
+    if (!readPendingCheckoutAttempt()) setSubmissionAttemptId(crypto.randomUUID());
+  }
+
+  const pendingAttempt = usePendingCheckoutAttempt();
+  const [submissionState, formAction] = useActionState(async (state: SignupSubmissionState, data: FormData) => {
+    const previous = readPendingCheckoutAttempt();
+    if (previous && previous !== submissionAttemptId) {
+      return { errorMessage: "Kontrollera kvittot för ditt tidigare teckningsförsök innan du tecknar igen." };
+    }
+    rememberPendingCheckoutAttempt(submissionAttemptId);
+    const result = await action(state, data);
+    settleCheckoutAttempt(submissionAttemptId, previous, result);
+    return result;
+  }, { errorMessage: null });
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       if (submissionState.fieldErrors) setErrors(submissionState.fieldErrors);
       if (submissionState.step === 0 || submissionState.step === 1) setStep(submissionState.step);
-      if (submissionState.rotateSubmissionAttempt) setSubmissionAttemptId(crypto.randomUUID());
+      if (submissionState.rotateSubmissionAttempt) rotateSubmissionAttempt();
       if (submissionState.legalRefresh) {
         setConsentState({ scope: "", values: {} });
-        setSubmissionAttemptId(crypto.randomUUID());
+        rotateSubmissionAttempt();
         setStep(0);
         onLegalRefresh?.(submissionState.legalRefresh.contract);
       } else if (submissionState.requiresQuoteRefresh) onEditQuote();
@@ -380,10 +402,6 @@ export default function CustomerApplicationForm({
   ];
   if (customerType === 'private') monthlyAmounts.reverse();
 
-  function rotateSubmissionAttempt() {
-    setSubmissionAttemptId(crypto.randomUUID());
-  }
-
   function updateField(name: keyof FormValues, value: string) {
     rotateSubmissionAttempt();
     setForm((current) => ({ ...current, [name]: value }));
@@ -438,7 +456,8 @@ export default function CustomerApplicationForm({
   const allConsentsAccepted = legalRequirements.every(
     (requirement) => !requirement.required || consents[requirement.requirement_code] === true,
   );
-  const submitDisabled = !canSubmit || !allConsentsAccepted || !legalReady || !hasPricingPreview;
+  const previousAttemptUnresolved = Boolean(pendingAttempt && pendingAttempt !== submissionAttemptId);
+  const submitDisabled = !canSubmit || !allConsentsAccepted || !legalReady || !hasPricingPreview || previousAttemptUnresolved;
   const errorList = [...new Set(Object.values(errors))];
   const showSubmissionError = Boolean(
     submissionState.errorMessage && errorList.length === 0,

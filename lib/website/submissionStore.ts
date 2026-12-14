@@ -2,6 +2,22 @@ import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { fetchWithin } from '@/lib/ops/httpSafety'
 
+async function receiptScope(fresh: boolean) {
+  const { getVerifiedOpsIntegrationContext, opsBaseUrl } = await import('@/lib/ops/client/core')
+  const { organization_reference, api_client_reference, channel, environment } = await getVerifiedOpsIntegrationContext(fresh)
+  if (channel !== 'website' || !organization_reference || !api_client_reference || !environment) return null
+  // The integration response can omit environment. Bind the actual configured API target as well.
+  return { organization_reference, api_client_reference, channel, environment, apiBase: opsBaseUrl() }
+}
+
+type ReceiptScope = NonNullable<Awaited<ReturnType<typeof receiptScope>>>
+
+function sameReceiptScope(saved: ReceiptScope | undefined, current: ReceiptScope) {
+  return saved?.organization_reference === current.organization_reference &&
+    saved.api_client_reference === current.api_client_reference &&
+    saved.channel === current.channel && saved.environment === current.environment && saved.apiBase === current.apiBase
+}
+
 type SubmissionRequestContext = {
   ipAddress: string | null
   ipHash: string | null
@@ -12,16 +28,17 @@ type SubmissionRequestContext = {
 }
 
 type PreparedSubmission = {
+  user_id: string | null
   idempotency_key: string
   external_application_id: string
   external_customer_id: string
   offer_reference: string
   payload_hash: string
   accepted_at: string
-  request_context: SubmissionRequestContext | null
+  request_context: (SubmissionRequestContext & { receiptScope?: ReceiptScope }) | null
 }
 
-const PREPARED_FIELDS = 'idempotency_key,external_application_id,external_customer_id,offer_reference,payload_hash,accepted_at,request_context'
+const PREPARED_FIELDS = 'user_id,idempotency_key,external_application_id,external_customer_id,offer_reference,payload_hash,accepted_at,request_context'
 
 function env(name: string): string | null {
   const value = process.env[name]?.trim()
@@ -64,13 +81,17 @@ async function readSubmission<Row extends Record<string, unknown>>(submissionAtt
   return data
 }
 
-function verifyImmutableSubmission(existing: PreparedSubmission, input: {
+function verifyImmutableSubmission(existing: PreparedSubmission, scope: ReceiptScope, input: {
+  userId: string | null
   idempotencyKey: string
   externalApplicationId: string
   externalCustomerId: string
   offerReference: string
   payloadHash: string
 }) {
+  if (existing.user_id !== input.userId || !sameReceiptScope(existing.request_context?.receiptScope, scope)) {
+    throw new Error('Original submission context could not be confirmed.')
+  }
   const mismatch =
     existing.idempotency_key !== input.idempotencyKey ||
     existing.external_application_id !== input.externalApplicationId ||
@@ -78,6 +99,34 @@ function verifyImmutableSubmission(existing: PreparedSubmission, input: {
     existing.offer_reference !== input.offerReference ||
     existing.payload_hash !== input.payloadHash
   if (mismatch) throw new Error('Submission attempt payload changed after signing.')
+}
+
+// A stored receipt may be reopened only if its original submission is confirmed
+// by this website installation. Never infer the producer for pre-binding rows.
+export async function confirmedReceiptAttempt(attempt: string, userId: string) {
+  const { data, error } = await serviceClient(AbortSignal.timeout(2500))
+    .from('website_application_submissions')
+    .select('submission_attempt_id,user_id,idempotency_key,request_context,status,ops_application_number,external_customer_id,offer_reference,ops_payload_hash')
+    .eq('submission_attempt_id', attempt)
+    .eq('user_id', userId)
+    .maybeSingle<Pick<PreparedSubmission, 'user_id' | 'idempotency_key' | 'request_context' | 'external_customer_id' | 'offer_reference'> & {
+      submission_attempt_id: string; status: string; ops_application_number: string | null; ops_payload_hash: string | null
+    }>()
+  if (error) throw new Error('Submission confirmation is unavailable.')
+  if (!data || !userId || data.user_id !== userId || data.submission_attempt_id !== attempt ||
+    data.idempotency_key !== `website-application:${attempt}` || !data.ops_payload_hash ||
+    !data.external_customer_id || !data.offer_reference ||
+    !['accepted', 'submitting'].includes(data.status) || !data.request_context?.receiptScope) return null
+  const scope = await receiptScope(true)
+  if (!scope || !sameReceiptScope(data.request_context.receiptScope, scope)) return null
+  return {
+    applicationNumber: data.ops_application_number,
+    lookup: {
+      submission_attempt_id: data.submission_attempt_id,
+      external_customer_id: data.external_customer_id,
+      offer_reference: data.offer_reference,
+    },
+  }
 }
 
 export async function prepareWebsiteSubmission(input: {
@@ -93,9 +142,11 @@ export async function prepareWebsiteSubmission(input: {
   contractDisplaySnapshot: Record<string, unknown>
   legalEvidenceSnapshot: Record<string, unknown>
 }): Promise<{ acceptedAt: string; requestContext: SubmissionRequestContext }> {
+  const scope = await receiptScope(false)
+  if (!scope) throw new Error('Website submission context is unavailable.')
   const existing = await readSubmission<PreparedSubmission>(input.submissionAttemptId, PREPARED_FIELDS)
   if (existing) {
-    verifyImmutableSubmission(existing, input)
+    verifyImmutableSubmission(existing, scope, input)
     return {
       acceptedAt: existing.accepted_at,
       requestContext: normalizeContext(existing.request_context),
@@ -115,7 +166,8 @@ export async function prepareWebsiteSubmission(input: {
     accepted_at: acceptedAt,
     offer_reference: input.offerReference,
     payload_hash: input.payloadHash,
-    request_context: requestContext,
+    // Keep producer evidence on the server. normalizeContext omits it from the OPS payload.
+    request_context: { ...requestContext, receiptScope: scope },
     pricing_quote_snapshot: input.pricingQuoteSnapshot,
     contract_display_snapshot: input.contractDisplaySnapshot,
     legal_evidence_snapshot: input.legalEvidenceSnapshot,
@@ -131,7 +183,7 @@ export async function prepareWebsiteSubmission(input: {
     // only when the persisted immutable values are identical.
     const raced = await readSubmission<PreparedSubmission>(input.submissionAttemptId, PREPARED_FIELDS)
     if (!raced) throw new Error(`Submission storage insert failed: ${error.message}`)
-    verifyImmutableSubmission(raced, input)
+    verifyImmutableSubmission(raced, scope, input)
     return {
       acceptedAt: raced.accepted_at,
       requestContext: normalizeContext(raced.request_context),
@@ -143,7 +195,7 @@ export async function prepareWebsiteSubmission(input: {
 export async function lockWebsiteSubmissionOpsPayload(input: {
   submissionAttemptId: string
   opsPayloadHash: string
-}): Promise<void> {
+}): Promise<'started' | 'pending' | 'accepted'> {
   const supabase = serviceClient()
   const statusPatch = {
     status: 'submitting',
@@ -166,27 +218,30 @@ export async function lockWebsiteSubmissionOpsPayload(input: {
     .select('submission_attempt_id')
     .maybeSingle()
   if (error) throw new Error(`Submission payload lock failed: ${error.message}`)
-  if (data) return
+  if (data) return 'started'
 
-  // A retry may resume only the exact locked payload. An accepted attempt is
-  // recognized below without resetting its status or attempt count.
+  // Only a previously rejected attempt may restart. An in-flight attempt must
+  // retain its original uncertainty marker through retries and page reloads.
   const retry = await supabase
     .from('website_application_submissions')
     .update(statusPatch)
     .eq('submission_attempt_id', input.submissionAttemptId)
     .eq('ops_payload_hash', input.opsPayloadHash)
-    .neq('status', 'accepted')
+    .eq('status', 'failed')
     .select('submission_attempt_id')
     .maybeSingle()
   if (retry.error) throw new Error(`Submission payload lock failed: ${retry.error.message}`)
-  if (retry.data) return
+  if (retry.data) return 'started'
 
   const existing = await readSubmission<{ ops_payload_hash: string | null; status: string }>(
     input.submissionAttemptId,
     'ops_payload_hash,status',
   )
   if (!existing) throw new Error('Submission attempt was not prepared.')
-  if (existing.status === 'accepted' && existing.ops_payload_hash === input.opsPayloadHash) return
+  if (existing.ops_payload_hash === input.opsPayloadHash) {
+    if (existing.status === 'accepted') return 'accepted'
+    if (existing.status === 'submitting') return 'pending'
+  }
   throw new Error('OPS payload changed for an existing idempotency key.')
 }
 

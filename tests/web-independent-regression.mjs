@@ -3,6 +3,7 @@ import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 import nodeCrypto, { webcrypto } from 'node:crypto'
+import * as zlib from 'node:zlib'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -552,12 +553,15 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   let opsValid = true
   let writeFailed = true
   let cachedHandoff = null
+  let checkoutRate = { allowed: true }
+  const rateLimitClock = class extends Date { static now() { return 100_000 } }
   const stored = []
   const boundaries = {
     'next/server': { NextResponse },
     '@/lib/api/webBoundary': webBoundary,
     '@/lib/website/checkoutAddress': harness('lib/website/checkoutAddress.ts').exports,
-    '@/lib/security/rateLimit': { checkRateLimit: async () => ({ allowed: true }), clientIpFromHeaders: () => '192.0.2.1' },
+    '@/lib/security/rateLimit': { checkRateLimit: async () => checkoutRate, clientIpFromHeaders: () => '192.0.2.1' },
+    '@/lib/website/checkoutRateLimit': harness('lib/website/checkoutRateLimit.ts', {}, { Date: rateLimitClock }).exports,
     '@/lib/ops/client': {
       fetchOpsPublicContractsSnapshot: async () => ({ contracts: [offer] }),
       fetchOpsWebsiteEnergyArea: async () => {
@@ -625,9 +629,8 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   boundaries['@/lib/website/canonicalQuoteValidation'] = harness('lib/website/canonicalQuoteValidation.ts', boundaries).exports
   boundaries['@/lib/website/checkoutHandoffContext'] = harness('lib/website/checkoutHandoffContext.ts', boundaries).exports
   boundaries['@/lib/observability/apiPerformance'] = { observeApiOperation: (_name, operation) => operation(), observeCheckoutStep: (_name, operation) => operation() }
-  const route = harness('app/api/checkout/context/route.ts', boundaries, { Headers, AbortSignal, console: { error() {} } }).exports
+  const route = harness('app/api/checkout/context/route.ts', boundaries, { Date: rateLimitClock, Headers, AbortSignal, console: { error() {} } }).exports
   boundaries['@/lib/ops/errors'] = { opsRetryAfterHeaders: () => ({}) }
-  boundaries['@/lib/website/checkoutRateLimit'] = harness('lib/website/checkoutRateLimit.ts', {}).exports
   const validation = harness('app/api/checkout/quote/validate/route.ts', {
     ...boundaries,
     '@/lib/website/canonicalQuoteValidation': {
@@ -648,6 +651,23 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
       estimated_monthly_kwh: 100, annual_consumption_kwh: 1200, consumption_profile: { annual_kwh: 1200 },
     }),
   }))
+
+  checkoutRate = { allowed: false, source: 'shared', resetAt: 123_100 }
+  const limited = await submit()
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('Retry-After'), '24')
+  assert.deepEqual(await limited.json(), { error: 'För många försök. Vänta en stund och försök igen.' })
+
+  checkoutRate = { allowed: false, source: 'unavailable', resetAt: 130_000 }
+  const unavailable = await submit()
+  assert.equal(unavailable.status, 503, 'checkout context must report limiter unavailability separately from customer quota')
+  assert.equal(unavailable.headers.get('Retry-After'), '30')
+  assert.equal(unavailable.headers.get('Cache-Control'), 'private, no-store')
+  assert.match((await unavailable.json()).error, /tillfälligt/i)
+  assert.equal(checks, 0)
+  assert.equal(stored.length, 0)
+
+  checkoutRate = { allowed: true }
   assert.equal((await submit()).status, 503)
   assert.equal(stored.length, 0)
   writeFailed = false
@@ -723,7 +743,7 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   assert.equal((await validate(quoteContext.current_resolution_token)).ok, false)
 })
 
-test('submission preparation and atomic lock use three operations and preserve accepted retries', async () => {
+test('submission preparation and atomic lock use three storage operations and preserve scoped receipt recovery', async () => {
   let row = null
   const operations = []
   const table = {
@@ -751,13 +771,15 @@ test('submission preparation and atomic lock use three operations and preserve a
     }
     return api
   }
+  const context = { apiBase: 'https://ops.example.invalid/api/v1', organization_reference: 'company-a', api_client_reference: 'client-a', channel: 'website', environment: 'test' }
   const store = harness('lib/website/submissionStore.ts', {
+    '@/lib/ops/client/core': { getVerifiedOpsIntegrationContext: async () => context, opsBaseUrl: () => context.apiBase },
     '@/lib/ops/httpSafety': httpSafety,
     'node:crypto': nodeCrypto,
     '@supabase/supabase-js': { createClient: () => ({ from: () => table }) },
-  }, { process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://synthetic.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic' } } }).exports
+  }, { AbortSignal, process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://synthetic.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic' } } }).exports
   const prepared = {
-    submissionAttemptId: 'attempt_fixture', idempotencyKey: 'idempotency_fixture',
+    userId: 'owner', submissionAttemptId: 'e11b7a30-8da8-4c6a-9f10-b49229be4941', idempotencyKey: 'website-application:e11b7a30-8da8-4c6a-9f10-b49229be4941',
     externalApplicationId: 'application_fixture', externalCustomerId: 'customer_fixture',
     offerReference: 'offer_fixture', payloadHash: 'prepared_fixture',
     requestContext: {}, pricingQuoteSnapshot: {}, contractDisplaySnapshot: {}, legalEvidenceSnapshot: {},
@@ -767,6 +789,8 @@ test('submission preparation and atomic lock use three operations and preserve a
   await store.lockWebsiteSubmissionOpsPayload(exact)
   assert.deepEqual(operations.map(([operation]) => operation), ['read', 'insert', 'update'])
   assert.equal(operations[0][1].includes('snapshot'), false)
+  assert.deepEqual({ ...row.request_context.receiptScope }, context)
+  assert.equal(first.requestContext.receiptScope, undefined)
   assert.equal(row.status, 'submitting')
   assert.equal(row.ops_payload_hash, exact.opsPayloadHash)
   assert.equal(row.attempt_count, 1)
@@ -796,6 +820,138 @@ test('submission preparation and atomic lock use three operations and preserve a
   assert.equal(conflict.status, 'rejected')
   assert.match(conflict.reason.message, /payload changed/)
   assert.equal(row.ops_payload_hash, exact.opsPayloadHash)
+  const now = new Date()
+  const receipt = {
+    submission_attempt_id: prepared.submissionAttemptId, user_id: prepared.userId,
+    expires_at: new Date(+now + 86_400_000).toISOString(),
+    public_result: { applicationNumber: 'TEST-000001', energyDirection: 'consumption', status: 'accepted',
+      contractStatus: 'signed', workflowState: 'canonical_data_committed', customerNumber: '1',
+      signedAt: now.toISOString(), signatureSnapshotSha256: 'd'.repeat(64) },
+  }
+  const calls = []
+  let local = receipt
+  const received = { status: 200, payload: { request_id: 'ops-request', data: {
+    application_number: 'TEST-000001',
+  } } }
+  let response = received
+  const receiptStore = harness('lib/website/applicationResultStore.ts', {
+    '@/lib/ops/client/core': {
+      recordValue: value => value && typeof value === 'object' && !Array.isArray(value) ? value : null,
+      opsRequest: async (path, init) => {
+        calls.push({ path, method: init.method, body: JSON.parse(init.body) })
+        if (response instanceof Error) throw response
+        return response
+      },
+    },
+    '@/lib/ops/errors': { isOpsError: error => error instanceof Error && Number.isInteger(error.status) },
+    'node:crypto': nodeCrypto, 'node:zlib': zlib,
+    '@/lib/website/serverTokenSecret': { websiteServerSigningKeyring: () => null },
+    './submissionStore': store,
+    '@/lib/supabase/service': { scopedSupabaseService: () => ({ from: () => ({
+      select() { return this }, eq() { return this }, maybeSingle: async () => ({ data: local, error: null }),
+      upsert: async () => ({ error: null }),
+    }) }) },
+  }, { Buffer, AbortSignal, process: { env: { WEBSITE_RESULT_TOKEN_SECRET: 'synthetic-only-receipt-value-for-local-test' } } }).exports
+  const recover = () => receiptStore.recoverWebsiteApplicationReceipt(prepared)
+  // A retry can fail before OPS reaches the original request's idempotency record.
+  // Run the real action catch block against the same submission store as the lookup.
+  const source = ts.createSourceFile('page.tsx', fs.readFileSync(resolve(root, 'app/(public)/teckna-avtal/page.tsx'), 'utf8'), ts.ScriptTarget.Latest, true)
+  const findFunction = (block, name) => block.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === name)
+  const action = findFunction(findFunction(source, 'TecknaPage').body, 'submitApplicationAction')
+  const failure = action.body.statements.find(item => ts.isTryStatement(item) &&
+    item.tryBlock.getText(source).includes('await submitApplicationToOps()')).catchClause
+  const helpers = ['asRecord', 'stringFromRecord', 'opsErrorContext', 'opsErrorCode', 'opsFieldFailure']
+    .map(name => findFunction(source, name).getText(source)).join('\n')
+  const script = ts.transpileModule(helpers + '\nasync function reject(error, submissionLock) ' + failure.block.getText(source), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const reject = vm.runInNewContext(script + '\nreject', {
+    isOpsError: error => Boolean(error.status), updateWebsiteSubmission: store.updateWebsiteSubmission,
+    submissionAttemptId: prepared.submissionAttemptId, fail: (code, options) => ({ code, ...options }), console: { error() {} },
+  })
+  const retry = async error => reject(error, await store.lockWebsiteSubmissionOpsPayload(exact))
+  row.status = 'prepared'
+  row.ops_payload_hash = null
+  local = null
+  assert.equal((await retry({ status: 408 })).keepPendingAttempt, true)
+  assert.equal(row.last_error_code, 'submission_outcome_unknown')
+  const timeoutRow = { ...row }
+  await retry({ status: 429 })
+  assert.equal(row.status, 'submitting', 'rate limiting a retry cannot disprove the first submission')
+  assert.equal(row.last_error_code, 'submission_outcome_unknown')
+  const result = await receiptStore.recoverWebsiteApplicationReceipt({
+    ...prepared, externalCustomerId: 'ignored', offerReference: 'ignored',
+  })
+  assert.deepEqual({ ...result }, { kind: 'received', applicationNumber: 'TEST-000001' })
+  assert.deepEqual(calls, [{ path: '/api/v1/website/application-receipts/lookup', method: 'POST', body: {
+    submission_attempt_id: prepared.submissionAttemptId, external_customer_id: 'customer_fixture', offer_reference: 'offer_fixture',
+  } }])
+  assert.equal(row.status, 'submitting')
+  assert.equal(row.ops_application_number, undefined)
+  for (const error of [
+    new TypeError('network'), { status: 408 }, { status: 425 }, { status: 429 }, { status: 503 },
+    { status: 409, details: { code: 'idempotency_in_progress' } },
+    { status: 409, details: { code: 'application_business_in_progress' } },
+    { status: 409, details: { code: 'idempotency_key_payload_mismatch' } }, { status: 422 },
+  ]) {
+    row = { ...timeoutRow }
+    assert.equal((await retry(error)).keepPendingAttempt, true)
+    assert.equal(row.status, 'submitting')
+    assert.equal((await recover()).kind, 'received')
+  }
+  const terminal = await retry({ status: 409, details: { code: 'idempotent_failed' } })
+  assert.equal(terminal.confirmedTerminalFailure, true)
+  assert.equal(row.status, 'failed')
+  assert.equal(row.last_error_code, 'idempotent_failed')
+  assert.equal(await recover(), null)
+  row = { ...timeoutRow, status: 'prepared', ops_payload_hash: null }
+  await retry({ status: 422 })
+  assert.equal(row.status, 'failed', 'initial validation rejection is definitive')
+  row = { ...timeoutRow }
+  for (response of [
+    Object.assign(new Error('unknown'), { status: 404 }),
+    { status: 201, payload: received.payload },
+    { status: 200, payload: { data: received.payload.data } },
+    { status: 200, payload: { ...received.payload, data: {} } },
+    { status: 200, payload: { ...received.payload, data: { ...received.payload.data, application_number: 'bad number' } } },
+  ]) assert.equal(await recover(), null)
+  response = received
+  row.ops_application_number = 'TEST-000002'
+  assert.equal(await recover(), null, 'different application number')
+  const lookupCount = calls.length
+  row.status = 'failed'
+  assert.equal(await recover(), null)
+  local = receipt
+  row.status = 'accepted'
+  row.ops_application_number = 'TEST-000001'
+  const { kind, token } = await recover()
+  assert.equal(kind, 'receipt')
+  const verified = await receiptStore.readWebsiteApplicationResultState(token)
+  assert.equal(verified.status, 'verified')
+  assert.equal(verified.expiresAt, receipt.expires_at)
+  assert.equal(verified.result.applicationNumber, row.ops_application_number)
+  for (const field of Object.keys(context)) {
+    const original = context[field]
+    context[field] = 'different'
+    assert.equal(await recover(), null)
+    await assert.rejects(store.prepareWebsiteSubmission(prepared))
+    context[field] = original
+  }
+  row.ops_application_number = 'TEST-000002'
+  assert.equal(await recover(), null)
+  row.ops_application_number = 'TEST-000001'
+  receipt.public_result = { ...receipt.public_result, checkout: { thank_you_ready: false, page_state: 'processing' }, status: 'processing' }
+  row.status = 'submitting'
+  assert.equal((await receiptStore.readWebsiteApplicationResultState((await recover()).token)).result.status, 'processing')
+  const expiry = receipt.expires_at
+  receipt.expires_at = new Date(+now - 1000).toISOString()
+  assert.equal(await recover(), null)
+  receipt.expires_at = expiry
+  local = null
+  delete row.request_context.receiptScope
+  assert.equal(await recover(), null, 'legacy rows cannot acquire a scope retrospectively')
+  await assert.rejects(store.prepareWebsiteSubmission(prepared), /context could not be confirmed/)
+  assert.equal(calls.length, lookupCount, 'stored or unbound receipts must not cause another lookup')
 })
 
 test('onboarding cron reports each outcome after the independent queue branches settle', async () => {
@@ -998,13 +1154,18 @@ test('admin health keeps release verification and last successful per-flow obser
     const manifest = JSON.parse(fs.readFileSync(resolve(root, 'docs/openapi/release-manifest.json'), 'utf8'))
     const release = JSON.parse(fs.readFileSync(resolve(root, 'docs/openapi/verification-status.json'), 'utf8'))
     let readinessOk = false, readsAvailable = true, isAdmin = true, checkedAt = '2026-12-08T12:00:00Z'
-    let observedKey
+    let observedKey, cachedAt, upstreamFailed = false
+    const context = () => ({ organization_reference: 'synthetic-org', api_client_reference: 'synthetic-client',
+      contract_version: 'synthetic-runtime-version', raw: {}, capabilities: { website_checkout_ready: readinessOk } })
     const createHandler = () => harness('app/api/internal/integrations/gridex/health/route.ts', {
       'next/server': { NextResponse }, 'node:crypto': nodeCrypto,
       '@/lib/admin/getAdminContext': { getAdminContext: async () => ({ userId: 'fixture-id', permissions: [], isAdmin }) },
       '@/lib/ops/client': {
-        getVerifiedOpsIntegrationContext: async () => ({ organization_reference: 'synthetic-org', api_client_reference: 'synthetic-client',
-          contract_version: 'synthetic-runtime-version', raw: {}, capabilities: { website_checkout_ready: readinessOk } }),
+        getVerifiedOpsIntegrationObservation: async forceFresh => {
+          if (upstreamFailed) throw Error('Upstream unavailable')
+          if (cachedAt && !forceFresh) return { value: context(), source: 'cache', observedAt: cachedAt }
+          return { value: context(), source: 'live', observedAt: checkedAt }
+        },
         isOpsError: () => false,
         fetchOpsPublicContractDiagnostics: async () => { if (!readinessOk) throw Error('Private upstream detail'); return { items: [] } },
       },
@@ -1040,9 +1201,29 @@ test('admin health keeps release verification and last successful per-flow obser
     assert.equal(recovered.ok, true)
     assert.equal(Date.parse(recovered.last.successful_call_at), Date.parse(checkedAt))
     assert.equal(recovered.last.failed_call_at, first.last.failed_call_at)
+    assert.equal(recovered.api_contract.observation_source, 'live')
+    assert.equal(recovered.api_contract.observed_at, checkedAt)
+    cachedAt = checkedAt
+    checkedAt = '2026-12-08T12:05:20Z'
+    const cached = await (await createHandler()(new Request('https://example.invalid/health'))).json()
+    assert.equal(cached.api_contract.observation_source, 'cache')
+    assert.equal(cached.api_contract.observed_at, cachedAt)
+    assert.equal(cached.api_contract.live_version, 'synthetic-runtime-version')
+    assert.equal(Date.parse(cached.checked_at), Date.parse(checkedAt))
+    assert.equal(cached.last.successful_call_at, recovered.last.successful_call_at)
+    for (const flow of ['integration', 'overall', 'checkout']) {
+      assert.equal(Date.parse(cached.history.flows.find(row => row.flow === flow).observed_at), Date.parse(cachedAt))
+    }
     const stale = await db.query('select * from gridex_record_ops_health_observations($1,$2,$3) where flow = $4',
       [observedKey, '2026-12-08T12:02:00Z', JSON.stringify({ overall: false }), 'overall'])
     assert.equal(stale.rows[0].ready, true)
+    upstreamFailed = true
+    const failed = await (await createHandler()(req)).json()
+    assert.equal(failed.api_contract.observation_source, 'unknown')
+    assert.equal(failed.api_contract.observed_at, null)
+    assert.equal(failed.api_contract.live_version, null)
+    assert.equal(failed.last.successful_call_at, recovered.last.successful_call_at)
+    upstreamFailed = false
     readsAvailable = false
     assert.equal((await (await createHandler()(req)).json()).history.available, false)
     isAdmin = false
@@ -1398,3 +1579,30 @@ test('login checks privileges only for admin destinations and starts portal work
  admin=false;
  await assert.rejects(submit('/admin/agreements'),{path:'/login?reason=forbidden'});
 });
+
+test('PROD-73 receipt check distinguishes received applications from locally signed results', async () => {
+  const file = 'app/(public)/teckna-avtal/page.tsx'
+  const source = ts.createSourceFile(file, fs.readFileSync(resolve(root, file), 'utf8'), ts.ScriptTarget.Latest, true)
+  const page = source.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === 'TecknaPage')
+  const action = page.body.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === 'recoverApplicationReceipt')
+  const code = ts.transpileModule(action.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  let response = { kind: 'received', applicationNumber: 'TEST-000001' }
+  const check = vm.runInNewContext(code + '\nrecoverApplicationReceipt', {
+    getCurrentPortalAuth: async () => ({ id: 'verified-fixture' }),
+    checkRateLimit: async () => ({ allowed: true }),
+    normalizeText: value => value,
+    recoverWebsiteApplicationReceipt: async input => {
+      assert.deepEqual({ ...input }, { userId: 'verified-fixture', submissionAttemptId: 'attempt' })
+      return response
+    },
+    redirect: target => ({ target }),
+  })
+  const data = new FormData()
+  data.set('submission_attempt_id', 'attempt')
+  data.set('external_customer_id', 'ignored')
+  assert.deepEqual({ ...await check({}, data) }, { message: 'Vi har tagit emot din ansökan med nummer TEST-000001.' })
+  response = null
+  assert.match((await check({}, data)).message, /inte hitta ett kvitto/)
+  response = { kind: 'receipt', token: 'fixture' }
+  assert.equal((await check({}, data)).target, '/teckna-avtal/tack?result=fixture')
+})

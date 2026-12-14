@@ -1,8 +1,8 @@
-import { customerResourceResponse } from '@/lib/customerPortal/resourceRoute'
+import { customerResourceResponseForPage } from '@/lib/customerPortal/resourceRoute'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-export async function GET() {
-  return customerResourceResponse('legal-acceptances')
+export async function GET(request: Request) {
+  return customerResourceResponseForPage(request, 'legal-acceptances')
 }
