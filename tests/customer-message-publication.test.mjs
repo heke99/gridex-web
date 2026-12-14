@@ -249,3 +249,37 @@ test('message groups register withdrawal on the name/key catalog without changin
   await db.exec("update public.permissions set key='different' where name='customer_messages.withdraw'");
   await assert.rejects(db.exec(registration), /Conflicting permission definition/);
 });
+
+test('the name/key catalog receives the missing mobile and message definitions without role grants', async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const backfill = await readFile(new URL('../supabase/migrations/20261214131500_web_permission_catalog.sql', import.meta.url), 'utf8');
+  const { customerMessagePermissions } = await import('../lib/admin/customerMessageAccess.ts');
+  const { mobileConfigPermissions } = await import('../lib/admin/mobileConfigAccess.ts');
+  await db.exec(`create table public.permissions(id uuid primary key default gen_random_uuid(), name text not null unique, key text, description text);
+    create unique index permissions_key_unique_idx on public.permissions(key) where key is not null;
+    create table public.role_permissions(role_id uuid, permission_id uuid);
+    insert into public.permissions(name,key,description) values
+      ('customer_messages.withdraw','customer_messages.withdraw','Existing'),
+      ('Local alias','mobile_config.read','Local'),
+      ('customer_messages.read',null,'Legacy');
+    insert into role_permissions select gen_random_uuid(),id from permissions where name='Local alias';
+    create temporary table original_links as select * from role_permissions;
+    ${backfill}
+    ${backfill}`);
+  const result = await db.query('select coalesce(key,name) as code,description from permissions order by code');
+  assert.deepEqual(result.rows.map(row => row.code), [...customerMessagePermissions, ...mobileConfigPermissions].sort());
+  assert.equal(result.rows.find(row => row.code === 'mobile_config.read').description, 'Local');
+  assert.equal(result.rows.find(row => row.code === 'customer_messages.read').description, 'Legacy');
+  assert.deepEqual((await db.query('select * from role_permissions')).rows, (await db.query('select * from original_links')).rows);
+  assert.equal((await db.query('select name from permissions join role_permissions on id=permission_id')).rows[0].name, 'Local alias');
+  await db.exec("delete from permissions where key='mobile_config.publish'; update permissions set key='different' where name='customer_messages.publish_bulk'");
+  await assert.rejects(db.exec(backfill), /Conflicting permission definition/);
+  await db.exec('rollback');
+  assert.equal((await db.query("select * from permissions where key='mobile_config.publish'")).rows.length, 0);
+  await db.exec(`drop table permissions;
+    create table permissions(permission text primary key, description text);
+    insert into permissions values ('customer_messages.read','Legacy');
+    ${backfill}`);
+  assert.deepEqual((await db.query('select * from permissions')).rows, [{ permission: 'customer_messages.read', description: 'Legacy' }]);
+});
