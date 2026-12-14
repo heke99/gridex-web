@@ -1,4 +1,5 @@
 import { chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
+import {Plan} from './Plan'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
@@ -121,6 +122,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         </label>
         <button type="submit" className="min-h-11 rounded-lg border border-white/20 px-4">Visa konto</button>
       </form>}
+      {process.env.GRIDEX_PLAN_PILOT==='true' && <Plan key={overview.accountId} account={overview.accountId} cars={overview.vehicles}/>}
       <div className="grid gap-5 md:grid-cols-2">
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Bilar</h2>

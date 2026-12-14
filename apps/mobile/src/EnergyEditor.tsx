@@ -1,0 +1,40 @@
+import * as React from 'react'
+import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
+import {areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
+import {useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
+
+type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
+export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
+ const [vehicle,choose]=React.useState('')
+ return <View style={{gap:8}}>
+  <Text accessibilityRole="header" style={{color:props.theme.text}}>Smartladdning · Välj bil</Text>
+  <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" key={car.id} onPress={()=>choose(car.id===vehicle?'':car.id)}>
+   <Text style={{padding:14,color:car.id===vehicle?props.theme.accent:props.theme.text}}>{car.plate}</Text></Pressable>)}</ScrollView>
+  {cars.some(c=>c.id===vehicle)&&<Editor {...props} vehicle={vehicle} key={vehicle}/>}
+ </View>
+}
+function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
+ const {form:f,change,toggle,run,busy,plan,message,actions}=useEnergyPlan(React,account,vehicle,call)
+ const text={color:theme.text}
+ const button=(label:string,active:boolean,fn:()=>void)=><Pressable key={label} disabled={busy} accessibilityRole="button"
+  accessibilityState={{selected:active,disabled:busy}} onPress={fn} style={{padding:12,minHeight:44,borderRadius:8,borderWidth:1,borderColor:active?theme.accent:theme.muted}}>
+  <Text style={{color:active?theme.accent:theme.text}}>{label}</Text></Pressable>
+ return <View style={{gap:10}}>
+  <Text style={text}>Förslag från nu i svensk tid. Du styr själv laddningen. Hämta schemat innan du ändrar det.</Text>
+  <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{weekdays.map((d,i)=>button(d,f.days.includes(i+1),()=>toggle(i+1)))}</View>
+  <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{(['kWh','%'] as const).map(unit=>button(unit,f.unit===unit,()=>change({unit,amount:''})))}</View>
+  <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(labels).map(([k,label])=>button(label,f.kind===k,()=>change({kind:k as Form['kind']})))}</View>
+  {f.kind==='spot'&&<View style={{flexDirection:'row',flexWrap:'wrap'}}>{areas.map(area=>button(area,f.area===area,()=>change({area})))}</View>}
+  {fields(f).map(([k,label])=><View key={k}><Text style={text}>{label}</Text>
+   <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k])} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/></View>)}
+  {actions.map(([key,label])=>button(label,false,()=>key==='clear'?Alert.alert('Rensa bilens schema?',undefined,[{text:'Avbryt'},{text:'Rensa',onPress:()=>void run(key)}]):void run(key)))}
+  <Text accessibilityLiveRegion="polite" style={text}>{busy?'Hämtar…':message}</Text>
+  {plan&&<>{summary(plan,f).map((s,i)=><Text key={i} style={text}>{s}</Text>)}
+   <Text style={text}>Beräknad energi per kvart · konstant effekt</Text>
+   <ScrollView horizontal>{plan.slots.map(s=><View key={s.from} style={{width:110,justifyContent:'flex-end'}}>
+    <View style={{backgroundColor:theme.accent,width:90,height:Math.max(1,320*s.kwh/Number(f.kw))}}/>
+    <Text style={text}>{local(s.from)}{'\n'}{num(s.kwh)} kWh{'\n'}{s.ore===null?'—':num(s.ore)} öre/kWh{'\n'}{s.cost===null?s.kwh?'—':'0':num(s.cost)} kr</Text>
+   </View>)}</ScrollView></>}
+ </View>
+}

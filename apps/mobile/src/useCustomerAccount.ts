@@ -797,7 +797,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setBindingProblem(null);
     return body;
   }, [client, clear, clearDetails, signOut, authCall]);
-  const readPrivateCharging = useCallback(async (resource: string, query: {account?:string; cursor?:string; subscription?:string}, signal: AbortSignal):
+  const readPrivateCharging = useCallback(async (resource: string, query: {account?:string; cursor?:string; subscription?:string}, signal: AbortSignal, plan?:object):
     Promise<{data:unknown} | {error:ChargingReadError; invalidCursor?:true}> => {
     const account = verifiedAccount.current;
     const epoch = generation.current;
@@ -810,7 +810,8 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     if (query.account) url.searchParams.set('account', query.account);
     if (query.subscription) url.searchParams.set('subscription', query.subscription);
     const response = await abortable(fetchMobileCustomer(url.href, {
-      headers: { Authorization: `Bearer ${session.access_token}` }, cache: 'no-store', signal,
+      ...(plan ? {method:'POST',body:JSON.stringify(plan)} : {}),
+      headers: { Authorization: `Bearer ${session.access_token}`, ...(plan ? {'Content-Type':'application/json'} : {}) }, cache: 'no-store', signal,
     }), signal);
     if (!current()) throw new Error('Cancelled');
     if (response.status === 401) {
@@ -836,6 +837,11 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     return {data:body?.data?.charging};
   },[clear,readSession,signOut]);
 
+  const planEnergy = useCallback(async (input:object,signal:AbortSignal)=>{
+    const result=await readPrivateCharging('charging/plan',{},signal,input);
+    if('error' in result)throw Error('Plan unavailable');
+    return result.data;
+  },[readPrivateCharging]);
   const readCharging = useCallback<ChargingRead>(async (query, signal) => {
     const result = await readPrivateCharging('charging/overview', query, signal);
     if ('data' in result) return {data:parseChargingOverview(result.data, query.account)};
@@ -906,5 +912,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

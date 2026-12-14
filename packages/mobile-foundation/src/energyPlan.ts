@@ -1,0 +1,68 @@
+export type PlanCall = (input:object,signal:AbortSignal)=>Promise<unknown>
+export type Car={id:string;plate:string}
+export type Form={
+  days:number[]; departure:string; kw:string; amount:string; unit:'%'|'kWh';
+  capacity:string; efficiency:string; soc:string; once:string; area:string;
+  kind:'spot'|'monthly'|'fixed'|'portfolio'|'unknown'; ore:string
+}
+export const initial:Form={days:[1,2,3,4,5],departure:'07:00',kw:'',amount:'',unit:'kWh',capacity:'',
+  efficiency:'90',soc:'',once:'',area:'SE3',kind:'unknown',ore:''}
+export const labels={spot:'Spotreferens',monthly:'Månadspris',fixed:'Fastpris',portfolio:'Portfölj',unknown:'Utan pris'}
+export const weekdays=['Mån','Tis','Ons','Tor','Fre','Lör','Sön']
+export const areas=['SE1','SE2','SE3','SE4']
+export const local=(t:number)=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',weekday:'short',hour:'2-digit',minute:'2-digit',timeZoneName:'short'}).format(t)
+export const num=(n:number)=>n.toLocaleString('sv-SE',{maximumFractionDigits:2})
+export function fields(f:Form):[keyof Form,string][]{
+ const list:[keyof Form,string][]=[['departure','Avresa (TT:MM)'],['kw','Tillgänglig effekt (kW)'],['amount','Mål ('+f.unit+')']]
+ if(f.unit==='%')list.push(['capacity','Användbar kapacitet (kWh)'],['efficiency','Verkningsgrad (%)'],['soc','Batteri nu (%)'])
+ if(!['spot','unknown'].includes(f.kind))list.push(['ore','Eget pris inkl. moms (öre/kWh)'])
+ list.push(['once','Endast nästa avresa (TT:MM, valfritt)'])
+ return list
+}
+const time=/^([01]\d|2[0-3]):[0-5]\d$/
+function value(s:string,min:number,max:number){
+ const n=Number(s.replace(',','.'))
+ if(!/^-?\d+([.,]\d+)?$/.test(s)||!(n>=min&&n<=max))throw Error('input')
+ return n
+}
+export function body(f:Form,preview:boolean){
+ if(!time.test(f.departure)||!f.days.length||(preview&&f.once&&!time.test(f.once)))throw Error('input')
+ const goal=f.unit==='%'?{unit:f.unit,amount:value(f.amount,0.01,100),capacity:value(f.capacity,0.01,2000),
+  efficiency:value(f.efficiency,50,100)/100}:{unit:f.unit,amount:value(f.amount,0.01,2000)}
+ const tariff=f.kind==='spot'?{kind:f.kind,area:f.area}:f.kind==='unknown'?{kind:f.kind}:{kind:f.kind,ore:value(f.ore,-10000,10000)}
+ return {schedule:{days:f.days,departure:f.departure,kw:value(f.kw,0.01,1000),goal,tariff},
+  ...(preview&&f.once?{once:f.once}:{}),...(preview&&f.unit==='%'?{soc:value(f.soc,0,100)}:{})}
+}
+type Slot={from:number;to:number;ore:number|null;kwh:number;cost:number|null}
+export type Preview={ready:number|null;deadline:number;earliest:number;missing:number;delivered:number;cost:number|null;projected:number|null;slots:Slot[]}
+export function decode(data:unknown,account:string,vehicle:string,preview:boolean){
+ if(!data||typeof data!=='object')throw Error()
+ const x=data as Record<string,unknown>
+ if(x.account!==account||x.vehicle!==vehicle)throw Error()
+ if(x.conflict===true)throw Error('version')
+ if(preview){
+  const p=data as Preview
+  const optional=(n:number|null)=>n===null||Number.isFinite(n)
+  if(x.execution!=='not_dispatched'||![p.deadline,p.earliest,p.missing,p.delivered].every(Number.isFinite)||
+    ![p.ready,p.projected,p.cost].every(optional)||!Array.isArray(p.slots)||p.slots.length>700||
+    !p.slots.every(s=>[s.from,s.to,s.kwh].every(Number.isFinite)&&s.to>s.from&&s.kwh>=0&&optional(s.cost)&&optional(s.ore)))throw Error()
+  return {plan:p}
+ }
+ if(!Number.isSafeInteger(x.version)||(x.version as number)<0)throw Error()
+ const r=x.rule as ReturnType<typeof body>['schedule']|null
+ const form:Form=r?{...initial,departure:r.departure,days:r.days,kw:String(r.kw),unit:r.goal.unit,amount:String(r.goal.amount),
+  capacity:String(r.goal.capacity??''),efficiency:String(Math.round((r.goal.efficiency??.9)*10000)/100),kind:r.tariff.kind,
+  area:r.tariff.area??'SE3',ore:String(r.tariff.ore??'')}:initial
+ if(r){
+  if(!Array.isArray(r.days)||!r.days.every(d=>Number.isInteger(d)&&d>=1&&d<=7)||!Object.prototype.hasOwnProperty.call(labels,form.kind)||
+    !areas.includes(form.area)||!['%','kWh'].includes(form.unit))throw Error()
+  body(form,false)
+ }
+ return {form,version:x.version as number}
+}
+export function summary(plan:Preview,form:Form){
+ return [plan.ready===null?'Målet hinns inte med. Tidigast klar '+local(plan.earliest):'Beräknas klar '+local(plan.ready),
+ 'Avresa '+local(plan.deadline)+' · '+num(plan.delivered)+' kWh'+(plan.projected===null?'':' · cirka '+num(plan.projected)+' %'),
+ plan.missing>0?'Saknas '+num(plan.missing)+' kWh vid avresa':'',
+ plan.cost===null?'Kostnad saknas. Planen räknar från nu.':num(plan.cost)+' kr · '+(form.kind==='spot'?'spot exkl. moms, påslag och nät':'eget pris inkl. moms')].filter(Boolean)
+}

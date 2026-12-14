@@ -24,7 +24,7 @@ export const chargingLinkCookie = '__Secure-gridex-charging-attempt'
 const isChargingId = isChargingOverviewId
 export const isLinkCode = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
 
-type Operation = 'link.begin' | 'link.finish' | 'link.revoke' | 'charging.read'
+type Operation = 'link.begin' | 'link.finish' | 'link.revoke' | 'charging.read' | 'energy.plan'
 
 export class ChargingServiceError extends Error {
   readonly status: number

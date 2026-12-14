@@ -156,7 +156,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
           : chargingLinkAccount === a.account
             ? <ChargingDetailPanel key={`${a.account}:${chargingLinkSequence}`} target={chargingTarget} theme={t} read={a.readChargingDetail} back={dismissChargingTarget} />
             : <ActivityIndicator accessibilityLabel="Verifierar kundkontot" color={t.accent} />
-      ) : <ChargingPanel key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
+      ) : <ChargingPanel planEnergy={a.planEnergy} key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
         readVehicles={a.readChargingVehicles} readFleetCosts={a.readChargingFleetCosts} readFleetVehicleCosts={a.readChargingFleetVehicleCosts}
         readFleetUnassignedCosts={a.readChargingFleetUnassignedCosts}
         readHomeSettlements={a.readChargingHomeSettlements}

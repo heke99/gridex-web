@@ -1,3 +1,5 @@
+import {EnergyEditor} from './EnergyEditor';
+import type {PlanCall} from '../../../packages/mobile-foundation/src/energyPlan';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
@@ -65,9 +67,9 @@ function HomeSettlementPanel({account,subscription,theme,read,back}: {
   </View>;
 }
 
-export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
+export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
   readHomeSettlements,openSession,openOrder}: {
-  theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
+  planEnergy?:PlanCall; theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
   readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead; readFleetVehicleCosts:ChargingFleetVehicleCostsRead;
   readFleetUnassignedCosts:ChargingFleetUnassignedCostsRead;
   readHomeSettlements:ChargingHomeSettlementsRead;
@@ -160,6 +162,8 @@ export function ChargingPanel({theme,read,readOrders,readVehicles,readFleetCosts
         <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
       </Pressable>)}
     </View>}
+    {process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true' && planEnergy && overview.vehicles.length>0 &&
+      <EnergyEditor key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
       hasMore={overview.vehiclesHasMore} read={readVehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>
