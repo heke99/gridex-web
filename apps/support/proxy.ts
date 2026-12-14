@@ -3,6 +3,8 @@ import { createServerClient } from "@supabase/ssr";
 import {
   readSupportAuthConfig,
   SUPPORT_AUTH_COOKIE_NAME,
+  PARTNER_AUTH_COOKIE_NAME,
+  isPartnerCookie,
 } from "./lib/auth-config";
 
 /** Refresh only this portal's host-only cookie; pages/actions verify Auth and API RBAC. */
@@ -16,11 +18,13 @@ export async function proxy(request: NextRequest) {
   } catch {
     return response;
   }
-  const own = (name: string) =>
+  const partner = request.nextUrl.pathname === "/partner" ||
+    (request.nextUrl.pathname === "/auth/invitation" && request.nextUrl.searchParams.get("flow") === "qr");
+  const own = partner ? isPartnerCookie : (name: string) =>
     /^gridex-support-auth(?:\.\d+|-code-verifier(?:\.\d+)?)?$/.test(name);
   const auth = createServerClient(settings.url, settings.anonKey, {
     cookieOptions: {
-      name: SUPPORT_AUTH_COOKIE_NAME,
+      name: partner ? PARTNER_AUTH_COOKIE_NAME : SUPPORT_AUTH_COOKIE_NAME,
       path: "/",
       httpOnly: true,
       secure: settings.cookieSecure,

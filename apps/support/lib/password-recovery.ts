@@ -45,17 +45,26 @@ export async function acceptSupportPasswordRecovery(
   data: FormData,
   deps: RecoveryDependencies,
 ): Promise<FormState> {
+  if (!await establishEmailSession(data, deps, "recovery")) return invalid;
+  deps.redirect("/login/update-password");
+}
+
+export async function establishEmailSession(
+  data: FormData,
+  deps: Pick<RecoveryDependencies, "authClient">,
+  purpose: "recovery" | "partner",
+): Promise<string | null> {
   const value = data.get("code");
   const access = data.get("access_token"), refresh = data.get("refresh_token");
   const validCredential = (v: FormDataEntryValue | null): v is string =>
     typeof v === "string" && v.length > 0 && v.length <= 16_384 && !/\s/.test(v);
   const fragment = access !== null || refresh !== null;
   const code = typeof value === "string" ? value : "";
-  if ((value !== null && typeof value !== "string")
+  if ((!fragment && purpose === "partner") || (value !== null && typeof value !== "string")
     || (fragment ? !!code || !validCredential(access) || !validCredential(refresh) : !validCredential(value)))
-    return invalid;
+    return null;
   let client: { auth: RecoveryAuth } | undefined;
-  let verified = false;
+  let verified: string | null = null;
   try {
     client = await deps.authClient();
     if (fragment && typeof access === "string" && typeof refresh === "string") {
@@ -69,7 +78,7 @@ export async function acceptSupportPasswordRecovery(
         if (!rotated.error && rotated.data.session && verifiedSubject(rotated.data.user) === subject
           && verifiedSubject(rotated.data.session.user) === subject) {
           const current = await client.auth.getUser();
-          verified = !current.error && verifiedSubject(current.data.user) === subject;
+          if (!current.error && verifiedSubject(current.data.user) === subject) verified = subject;
         }
       }
     } else {
@@ -80,7 +89,7 @@ export async function acceptSupportPasswordRecovery(
         && "redirectType" in exchanged.data && exchanged.data.redirectType === "PASSWORD_RECOVERY"
         && verifiedSubject(exchanged.data.session.user) === subject) {
         const current = await client.auth.getUser();
-        verified = !current.error && verifiedSubject(current.data.user) === subject;
+        if (!current.error && verifiedSubject(current.data.user) === subject) verified = subject;
       }
     }
   } catch {
@@ -90,7 +99,7 @@ export async function acceptSupportPasswordRecovery(
     if (client) {
       try { await client.auth.signOut({ scope: "local" }); } catch { /* Remain denied. */ }
     }
-    return invalid;
+    return null;
   }
-  deps.redirect("/login/update-password");
+  return verified;
 }

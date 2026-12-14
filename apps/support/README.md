@@ -116,6 +116,33 @@ This view is read-only; status changes require a separate authoritative write
 permission interface. Existing authenticated legacy local tickets are not
 shown or migrated by this correction.
 
+## QR-koder och partnerinloggningar
+
+### För administratörer i Support123
+
+1. Öppna **QR-koder** och fyll i bolagsnamnet som kunden ska se. Ange även **Person eller plats** om en säljare, butik eller avdelning behöver en egen kod. Det fältet visas bara internt.
+2. Välj **Skapa QR-kod**. Samma kombination av bolagsnamn och intern beteckning öppnar den befintliga koden, även om den är pausad. Skilj bolag med samma namn åt med en unik intern beteckning. Kontrollera alltid mottagare och vald kod före delning.
+3. Ladda ner PNG, skriv ut affischen eller kopiera länken. När kunden ber om kontakt sparas namn, valt kontaktsätt och vilken kod kunden använde i **Kontaktförfrågningar**. Klicka på antalet för att se förfrågningarna för en viss kod.
+4. Använd **Pausa koden** för att stänga formuläret. **Aktivera igen** fungerar även för tidigare utskrivna exemplar.
+
+Antalet avser sparade förfrågningar. Det räknar varken skanningar eller unika personer. En vidarebefordrad länk tillskrivs samma kod. Koden kan därför inte bevisa vem som faktiskt gav kunden tipset. Kontaktuppgifterna är självrapporterade.
+
+| Person | Så ger du åtkomst | Vad personen kan göra |
+| --- | --- | --- |
+| Administratör | Ett aktivt Support123-konto med rollen `company_admin` eller `super_admin` i Gridex personalkatalog krävs. Den befintliga kontrollen av personalens ärendeåtkomst gäller också. | Hantera alla koder, ge och ta bort behörigheter samt läsa inkorgen. |
+| Medarbetare | Bjud in via **Personal**. Efter aktivering väljer du **QR-koder → Hantera personal → Ge QR-behörighet**. | Hantera alla koder. Befintliga rättigheter till inkorgen gäller. En QR-behörighet ger ingen rätt att dela ut inloggningar. |
+| Externt bolag | På vald kod väljer du **Hantera inloggningar**, fyller i mottagarens e-postadress och skickar inbjudan. Upprepa för varje kod som personen ska se. | Logga in med en mejllänk på `/partner`. Se, hämta och skriva ut tilldelade koder och se antalet per kod. Portalens svar saknar kunduppgifter och interna beteckningar. |
+
+Ett externt bolag ska aldrig bjudas in via **Personal**. Inbjudan till en kod gäller i sju dagar. Själva engångslänken kan gå ut tidigare. En ny länk kan begäras på `/partner`. Efter bekräftelse aktiveras mottagarens giltiga inbjudningar till samma verifierade konto och e-postadress. Inloggningen har en separat cookie. **Stäng av åtkomst** gäller för den valda koden vid nästa läsning. Det hindrar inte att en redan hämtad QR-bild används. Pausa vid behov även koden. **Ta bort QR-behörighet** påverkar bara medarbetarens rätt att hantera koder. Inaktivera hela personalkontot under **Personal** om personen har slutat.
+
+### Inför driftsättning
+
+- Kör `npm run test:support:referrals`, `npm run test:support:browser`, båda typkontrollerna och båda byggena. Testerna använder syntetiska konton.
+- Kör `20261214223000_web_support_referral_codes.sql` och därefter `20261214224500_web_support_referral_access.sql` i rätt Gridex Web-databas. Båda apparna behöver använda samma tenant. OPS har inga nya tabeller eller API-krav.
+- Kontrollera att tenantens Auth tillåter `https://support123.gridex.se/auth/invitation?flow=qr` och att mallarna för inbjudan och engångslänk behåller den adressen. Använd ett godkänt testkonto för att kontrollera leverans med ett nytt respektive befintligt konto.
+- Publicera Gridex Web med `/kontakt/[code]` före Support123. QR-bilder och mejllänkar använder de fasta publika värdnamnen, även i förhandsversioner. Använd bara testdata i tester och dela inga testkoder.
+- Kontrollera med två separata testbolag att den hämtade bilden öppnar rätt formulär på mobil, att en inskickad förfrågan når rätt inkorg och att respektive partner bara ser sitt eget antal. Prova paus, avstängning och återinbjudan. Vid avbrott kan admin pausa koder och återkalla externa behörigheter innan apparna återställs. Behåll tabeller och inkomna förfrågningar.
+
 ## Tenant-owned staff invitations
 
 The existing leased OPS worker remains the single invitation-delivery owner.

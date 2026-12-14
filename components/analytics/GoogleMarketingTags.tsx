@@ -19,7 +19,7 @@ declare global {
 }
 
 const GOOGLE_ADS_PURCHASE_SEND_TO = 'AW-18268724498/tA4dCL_0hOgcEJK6modE'
-const privatePath = /^\/(?:dashboard|admin|mina-sidor|app-lank)(?:\/|$)/
+const privatePath = /^\/(?:dashboard|admin|mina-sidor|app-lank|kontakt)(?:\/|$)/
 
 function eventKey(event: string, applicationNumber?: string | null) {
   const suffix = (applicationNumber || 'verified').replace(/[^a-zA-Z0-9_-]/g, '_')

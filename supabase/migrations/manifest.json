@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-14T14:50:38.436Z",
-  "migration_count": 80,
+  "generated_at": "2026-12-14T22:49:48.118Z",
+  "migration_count": 82,
   "version_collisions": [],
   "migrations": [
     {
@@ -403,6 +403,16 @@
       "file": "20261214150000_web_spot_log_compat.sql",
       "version": "20261214150000",
       "sha256": "418047dab06d9788e30e6ef3b36b4245117a9b9eec53603167cdb5b86964d812"
+    },
+    {
+      "file": "20261214223000_web_support_referral_codes.sql",
+      "version": "20261214223000",
+      "sha256": "66df160a2557e59ffa765a2f8811f83985e93043dfb04f624b325eb91790797e"
+    },
+    {
+      "file": "20261214224500_web_support_referral_access.sql",
+      "version": "20261214224500",
+      "sha256": "9cc0cb2ea8e931289f3b635a88fdde416cfbc5403cd50ec1b19b7cf06f3b716f"
     }
   ]
 }

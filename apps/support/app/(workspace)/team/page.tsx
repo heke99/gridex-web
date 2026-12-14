@@ -38,7 +38,8 @@ export default async function Team({
         <div>
           <p className="eyebrow">Administration</p>
           <h1>Personal och roller</h1>
-          <p className="muted">Gridex egna personalkonton och behörigheter.</p>
+          <p className="muted">Gridex egna personalkonton och behörigheter.{" "}
+            <Link href="/qr-koder/personal" prefetch={false}>Hantera QR-behörigheter</Link></p>
         </div>
       </div>
       <section className="panel">

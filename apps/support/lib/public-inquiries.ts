@@ -28,6 +28,7 @@ export type PublicInquiry = {
   status: PublicInquiryStatus;
   createdAt: string;
   updatedAt: string;
+  referral?: { id: string; company: string; person: string | null };
   contact: { name: string | null; email: string | null; phone: string | null };
 };
 type InquiryRow = {
@@ -96,7 +97,13 @@ function visibleRow(value: unknown): PublicInquiry {
     typeof row.metadata[field] === "string"
       ? String(row.metadata[field]).slice(0, maximum)
       : null;
+  const referralId = incoming("referral_id", 36);
+  const company = incoming("referral_company", 120);
+  const referral = row.category === "referral_callback" && referralId && STAFF_SUBJECT_UUID.test(referralId) && company
+    ? { id: referralId, company, person: incoming("referral_person", 100) || null }
+    : null;
   return {
+    ...(referral ? { referral } : {}),
     id: row.id,
     subject: row.subject,
     description: row.description,
@@ -116,13 +123,14 @@ export function createPublicInquiryReader(dependencies: {
   service: () => SupabaseClient;
 }) {
   return {
-    list: async (input: { page?: number; status?: string } = {}) => {
+    list: async (input: { page?: number; status?: string; referral?: string } = {}) => {
       await dependencies.requireSession();
       const page = input.page ?? 1;
       if (
         !Number.isSafeInteger(page) ||
         page < 1 ||
         page > 10000 ||
+        (input.referral && (typeof input.referral !== "string" || !STAFF_SUBJECT_UUID.test(input.referral))) ||
         (input.status &&
           !PUBLIC_INQUIRY_STATUSES.some((value) => value === input.status))
       )
@@ -133,6 +141,7 @@ export function createPublicInquiryReader(dependencies: {
         .select(COLUMNS, { count: "exact" })
         .is("user_id", null)
         .eq("metadata->>source", PUBLIC_INQUIRY_SOURCE);
+      if (input.referral) query = query.eq("metadata->>referral_id", input.referral);
       if (input.status) query = query.eq("status", input.status);
       const { data, count, error } = await query
         .order("created_at", { ascending: false })
@@ -164,14 +173,13 @@ export function createPublicInquiryReader(dependencies: {
     },
   };
 }
+export function createInquiryService() {
+  return createClient(SUPPORT_AUTH_URL, readPublicInquiryServiceKey(), {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
+
 export const publicInquiries = createPublicInquiryReader({
   requireSession: requireSupportSession,
-  service: () =>
-    createClient(SUPPORT_AUTH_URL, readPublicInquiryServiceKey(), {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-    }),
+  service: createInquiryService,
 });

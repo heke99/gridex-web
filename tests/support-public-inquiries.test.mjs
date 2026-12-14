@@ -50,7 +50,7 @@ function service(rows = [], fail = false) {
         rows.filter((r) =>
           filters.every(
             ([field, value]) =>
-              (field === "metadata->>source" ? r.metadata.source : r[field]) ===
+              (field.startsWith("metadata->>") ? r.metadata[field.slice("metadata->>".length)] : r[field]) ===
               value,
           ),
         );
@@ -218,6 +218,7 @@ test("invalid ids/status/page stop before queries and cannot supply arbitrary so
     { page: 10001 },
     { page: 1.5 },
     { status: "cancelled" },
+    { referral: "invalid" },
     { status: "open.or.status.closed" },
   ])
     await assert.rejects(() => reader(s).list(input), {
@@ -315,4 +316,21 @@ test("database errors and unexpected out-of-scope returned rows are redacted", a
   await assert.rejects(() => reader(s).detail(id), {
     code: "public_inquiry_unavailable",
   });
+});
+test("referral filter preserves source, unverified status and historical attribution without private metadata", async () => {
+  const referral = {
+    ...row().metadata, referral_id: id, referral_company: "Exempel AB", referral_person: "Butik A",
+  };
+  const incoming = row({ category: "referral_callback", metadata: referral });
+  const s = service([
+    incoming,
+    { ...incoming, id: other, metadata: { ...referral, referral_id: other } },
+    { ...incoming, user_id: other },
+    { ...incoming, metadata: { ...referral, source: "foreign" } },
+  ]);
+  const result = await reader(s).list({ referral: id, status: "open" });
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.items[0].referral, { id, company: "Exempel AB", person: "Butik A" });
+  assert.deepEqual((await reader(s).detail(id)).referral, result.items[0].referral);
+  assert.equal(JSON.stringify(result).includes("private"), false);
 });

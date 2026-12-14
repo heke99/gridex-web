@@ -1,6 +1,8 @@
 import 'server-only'
 
 export const SUPPORT_AUTH_COOKIE_NAME = 'gridex-support-auth' as const
+export const PARTNER_AUTH_COOKIE_NAME = 'gridex-qr-auth' as const
+export const isPartnerCookie = (name: string) => /^gridex-qr-auth(?:\.\d+|-code-verifier(?:\.\d+)?)?$/.test(name)
 export const SUPPORT_AUTH_URL = 'https://ayiuxjlfazkjmmtlvhsl.supabase.co' as const
 export type SupportAuthConfig = { url: typeof SUPPORT_AUTH_URL; anonKey: string; cookieSecure: boolean }
 
