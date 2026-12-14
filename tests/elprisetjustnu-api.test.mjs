@@ -282,6 +282,8 @@ console.log('Elprisetjustnu API tests passed')
 
     await db.exec('alter table public.integration_sync_jobs drop constraint synthetic_sync_outage')
     await db.exec(await readMigration('20261208202759_web_monthly_spot_revisions.sql'))
+    const logCompat = await readMigration('20261214150000_web_spot_log_compat.sql')
+    await db.exec(logCompat)
     const activePrice = async (month, area = 'SE1') => (await db.query(
       'select public.gridex_spot_read_active_price_v2(2026, $1, $2) as price', [month, area],
     )).rows[0].price
@@ -310,6 +312,27 @@ console.log('Elprisetjustnu API tests passed')
       has_function_privilege('service_role', 'public.gridex_spot_publish_basis_v2(integer,integer,text,uuid)', 'execute') as service_publish,
       has_table_privilege('service_role', 'public.gridex_spot_basis_revisions', 'update') as service_rewrite`)
     assert.deepEqual(grants.rows[0], { customer_publish: false, service_publish: true, service_rewrite: false })
+    // Older databases require a snapshot and have no previous period columns.
+    await db.exec(`
+      update public.gridex_spot_basis_publish_log set snapshot = '[]'::jsonb where snapshot is null;
+      alter table public.gridex_spot_basis_publish_log
+        drop column previous_year, drop column previous_month, alter column snapshot set not null;
+    `)
+    const publishAgain = () => db.query("select public.gridex_spot_publish_basis_v2(2026, 9, 'legacy', null)")
+    await assert.rejects(publishAgain(), { code: '42703' })
+    await db.exec(logCompat)
+    await save([{ ...first, avgSpotOre: 38 }])
+    await publishAgain()
+    await db.query("select public.gridex_spot_restore_basis_v2($1, 'legacy', null)", [baseline])
+    const log = await db.query(`
+      select action, previous_year, previous_month, snapshot from public.gridex_spot_basis_publish_log
+      where reason = 'legacy' order by action
+    `)
+    assert.deepEqual(log.rows.map(row => [row.action, row.previous_year, row.previous_month, row.snapshot.length, row.snapshot[0]]), [
+      ['publish', 2026, 9, 4, { price_area: 'SE1', avg_spot_ore: 38, unit: 'ore_per_kwh' }],
+      ['rollback', 2026, 9, 4, { price_area: 'SE1', avg_spot_ore: -12.5, unit: 'ore_per_kwh' }],
+    ])
+    assert.equal(Number(await activePrice(9)), -12.5)
   } finally {
     await db.close()
   }
