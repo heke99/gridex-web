@@ -1,7 +1,7 @@
 'use client'
 import * as React from 'react'
 import {fieldError,series,chart,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
-import {useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
+import {batteryFields,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
 import {requestPlan} from './plan-action'
 
 export function Plan({account,cars}:{account:string;cars:Car[]}){
@@ -65,4 +65,17 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
   <tbody>{p.slots.map(s=><tr key={s.from}><td className="text-left">{local(s.from)} – {local(s.to)}</td><td>{num(s.kwh)}</td><td>{s.ore===null?'—':num(s.ore)}</td><td>{s.cost===null?s.kwh?'—':'0':num(s.cost)}</td></tr>)}</tbody></table></div>
  </section>}
  </>
+}
+
+export function Battery({account}:{account:string}){
+ const {values,change,message,calculate}=useBatteryPreview(React,account,requestPlan)
+ return <details className="rounded-2xl border border-white/20 p-5">
+  <summary className="cursor-pointer font-semibold">Batteri och sol · manuell prognos</summary>
+  <p className="my-3">En kvart med oförändrad last. Ingen styrning. Fasgränser ingår inte.</p>
+  <div className="grid gap-3 sm:grid-cols-2">{batteryFields.map(([key,label])=>
+   <label key={key} className="grid gap-1">{label}<input className={style} inputMode="decimal" value={values[key]??''} onChange={e=>change(key,e.target.value)}/></label>)}</div>
+  <div className="my-4 flex flex-wrap gap-3">{(['off','self'] as const).map(mode=>
+    <button className={style} type="button" key={mode} onClick={()=>void calculate(mode)}>{mode==='off'?'Beräkna avstängt läge':'Beräkna egenanvändning'}</button>)}</div>
+  <p role="status">{message}</p>
+ </details>
 }

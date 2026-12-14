@@ -1,4 +1,4 @@
-import {EnergyEditor} from './EnergyEditor';
+import {EnergyEditor,BatteryEditor} from './EnergyEditor';
 import type {PlanCall} from '../../../packages/mobile-foundation/src/energyPlan';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
@@ -162,6 +162,8 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
         <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
       </Pressable>)}
     </View>}
+    {process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true' && planEnergy &&
+      <BatteryEditor key={'battery'+overview.accountId} account={overview.accountId} theme={theme} call={planEnergy}/>}
     {process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true' && planEnergy && overview.vehicles.length>0 &&
       <EnergyEditor key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}

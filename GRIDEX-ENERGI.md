@@ -1,0 +1,15 @@
+# Lokal energipilot
+
+Mina sidor använder requestPlan och appen POST /api/mobile/customer/charging/plan. Båda använder planFor och signerad POST med energy.plan. Verifiera konto, aktiv länk och produkt i Laddning per anrop. JSON-gräns 2 048 byte. V1 är oförändrad för äldre klienter. Nya klienter skickar apiVersion 2 till Web som tar bort versionsfältet före signering.
+
+| Mål i Laddning | Innehåll och svar |
+|---|---|
+| /v1/gridex/charging/plan | account och vehicle. load, save med version och schedule, clear med version eller preview med schedule och eventuell soc och once. Konflikt ger conflict, aldrig automatisk omskrivning. V1-skrivning ogiltigförklarar tidigare undantag. |
+| /v1/gridex/charging/plan/v2 | load och preview med samma fält samt exception med version och change. Skicka {departure:"08:00"}, {skip:true} eller null för återställning. load ger även deadline och exception. Engångstiden avser nästa schemadatum. Ett manuellt once gäller bara prognosen. |
+| /v1/gridex/charging/battery/v2 | battery med account utan vehicle. capacity, stored och reserve i kWh, inputLimit, outputLimit, inverterLimit, solar och load i kW, chargeEfficiency och dischargeEfficiency som andelar, mode self eller off. Returnerar lagrad energi efter en kvart, reservePercent, belowReserve, kw, gridKw och not_dispatched. |
+
+Laddning avvisar felaktig indata med 400, nekad åtkomst med 403, avstängd funktion med 404 och saknad koppling med 409. Web visar generiskt fel vid otillgänglig tjänst. Ingen klient lagrar leverantörsnycklar.
+
+Kör ordinarie migreringar i Laddning före de valfria filerna gridex-customer-schedules.sql och sedan gridex-schedule-exceptions.sql. gridex-battery-preview.sql är separat. Aktivera bara i isolerad miljö. GRIDEX_CHARGING_LINK_ENABLED i Web och verifierad länk krävs. GRIDEX_PLAN_PILOT och GRIDEX_PLAN_EXCEPTIONS respektive GRIDEX_BATTERY_PREVIEW sätts till true i båda tjänsterna för respektive prov. Mobil kräver aktiverad laddflik, tillåten installation, GRIDEX_MOBILE_CHARGING_ENABLED och GRIDEX_MOBILE_CHARGING_BUILDS samt aktuella EXPO_PUBLIC_GRIDEX_PLAN_PILOT och EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW. Alla nya flaggor är av som standard. Stäng först Web-flaggorna, därefter motsvarande flaggor i Laddning. Behåll tabeller, versioner och val.
+
+Privata batteriprov kräver separat tidsbunden rätt. Företag behåller energy_optimization med external_api. Laddkontot måste fortfarande vara kopplat och ha laddprodukt. Elkund utan laddprodukt har ingen ny rätt. Inga kundbundna avtalspriser, enhetsorder eller nya köp ingår. Se [separat underlag](OPS-UNDERLAG-SMARTLADDNING.md).

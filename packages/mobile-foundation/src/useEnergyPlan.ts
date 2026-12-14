@@ -2,7 +2,13 @@ import {body,decode,initial,local,type Form,type Preview,type PlanCall} from './
 
 type Action='preview'|'load'|'clear'|'save'|'move'|'skip'|'restore'|'keep'
 type State={form:Form;version:number;extended:boolean;exception:boolean;deadline:number|null}
-export function useEnergyPlan(react:Pick<typeof import('react'),'useState'|'useRef'>&{useEffect:(effect:()=>()=>void,deps:readonly unknown[])=>void},account:string,vehicle:string,call:PlanCall){
+// The exported foundation resolves no React package of its own.
+type Hooks={
+ useState<T>(initial:T):[T,(next:T|((previous:T)=>T))=>void]
+ useRef<T>(initial:T):{current:T}
+ useEffect(effect:()=>()=>void,deps:readonly unknown[]):void
+}
+export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:PlanCall){
  const {useState,useEffect,useRef}=react
  const [form,setForm]=useState(initial)
  const [server,setServer]=useState<State|null>(null)
@@ -32,7 +38,7 @@ export function useEnergyPlan(react:Pick<typeof import('react'),'useState'|'useR
    pending.current=controller
    setBusy(true);setMessage('');setPlan(null)
    setValidate(action==='preview'||action==='save'||action==='move')
-   const read=async(input:object,preview=false)=>decode(await call({account,vehicle,...input},controller.signal),account,vehicle,preview)
+   const read=async(input:object,preview=false)=>decode(await call({account,vehicle,apiVersion:2,...input},controller.signal),account,vehicle,preview)
    try{
      if(action==='move'&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.once))throw Error('input')
      const input={action:editing?'exception':action,
@@ -83,4 +89,46 @@ export function useEnergyPlan(react:Pick<typeof import('react'),'useState'|'useR
  const comparison=conflict&&server?(stored?'Serverns version '+server.version+' · '+server.form.days.join(', ')+' · '+server.form.departure+' · '+server.form.amount+' '+server.form.unit+' · '+server.form.kw+' kW · '+server.form.kind+' '+server.form.ore:'Serverns schema är rensat.'):''
  const status=server?.deadline?'Nästa avresa '+local(server.deadline)+(server.exception?' · engångsändring':''):''
  return {form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+}
+
+export const batteryFields=[
+ ['capacity','Användbar kapacitet (kWh)'],['stored','Lagrat nu (kWh)'],['reserve','Reserv (kWh)'],
+ ['inputLimit','Laddgräns (kW)'],['outputLimit','Urladdningsgräns (kW)'],['inverterLimit','Växelriktarens gräns (kW)'],
+ ['chargeEfficiency','Laddverkningsgrad (%)'],['dischargeEfficiency','Urladdningsverkningsgrad (%)'],
+ ['load','Huslast utan batteri (kW)'],['solar','Solproduktion (kW)']
+] as const
+export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],account:string,call:PlanCall){
+ const [values,set]=react.useState<Record<string,string>>({})
+ const [message,show]=react.useState('')
+ const pending=react.useRef<AbortController|null>(null)
+ react.useEffect(()=>()=>pending.current?.abort(),[account])
+ function change(k:string,v:string){
+   pending.current?.abort()
+   show('')
+   set(old=>({...old,[k]:v}))
+ }
+ async function calculate(mode:'self'|'off'){
+   pending.current?.abort()
+   const c=new AbortController()
+   pending.current=c
+   const payload:Record<string,number>={}
+   for(const [k,label] of batteryFields){
+     const n=Number(values[k]?.replace(',','.'))
+     const efficiency=k.endsWith('Efficiency')
+     if(!/^\d+([.,]\d+)?$/.test(values[k]??'')||n>100000||(k==='capacity'&&!n)||efficiency&&(!n||n>100)){
+       show('Kontrollera '+label);return
+     }
+     payload[k]=efficiency?n/100:n
+   }
+   if(Math.max(payload.stored,payload.reserve)>payload.capacity){show('Reserv och lagrad energi får inte överstiga kapaciteten.');return}
+   show('Beräknar…')
+   try{
+     const r=await call({account,apiVersion:2,action:'battery',mode,...payload},c.signal) as Record<string,unknown>
+     if(c.signal.aborted)return
+     if(r.account!==account||r.execution!=='not_dispatched'||![r.kw,r.gridKw,r.stored,r.reservePercent].every(Number.isFinite))throw Error()
+     const fmt=(n:unknown)=>Number(n).toLocaleString('sv-SE',{maximumFractionDigits:2})
+     show((r.belowReserve?'Under reserv. Urladdning spärrad. ':'')+'Efter 15 minuter '+fmt(r.stored)+' kWh · reserv '+fmt(r.reservePercent)+' % · batteri '+fmt(r.kw)+' kW (+ laddning) · nät '+fmt(r.gridKw)+' kW (+ import).')
+   }catch{if(!c.signal.aborted)show('Batteriförslaget är inte tillgängligt för kontot.')}
+ }
+ return {values,message,change,calculate}
 }

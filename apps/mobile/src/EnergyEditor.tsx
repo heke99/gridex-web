@@ -1,7 +1,7 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
 import {fieldError,series,chart,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
-import {useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import {batteryFields,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
@@ -47,5 +47,25 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
     </View>
     <Text style={text}>{local(s.from)} – {local(s.to)}{'\n'}{num(s.kwh)} kWh{'\n'}{s.ore===null?'—':num(s.ore)} öre/kWh{'\n'}{s.cost===null?s.kwh?'—':'0':num(s.cost)} kr</Text>
    </View>)}</ScrollView></>}
+ </View>
+}
+
+export function BatteryEditor({account,theme,call}:Props){
+ const {values,change,message,calculate}=useBatteryPreview(React,account,call)
+ const [open,toggle]=React.useState(false)
+ const text={color:theme.text}
+ return <View style={{gap:8}}>
+  <Pressable accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>toggle(!open)}>
+    <Text style={{color:theme.accent,padding:14}}>Batteri och sol · manuell prognos</Text>
+  </Pressable>
+  {open&&<>
+   <Text style={text}>En kvart med oförändrad last. Ingen styrning. Fasgränser ingår inte.</Text>
+   {batteryFields.map(([key,label])=><View key={key}><Text style={text}>{label}</Text>
+    <TextInput accessibilityLabel={label} keyboardType="decimal-pad" value={values[key]??''} onChangeText={v=>change(key,v)}
+      style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/></View>)}
+   {(['off','self'] as const).map(mode=><Pressable accessibilityRole="button" key={mode} onPress={()=>void calculate(mode)}>
+    <Text style={{color:theme.accent,padding:14}}>{mode==='off'?'Beräkna avstängt läge':'Beräkna egenanvändning'}</Text></Pressable>)}
+   <Text accessibilityLiveRegion="polite" style={text}>{message}</Text>
+  </>}
  </View>
 }
