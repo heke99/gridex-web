@@ -23,7 +23,7 @@ export function EnergyEditor({cars,nextOnly,family,...props}:Props&{family?:bool
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ const {planningSites,unavailableSite,location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
  const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
  const [quarter,setQuarter]=React.useState<number|null>(null)
@@ -41,6 +41,9 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
    <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k]??'')} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/>{validate&&<Text style={text}>{fieldError(f,k)}</Text>}</View>)
  return <View style={{gap:10}}>
   <Text style={text}>Förslag från nu i svensk tid. Du styr själv laddningen. Hämta schemat innan du ändrar det.</Text>
+  {planningSites&&<View><Text style={text}>Plats för veckoschemat</Text>
+   {unavailableSite&&<Text accessibilityRole="alert" style={text}>Den sparade kopplingen är inte längre tillgänglig. Hämta på nytt eller välj en annan plats.</Text>}
+   {planningSites.map(s=>button(s.label,s.selected,s.choose))}</View>}
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{weekdays.map((d,i)=>button(d,f.days.includes(i+1),()=>toggle(i+1)))}</View>
   <View style={{flexDirection:'row',gap:4}}>{button('Vardagar',false,()=>change({days:[1,2,3,4,5]}))}{button('Helg',false,()=>change({days:[6,7]}))}</View>
   {!f.days.length&&<Text style={text}>Välj minst en veckodag.</Text>}

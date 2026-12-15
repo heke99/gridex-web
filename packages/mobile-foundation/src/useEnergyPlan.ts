@@ -5,6 +5,16 @@ type Kind=keyof typeof noticeLabels
 type Notices={revision:number;choices:Record<Kind,boolean>;event?:{kind:Kind;at:number}}
 const kinds=Object.keys(noticeLabels) as Kind[]
 type Action='notices'|'preview'|'load'|'clear'|'save'|'move'|'skip'|'restore'|'keep'
+type PlanningSite=HistorySource&{maxKw:number;revision:string}
+function siteSelection(raw:unknown){
+ const {sites,siteId,siteUnavailable}=raw as {sites?:PlanningSite[];siteId?:string|null;siteUnavailable?:boolean}
+ if(sites===undefined&&siteId===undefined&&siteUnavailable===undefined)return null
+ if(!Array.isArray(sites)||typeof siteUnavailable!=='boolean'||(!sites.length&&!siteUnavailable)||
+   sites.some(s=>!s||!/^[a-f0-9]{64}$/.test(s.revision)||!Number.isFinite(s.maxKw)||s.maxKw<=0||s.maxKw>1000)||
+   (siteId!==null&&(siteUnavailable||!sites.some(s=>s.id===siteId))))throw Error()
+ if(sites.length)historySources({account:'',vehicle:'',historySources:sites},'','')
+ return {sites,siteId:siteId??'',siteUnavailable}
+}
 type State={form:Form;groups:boolean;nextExtra:boolean;version:number;extended:boolean;exception:boolean;deadline:number|null}
 // The exported foundation resolves no React package of its own.
 type Hooks={
@@ -27,6 +37,8 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const [server,setServer]=useState<State|null>(null)
  const [conflict,setConflict]=useState(false)
  const [notices,setNotices]=useState<Notices|null>(null)
+ const [places,setPlaces]=useState<ReturnType<typeof siteSelection>>(null)
+ const [siteId,selectSite]=useState('')
  const [locations,setLocations]=useState<HistorySource[]>([])
  const [location,setLocation]=useState<HistorySource|undefined>(undefined)
  const [periodReport,setReport]=useState<ReturnType<typeof closedPeriodSummary>>(null)
@@ -51,7 +63,8 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  }
  const toggle=(day:number)=>change({days:form.days.includes(day)?form.days.filter(d=>d!==day):[...form.days,day]})
  const stored=server&&server.form!==initial
- const clean=stored&&JSON.stringify({...form,soc:'',once:''})===JSON.stringify(server.form)
+ const selectedPlace=places?.sites.find(s=>s.id===siteId)
+ const clean=stored&&(!places||!!selectedPlace&&places.siteId===siteId)&&JSON.stringify({...form,soc:'',once:''})===JSON.stringify(server.form)
  async function historyPage(history?:HistorySelection,source=location){
    if(pending.current||(history?!periodReport:!source))return
    setReport(null)
@@ -93,10 +106,12 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
    const read=async(input:object,preview=false)=>decode(await call({account,vehicle,apiVersion:2,...input},controller.signal),account,vehicle,preview)
    try{
      if(action==='move'&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.once))throw Error('input')
+     if(places&&(action==='save'||action==='preview')&&(!selectedPlace||Number(form.kw.replace(',','.'))>selectedPlace.maxKw))throw Error('site')
      const grouped=server?.groups&&(action==='preview'||action==='save')
      if(!server?.groups&&form.extraDays&&(action==='preview'||action==='save'))throw Error('input')
      const input={action:editing?'exception':grouped&&action==='save'?'rules':action,
        ...(grouped?groupOptions(form):{}),
+       ...(grouped&&selectedPlace?{siteId:selectedPlace.id,siteRevision:selectedPlace.revision}:{}),
        ...(editing?{change:action==='restore'?null:action==='skip'?{skip:true}:{departure:form.once}}:{}),
        ...(action==='preview'||action==='save'?body(form,action==='preview'):{}),
        ...(writing||updating?{version:server?.version}:{}),
@@ -106,6 +121,8 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
      if(controller.signal.aborted)return
      if(result.plan)setPlan(result.plan)
      else if(result.form){
+       const selection=action==='clear'&&places?{...places,siteId:'',siteUnavailable:false}:siteSelection(raw)
+       if((writing||updating)&&action!=='clear'&&places&&selection?.siteId!==siteId)throw Error()
        if(grouped&&action==='save'&&(!result.groups||JSON.stringify(groupOptions(result.form))!==JSON.stringify(groupOptions(form))))throw Error()
        if(writing&&(result.version!==Number(server?.version)+1||(action==='clear')!==(result.form===initial)))throw Error()
        if(action==='load'||updating){
@@ -130,6 +147,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
          setLocations(historySources(raw,account,vehicle))
          setReport(closedPeriodSummary(raw,account,vehicle))
        }
+       setPlaces(selection);selectSite(selection?.siteId??'')
        setServer({...result,groups:result.groups||action==='clear'&&!!server?.groups,extended:result.extended||!!server?.extended})
        setConflict(false)
        setForm({...result.form,soc:action==='save'?form.soc:''})
@@ -145,11 +163,13 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
        try{
          const latest=await read({action:'load'})
          if(!controller.signal.aborted&&latest.form){
+           if(places){setMessage('Konflikt. Hämta schemat igen och kontrollera platsen.');return}
            setServer(latest)
            setMessage('Konflikt. Hämta serverns schema eller behåll dina värden för fortsatt redigering.')
          }
        }catch{/* Keep writes locked until a successful read. */}
-     }else setMessage(e instanceof Error&&e.message==='input'?'Kontrollera tider, veckodagar och värden.':
+     }else setMessage(e instanceof Error&&e.message==='site'?'Välj plats och kontrollera högsta tillåtna effekt.':
+       e instanceof Error&&e.message==='input'?'Kontrollera tider, veckodagar och värden.':
        e instanceof Error&&e.message==='soc'?'Ange aktuell batterinivå eller välj kWh.':'Planeringen är inte tillgänglig för kontot just nu.')
    }finally{
      if(!controller.signal.aborted)setBusy(false)
@@ -181,7 +201,9 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const removeGroup=()=>change({extraDays:undefined,extraDeparture:undefined,extraAmount:undefined,extraEnabled:undefined})
  const toggleExtra=(day:number)=>change({extraDays:extraDays?.includes(day)?extraDays.filter(d=>d!==day):[...extraDays??[],day]})
  const groupError=extraDays&&(!extraDays.length||extraDays.some(d=>form.days.includes(d)))?'Välj minst en dag i andra gruppen. En dag får bara finnas i en grupp.':''
- return {locations,location,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+ const planningSites=places?.sites.map(s=>({id:s.id,label:s.label+' · högst '+s.maxKw+' kW',selected:siteId===s.id,
+   choose:()=>{if(!pending.current){selectSite(s.id);setPlan(null);setMessage('')}}}))
+ return {planningSites,unavailableSite:places?.siteUnavailable,locations,location,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
 }
 
 export const batteryFields=[

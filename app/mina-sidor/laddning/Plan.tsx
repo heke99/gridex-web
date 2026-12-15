@@ -25,7 +25,7 @@ export function Plan({account,cars,nextOnly,family}:{family?:boolean;account:str
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
 function Editor({account,vehicle}:{account:string;vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const {planningSites,unavailableSite,location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
  const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
  const [quarter,setQuarter]=React.useState<number|null>(null)
  const measured=periodReport?.graph(measuredMetric)
@@ -39,6 +39,10 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
     <input className={style} type={k==='departure'||k==='extraDeparture'||k==='once'?'time':'text'} value={String(f[k]??'')} onChange={e=>change({[k]:e.target.value})}/>{validate&&<span role="alert">{fieldError(f,k)}</span>}</label>)
  return <>
  <fieldset disabled={busy} className="mt-4 grid gap-4">
+  {planningSites&&<fieldset className="grid gap-2"><legend>Plats för veckoschemat</legend>
+   {unavailableSite&&<p role="alert">Den sparade kopplingen är inte längre tillgänglig. Hämta på nytt eller välj en annan plats.</p>}
+   {planningSites.map(s=><button type="button" className={style+' aria-pressed:border-teal-300'} key={s.id}
+     aria-pressed={s.selected} onClick={s.choose}>{s.label}</button>)}</fieldset>}
   <div className="flex flex-wrap gap-2">{weekdays.map((day,i)=>
    <button type="button" className={style+' aria-pressed:border-teal-300 aria-pressed:text-teal-300'} key={day} aria-pressed={f.days.includes(i+1)} onClick={()=>toggle(i+1)}>{day}</button>)}</div>
   <div className="flex gap-2"><button type="button" className={style} onClick={()=>change({days:[1,2,3,4,5]})}>Vardagar</button>
