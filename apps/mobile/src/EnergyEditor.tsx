@@ -18,6 +18,10 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
  const {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
+ const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
+ const [quarter,setQuarter]=React.useState<number|null>(null)
+ const measured=periodReport?.graph(measuredMetric)
+ const selectedQuarter=measured?.points.findIndex(pt=>pt.key===quarter)??-1
  const [period,setPeriod]=React.useState<Period>('all')
  const [selected,setSelected]=React.useState('')
  const [focus,setFocus]=React.useState<number|null>(null)
@@ -58,8 +62,20 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
   {preferences.length>0&&<><Text style={text}>Lokala testaviseringar för denna schemaversion</Text>
    {preferences.map(item=>button(item.label,item.active,item.toggle))}
    <Text style={text}>{noticeMessage}</Text></>}
-  {periodReport&&<><Text accessibilityRole="header" style={text}>{periodReport.title}</Text>
-    <Text style={text}>{periodReport.total}</Text>{periodReport.rows.map((row,i)=><Text key={i} style={text}>{row}</Text>)}</>}
+  {periodReport&&measured&&<><Text accessibilityRole="header" style={text}>{periodReport.title}</Text>
+   <Text style={text}>{periodReport.total}</Text>
+   <Text style={text}>Syntetiska boxvärden och provpriser inklusive moms och påslag. Grått anger en lucka.</Text>
+   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(series).map(([key,label])=>button('Uppmätt · '+label,measuredMetric===key,()=>setMeasuredMetric(key as Metric)))}</View>
+   <ScrollView horizontal>{measured.points.map((pt,i)=><Pressable key={pt.key} accessibilityRole="button" accessibilityLabel={periodReport.rows[i]}
+    accessibilityState={{selected:quarter===pt.key}} onPress={()=>setQuarter(pt.key)} style={{width:110}}>
+    <View style={{height:102}}>
+     <View style={{position:'absolute',height:1,width:110,bottom:measured.baseline,backgroundColor:theme.muted}}/>
+     <View style={{position:'absolute',bottom:pt.missing?0:pt.bottom,height:pt.missing?100:pt.height,width:90,backgroundColor:pt.missing?theme.muted:pt.negative?'#fbbf24':theme.accent}}/>
+    </View>
+    <Text style={text}>{pt.label}</Text>
+   </Pressable>)}</ScrollView>
+   <Text accessibilityLiveRegion="polite" style={text}>{selectedQuarter<0?'Välj en uppmätt kvart.':periodReport.rows[selectedQuarter]}</Text>
+   {periodReport.rows.map((row,i)=><Text key={i} style={text}>{row}</Text>)}</>}
   {plan&&graph&&<>{summary(plan,f).map((s,i)=><Text key={i} style={text}>{s}</Text>)}
    <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(periods).map(([k,label])=>button(label,period===k,()=>{setPeriod(k as Period);setSelected('');setFocus(null)}))}</View>
    {period!=='all'&&<ScrollView horizontal>{graph.keys.map(k=>button(k,k===graph.active,()=>{setSelected(k);setFocus(null)}))}</ScrollView>}

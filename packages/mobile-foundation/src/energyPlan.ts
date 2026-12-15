@@ -116,13 +116,16 @@ export const series={kwh:'Energi (kWh)',ore:'Pris (öre/kWh)',cost:'Kostnad (kr)
 export type Metric=keyof typeof series
 export function chart(plan:Preview,metric:Metric){
  const values=plan.slots.map(s=>metric==='cost'&&s.kwh===0?0:s[metric])
+ return barSeries(plan.slots,values)
+}
+function barSeries(slots:{from:number}[],values:(number|null)[]){
  const low=Math.min(0,...values.map(v=>v??0))
  const high=Math.max(0,...values.map(v=>v??0))
  const range=high-low||1
  const baseline=100*(-low/range)
  return {baseline,points:values.map((v,i)=>({
-   key:plan.slots[i].from,
-   label:local(plan.slots[i].from)+' · '+(v===null?'Saknas':num(v)),
+   key:slots[i].from,
+   label:local(slots[i].from)+' · '+(v===null?'Saknas':num(v)),
    missing:v===null,
    height:100*Math.abs((v??0)/range),
    bottom:baseline+100*(Math.min(0,v??0)/range),
@@ -195,6 +198,7 @@ export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
    !Array.isArray(p.intervals)||!p.intervals.length||p.intervals.length>100||
    p.to!==p.from+p.intervals.length*900000||!Number.isSafeInteger(p.measuredWh)||p.measuredWh<0)return null
  const rows:string[]=[]
+ const cells:string[][]=[]
  let incomplete=false
  for(const r of p.intervals){
    if(!r||r.from!==p.from+rows.length*900000||typeof r.priceStatus!=='string'||!Object.hasOwn(priceLabels,r.priceStatus)||
@@ -204,11 +208,16 @@ export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
    const gap=r.measuredWh===null||r.ore===null
    if(gap?r.measuredEnergyCost!==null:!Number.isFinite(r.measuredEnergyCost))return null
    incomplete ||= gap
-   rows.push([local(r.from),r.measuredWh===null?'Mätvärde saknas':r.measuredWh+' Wh',
+   const columns=[local(r.from)+' – '+local(r.from+900000),r.measuredWh===null?'Mätvärde saknas':r.measuredWh+' Wh',
      priceLabels[r.priceStatus]+(r.ore===null?'':' '+num(r.ore)+' öre/kWh'),
-     r.measuredEnergyCost===null?'Kostnad saknas':num(r.measuredEnergyCost)+' kr'].join(' · '))
+     r.measuredEnergyCost===null?'Kostnad saknas':num(r.measuredEnergyCost)+' kr',
+     r.measuredWh===null?'Okänd mätkvalitet':'Validerat boxvärde · '+(r.measuredWh/1000).toLocaleString('sv-SE')+' kWh']
+   rows.push(columns.join(' · '))
+   cells.push(columns)
  }
  if(incomplete?p.measuredEnergyCost!==null:!Number.isFinite(p.measuredEnergyCost))return null
- return {title:'Syntetiskt prov · avslutad period '+local(p.from)+' – '+local(p.to),
-   total:'Uppmätt i provet '+num(p.measuredWh/1000)+' kWh · '+(p.measuredEnergyCost===null?'Ofullständigt underlag':num(p.measuredEnergyCost)+' kr')+' · ingen debitering',rows}
+ const graph=(metric:Metric)=>barSeries(p.intervals,p.intervals.map(r=>
+   metric==='ore'?r.ore:metric==='cost'?r.measuredEnergyCost:r.measuredWh===null?null:r.measuredWh/1000))
+ return {cells,graph,title:'Syntetiskt prov · avslutad period '+local(p.from)+' – '+local(p.to),
+   total:'Uppmätt i provet '+(p.measuredWh/1000).toLocaleString('sv-SE')+' kWh · '+(p.measuredEnergyCost===null?'Ofullständigt underlag':num(p.measuredEnergyCost)+' kr')+' · ingen debitering',rows}
 }

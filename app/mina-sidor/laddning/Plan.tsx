@@ -20,6 +20,10 @@ const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2
 function Editor({account,vehicle}:{account:string;vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
  const {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
+ const [quarter,setQuarter]=React.useState<number|null>(null)
+ const measured=periodReport?.graph(measuredMetric)
+ const selectedQuarter=measured?.points.findIndex(pt=>pt.key===quarter)??-1
  const [period,setPeriod]=React.useState<Period>('all')
  const [selected,setSelected]=React.useState('')
  const [focus,setFocus]=React.useState<number|null>(null)
@@ -68,8 +72,34 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
   {preferences.map(item=><label key={item.label} className="block p-2"><input type="checkbox" checked={item.active} onChange={item.toggle}/> {item.label}</label>)}
   <p>{noticeMessage}</p>
  </fieldset>}
- {periodReport&&<section><h3>{periodReport.title}</h3><p>{periodReport.total}</p>
-   <details><summary>Visa mätvärden och priser</summary>{periodReport.rows.map((row,i)=><p key={i}>{row}</p>)}</details></section>}
+ {periodReport&&measured&&<section className="grid gap-3">
+  <h3 className="font-semibold">{periodReport.title}</h3>
+  <p>{periodReport.total}</p>
+  <label>Uppmätt per kvart <select className={style} value={measuredMetric} onChange={e=>setMeasuredMetric(e.target.value as Metric)}>
+   {Object.entries(series).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+  </select></label>
+  <p>Syntetiska boxvärden och provpriser inklusive moms och påslag. Grått anger en lucka.</p>
+  <div className="overflow-x-auto">
+   <div className="relative flex h-32 gap-1" style={{minWidth:measured.points.length*112}}>
+    <div className="absolute inset-x-0 border-t border-white/50" style={{bottom:measured.baseline+'%'}}/>
+    {measured.points.map((pt,i)=><button key={pt.key} type="button" aria-label={periodReport.rows[i]} aria-pressed={quarter===pt.key}
+      onClick={()=>setQuarter(pt.key)} className="relative min-w-11 flex-1 aria-pressed:outline" title={pt.label}>
+      <span data-sign={pt.missing?'unknown':pt.negative?'negative':'positive'} className={'absolute inset-x-0 '+(pt.missing?'bg-white/10':pt.negative?'bg-amber-400':'bg-teal-300')}
+       style={{height:(pt.missing?100:pt.height)+'%',bottom:(pt.missing?0:pt.bottom)+'%'}}/>
+    </button>)}
+   </div>
+   <div className="flex gap-1 text-center text-sm" style={{minWidth:measured.points.length*112}}>
+    {measured.points.map(pt=><div className="flex-1" key={pt.key}>{pt.label}</div>)}
+   </div>
+  </div>
+  <p role="status">{selectedQuarter<0?'Välj en uppmätt kvart.':periodReport.rows[selectedQuarter]}</p>
+  <details><summary>Visa mätvärden och priser</summary>
+   <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+    <thead><tr>{['Intervall','Energi','Pris','Kostnad','Mätkvalitet'].map(column=><th key={column} scope="col" className="p-2">{column}</th>)}</tr></thead>
+    <tbody>{periodReport.cells.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} className="p-2">{cell}</td>)}</tr>)}</tbody>
+   </table></div>
+  </details>
+ </section>}
  {p&&graph&&<section>
   {summary(p,f).map((s,i)=><p key={i} className={i?'':'text-xl font-semibold text-teal-300'}>{s}</p>)}
   <div className="my-3 flex flex-wrap gap-2">

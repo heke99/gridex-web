@@ -100,3 +100,17 @@ test('minimum level is bounded by both targets and cannot become a V1 field',asy
  assert.equal(body(f,false).schedule.minSoc,undefined)
  for(const patch of [{minSoc:'71'},{priority:'4'},{priority:'2.1'},{minSoc:'-1'}])assert.throws(()=>groupOptions({...f,...patch}))
 })
+test('T20 measured chart retains negative rates, zero energy and gaps separately',async()=>{
+ const {closedPeriodSummary}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const rows=[[0,0,0],[2000,-50,-1],[null,20,null],[1000,null,null]].map(([measuredWh,ore,measuredEnergyCost],i)=>({
+  from:i*900000,measuredWh,measurementQuality:measuredWh===null?'missing':'validated',
+  ore,priceStatus:ore===null?'missing':'corrected',measuredEnergyCost}))
+ const period=closedPeriodSummary({closedPeriod:{account:'a',vehicle:'v',synthetic:true,invoiceAmount:null,intervals:rows,
+   measuredWh:3000,measuredEnergyCost:null,from:0,to:3600000}},'a','v')
+ assert.equal(period.graph('kwh').points[0].missing,false)
+ assert.equal(period.graph('ore').points[1].negative,true)
+ assert.equal(period.graph('cost').points[1].negative,true)
+ assert.equal(period.graph('kwh').points[2].missing,true)
+ assert.equal(period.graph('ore').points[3].missing,true)
+ assert.match(period.rows[1],/Korrigerat.*Validerat boxvärde/)
+})
