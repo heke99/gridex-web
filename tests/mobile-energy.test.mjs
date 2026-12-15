@@ -39,3 +39,31 @@ test('T02 T03 late load is ignored, conflicts keep draft and network failure can
  assert.doesNotMatch(text(),/sparades/);assert.match(text(),/inte tillgänglig/)
  await act(async()=>view.unmount())
 })
+test('T03 T16 independent advice discards other sites on reload and rejects a late response',async()=>{
+ const {IndependentBatteryEditor}=await import('../apps/mobile/src/EnergyEditor.tsx')
+ const first={account:crypto.randomUUID(),label:'Villa'}
+ const second={account:crypto.randomUUID(),label:'Stuga'}
+ const requests=[]
+ const call=async(input,signal)=>{
+   assert.deepEqual(input,{apiVersion:2,action:'batterySites'})
+   return new Promise(resolve=>requests.push({signal,resolve}))
+ }
+ let view
+ await act(async()=>{view=Renderer.create(React.createElement(IndependentBatteryEditor,{theme:gridexBrand.theme,call}))})
+ const tap=label=>act(async()=>view.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')===label).props.onPress())
+ const text=()=>JSON.stringify(view.toJSON())
+ const fetchSites='Hämta batteriplatser utan laddabonnemang'
+ await tap(fetchSites)
+ await tap(fetchSites)
+ assert.equal(requests[0].signal.aborted,true)
+ await act(async()=>requests[1].resolve({sites:[second]}))
+ await act(async()=>requests[0].resolve({sites:[first]}))
+ assert.doesNotMatch(text(),/Villa/)
+ await tap('Stuga')
+ assert.match(text(),/Batteri och sol/)
+ await tap(fetchSites)
+ assert.doesNotMatch(text(),/Stuga|Batteri och sol/)
+ await act(async()=>requests[2].resolve({sites:[]}))
+ assert.match(text(),/Ingen plats/)
+ await act(async()=>view.unmount())
+})

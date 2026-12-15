@@ -152,7 +152,32 @@ export const batteryFields=[
  ['chargeEfficiency','Laddverkningsgrad (%)'],['dischargeEfficiency','Urladdningsverkningsgrad (%)'],
  ['load','Huslast utan batteri (kW)'],['solar','Solproduktion (kW)']
 ] as const
-export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],account:string,call:PlanCall){
+type BatterySite={account:string;label:string}
+export function useBatterySites(react:Hooks,call:PlanCall){
+ const [sites,setSites]=react.useState<BatterySite[]>([])
+ const [selected,select]=react.useState('')
+ const [status,show]=react.useState('')
+ const pending=react.useRef<AbortController|null>(null)
+ react.useEffect(()=>()=>pending.current?.abort(),[call])
+ async function load(){
+   pending.current?.abort()
+   const c=new AbortController()
+   pending.current=c
+   setSites([]);select('');show('Hämtar platser…')
+   try{
+     const r=await call({apiVersion:2,action:'batterySites'},c.signal) as {sites:BatterySite[]}
+     if(c.signal.aborted)return
+     if(!Array.isArray(r.sites)||r.sites.length>50||!r.sites.every(s=>s&&typeof s.account==='string'&&
+       /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(s.account)&&
+       typeof s.label==='string'&&s.label.trim().length&&s.label.length<=80)||
+       new Set(r.sites.map(s=>s.account)).size!==r.sites.length)throw Error()
+     setSites(r.sites)
+     show(r.sites.length?'Välj plats för en manuell prognos.':'Ingen plats med aktiv batteribehörighet.')
+   }catch{if(!c.signal.aborted)show('Batteriplatserna kunde inte hämtas.')}
+ }
+ return {sites,selected,select,status,load}
+}
+export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],account:string,call:PlanCall,independent=false){
  const [values,set]=react.useState<Record<string,string>>({})
  const [message,show]=react.useState('')
  const pending=react.useRef<AbortController|null>(null)
@@ -178,7 +203,7 @@ export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],acco
    if(Math.max(payload.stored,payload.reserve)>payload.capacity){show('Reserv och lagrad energi får inte överstiga kapaciteten.');return}
    show('Beräknar…')
    try{
-     const r=await call({account,apiVersion:2,action:'battery',mode,...payload},c.signal) as Record<string,unknown>
+     const r=await call({account,apiVersion:2,action:independent?'siteBattery':'battery',mode,...payload},c.signal) as Record<string,unknown>
      if(c.signal.aborted)return
      if(r.account!==account||r.execution!=='not_dispatched'||![r.kw,r.gridKw,r.stored,r.reservePercent].every(Number.isFinite))throw Error()
      const fmt=(n:unknown)=>Number(n).toLocaleString('sv-SE',{maximumFractionDigits:2})

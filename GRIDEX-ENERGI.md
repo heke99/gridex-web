@@ -31,3 +31,9 @@ Efter gridex-schedule-publication.sql tillkommer valfri gridex-schedule-notices.
 Efter Laddnings valfria gridex-schedule-groups.sql och GRIDEX_PLAN_GROUPS=true i test annonserar V2 load fältet extra. Då visas en andra daggrupp med separat avresa, mål och aktivering. Måltyp, pris och effekt delas. V2 rules sparar båda grupperna i en version. V2 preview visar nästa aktiva grupp. Bara nästa gång i manuell förhandsvisning använder första gruppens mål. Prioritet 1–3 lagras för planering. En valfri lägsta nivå vid procentmål bedöms av serverjobbet med färsk validerad nivå. En manuell prognos ger ingen kapacitetstilldelning mellan bilar.
 
 Stäng GRIDEX_PLAN_GROUPS i Laddning vid återgång och behåll kolumnen. Gamla klienter ser bara den första gruppen och en V1-skrivning ersätter hela mallen. Avgränsa redigering till kompatibla installationer för test med flera grupper. Inga nya Web-flaggor.
+
+## Fristående batteriplatser
+
+Efter den valfria migreringen gridex-independent-battery.sql och testtilldelning i Laddning används GRIDEX_INDEPENDENT_BATTERY=true i båda tjänsterna och EXPO_PUBLIC_GRIDEX_INDEPENDENT_BATTERY=true i testappen. Flaggorna är av som standard. Befintlig tjänstetransport, inloggning och godkänd mobilinstallation krävs. Kontolänk, laddprodukt och bil behövs inte. Kunden hämtar platser från Laddning i Mina sidor eller appens laddflik. Välj en plats uttryckligen. Ett nytt platsval nollställer formuläret. Resultatet är en manuell kvart utan fysisk åtgärd.
+
+Webs requestPlan och mobilens POST /api/mobile/customer/charging/plan använder apiVersion 2 med batterySites eller siteBattery via POST /v1/gridex/charging/battery-sites/v2. account är en separat platsreferens från listan. HTTP 400 och 404 för energy.plan förmedlas nu med generiska felkoder. Stäng Webs flagga först vid återgång, därefter Laddnings. Ta bort mobilflaggan i nästa bygge. Produktionsrätt och kundtilldelning kräver produktbeslut.

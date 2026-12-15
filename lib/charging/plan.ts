@@ -6,6 +6,10 @@ export async function planFor(subject:string,input:unknown,signal?:AbortSignal){
  const {apiVersion,...payload}=input as Record<string,unknown>
  const action=payload.action
  if(apiVersion!==undefined&&apiVersion!==2)throw new ChargingServiceError(400,'invalid_plan')
+ if(action==='batterySites'||action==='siteBattery'){
+   if(apiVersion!==2||process.env.GRIDEX_INDEPENDENT_BATTERY!=='true')throw new ChargingServiceError(404,'charging_item_not_found')
+   return callChargingService(subject,'energy.plan','/v1/gridex/charging/battery-sites/v2',payload,signal)
+ }
  if(apiVersion===2&&action==='battery'&&process.env.GRIDEX_BATTERY_PREVIEW==='true')
    return callChargingService(subject,'energy.plan','/v1/gridex/charging/battery/v2',payload,signal)
  if(process.env.GRIDEX_PLAN_PILOT!=='true'||action==='battery')throw new ChargingServiceError(404,'charging_item_not_found')

@@ -95,6 +95,8 @@ export async function callChargingService(subject: string, op: Operation, target
     status = response.status
     const upstreamId = response.headers.get('x-request-id')
     if (upstreamId && traceIdentifier.test(upstreamId)) chargingRequestId = upstreamId
+    if (op === 'energy.plan' && response.status === 400) throw new ChargingServiceError(400, 'invalid_plan')
+    if (op === 'energy.plan' && response.status === 404) throw new ChargingServiceError(404, 'charging_item_not_found')
     if (response.status === 403) throw new ChargingServiceError(403, 'charging_access_denied')
     if (response.status === 400 && ([chargingOrdersPath,chargingVehiclesPath,chargingInvoicesPath].some(path => target.startsWith(path + '?')) ||
       (target.startsWith(chargingFleetCostsPath + '/') && /\/(vehicle-totals|unassigned)\?/.test(target)))) {

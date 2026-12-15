@@ -1,5 +1,5 @@
 import { chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
-import {Plan,Battery} from './Plan'
+import {Plan,Battery,IndependentBattery} from './Plan'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
@@ -236,6 +236,7 @@ export default async function ChargingPage({searchParams}: {searchParams:Promise
       <h1 className="mb-6 text-4xl font-semibold">Laddning</h1>
       {query.feedback === 'invalid' && <p className="mb-4" role="status">Kopplingen kunde inte verifieras. Starta ett nytt försök.</p>}
       {query.feedback === 'unavailable' && <p className="mb-4" role="status">Kopplingen kan inte hanteras just nu. Försök igen om en stund.</p>}
+      {process.env.GRIDEX_INDEPENDENT_BATTERY==='true'&&chargingLinkEnabled()&&!query.account&&<IndependentBattery/>}
       <ChargingContent searchParams={query} />
     </div>
   )

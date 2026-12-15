@@ -1,7 +1,7 @@
 'use client'
 import * as React from 'react'
 import {fieldError,series,forecastView,type Period,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
-import {batteryFields,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
+import {batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
 import {requestPlan} from './plan-action'
 
 export function Plan({account,cars}:{account:string;cars:Car[]}){
@@ -100,8 +100,20 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
  </>
 }
 
-export function Battery({account}:{account:string}){
- const {values,change,message,calculate}=useBatteryPreview(React,account,requestPlan)
+export function IndependentBattery(){
+ const {sites,selected,select,status,load}=useBatterySites(React,requestPlan)
+ return <section className="mb-6 grid gap-3">
+  <button className={style} type="button" onClick={()=>void load()}>Hämta batteriplatser utan laddabonnemang</button>
+  <p role="status">{status}</p>
+  {sites.length>0&&<label>Plats för batteri <select className={style} value={selected} onChange={e=>select(e.target.value)}>
+   <option value="">Välj plats</option>
+   {sites.map(s=><option value={s.account} key={s.account}>{s.label}</option>)}
+  </select></label>}
+  {selected&&<Battery key={selected} account={selected} independent/>}
+ </section>
+}
+export function Battery({account,independent=false}:{account:string;independent?:boolean}){
+ const {values,change,message,calculate}=useBatteryPreview(React,account,requestPlan,independent)
  return <details className="rounded-2xl border border-white/20 p-5">
   <summary className="cursor-pointer font-semibold">Batteri och sol · manuell prognos</summary>
   <p className="my-3">En kvart med oförändrad last. Ingen styrning. Fasgränser ingår inte.</p>

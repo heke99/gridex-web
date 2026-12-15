@@ -1,7 +1,7 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
 import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
-import {batteryFields,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import {batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
@@ -77,8 +77,18 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  </View>
 }
 
-export function BatteryEditor({account,theme,call}:Props){
- const {values,change,message,calculate}=useBatteryPreview(React,account,call)
+export function IndependentBatteryEditor({theme,call}:Omit<Props,'account'>){
+ const {sites,selected,select,status,load}=useBatterySites(React,call)
+ return <View style={{gap:8}}>
+   <Pressable accessibilityRole="button" onPress={()=>void load()}><Text style={{color:theme.accent,padding:14}}>Hämta batteriplatser utan laddabonnemang</Text></Pressable>
+   <Text accessibilityLiveRegion="polite" style={{color:theme.text}}>{status}</Text>
+   {sites.map(s=><Pressable key={s.account} accessibilityRole="button" accessibilityState={{selected:s.account===selected}}
+     onPress={()=>select(s.account===selected?'':s.account)}><Text style={{color:theme.accent,padding:14}}>{s.label}</Text></Pressable>)}
+   {!!selected&&<BatteryEditor key={selected} account={selected} call={call} theme={theme} independent/>}
+ </View>
+}
+export function BatteryEditor({account,theme,call,independent=false}:Props&{independent?:boolean}){
+ const {values,change,message,calculate}=useBatteryPreview(React,account,call,independent)
  const [open,toggle]=React.useState(false)
  const text={color:theme.text}
  return <View style={{gap:8}}>
