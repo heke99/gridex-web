@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { loadChargingFleetCosts } from '@/lib/charging/accountLink'
 import { formatCustomerDate } from '@/packages/mobile-foundation/src/customerDate'
-import { formatChargingFleetAmount, formatChargingFleetEnergy, isChargingFleetMonth } from '@/packages/mobile-foundation/src/chargingOverview'
+import { formatChargingFleetAmount, formatChargingFleetEnergy, formatChargingFleetRate, isChargingFleetMonth } from '@/packages/mobile-foundation/src/chargingOverview'
 import { ChargingAccountList, type ChargingListSearchParams } from '../ChargingAccountList'
 
 export const dynamic = 'force-dynamic'
@@ -33,6 +33,7 @@ export default async function ChargingFleetCostsPage({ searchParams }: { searchP
                   <th scope="col" className="px-4 py-3 text-right">Antal underlag</th>
                   <th scope="col" className="px-4 py-3 text-right">Publik laddenergi</th>
                   <th scope="col" className="px-4 py-3 text-right">Publik laddkostnad exkl. moms</th>
+                  <th scope="col" className="px-4 py-3 text-right">Vägt snittpris exkl. moms</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10 border-t border-white/10">
@@ -55,6 +56,9 @@ export default async function ChargingFleetCostsPage({ searchParams }: { searchP
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
                       {formatChargingFleetAmount(period.publicCostExcludingVatMinor)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
+                      {formatChargingFleetRate(period)}
                     </td>
                   </tr>
                 ))}

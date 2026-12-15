@@ -234,6 +234,17 @@ export function formatChargingFleetAmount(minor: string) {
   return `${formatFleetQuantity(minor, 2, true)}\u00a0kr`
 }
 
+// Use the same half-away-from-zero öre/kWh rounding as vehicle totals.
+// Period totals include energy without an assigned vehicle.
+export function formatChargingFleetRate(period: Pick<ChargingFleetCostPeriod, 'publicEnergyWh' | 'publicCostExcludingVatMinor'>) {
+  const wh = BigInt(period.publicEnergyWh)
+  if (wh === BigInt(0)) return 'Vägt snittpris saknas'
+  const cost = BigInt(period.publicCostExcludingVatMinor)
+  const amount = cost < BigInt(0) ? -cost : cost
+  const rounded = (BigInt(2000) * amount + wh) / (BigInt(2) * wh)
+  return `${formatChargingFleetAmount(String(cost < BigInt(0) ? -rounded : rounded))}/kWh`
+}
+
 export function formatChargingFleetEnergy(wh: string) {
   return `${formatFleetQuantity(wh, 3, false)}\u00a0kWh`
 }

@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
-  formatChargingFleetAmount, formatChargingFleetEnergy, type ChargingFleetCosts, type ChargingFleetVehicleCosts,
+  formatChargingFleetAmount, formatChargingFleetEnergy, formatChargingFleetRate, type ChargingFleetCosts, type ChargingFleetVehicleCosts,
   type ChargingFleetUnassignedCosts, type ChargingVehicles,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
@@ -190,6 +190,7 @@ export function ChargingFleetCostsPanel({ account, theme, read, readVehicleCosts
       <Text style={[text, { fontWeight: '600' }]}>{period.month}</Text>
       <Text style={text}>Stängd {formatCustomerDate(period.closedAt)} · {period.documentCount} underlag</Text>
       <Text style={text}>{formatChargingFleetAmount(period.publicCostExcludingVatMinor)} exkl. moms · {formatChargingFleetEnergy(period.publicEnergyWh)}</Text>
+      <Text style={text}>{period.publicEnergyWh === '0' ? 'Vägt snittpris saknas' : `Vägt snittpris ${formatChargingFleetRate(period)} exkl. moms`}</Text>
       {period.vehicleTotalsAvailable === true && <Pressable accessibilityRole="button" style={action}
         accessibilityLabel={`Visa fordonsfördelning för ${period.month}`} onPress={() => setSelection({ account, month: period.month })}>
         <Text style={{ color: theme.accent }}>Visa fordonsfördelning</Text>

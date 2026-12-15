@@ -330,7 +330,7 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
   });
 
   await t.test('forwards a canonical fleet month and retains exact sealed amounts', async () => {
-    const { formatChargingFleetAmount, formatChargingFleetEnergy } = await import('../packages/mobile-foundation/src/chargingOverview.ts');
+    const { formatChargingFleetAmount, formatChargingFleetEnergy, formatChargingFleetRate } = await import('../packages/mobile-foundation/src/chargingOverview.ts');
     const period = {
       month:'2026-10',closedAt:createdAt,documentCount:'4',publicEnergyWh:'12009000',
       publicCostExcludingVatMinor:'-1234567890123456789012345',currency:'SEK',
@@ -347,6 +347,11 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     assert.equal((await reply(await fleetCostsRoute(mobileRequest(query+'2026-11')),200,'FleetCostsResponse')).data.charging.items[0].vehicleTotalsAvailable,true);
     assert.equal(formatChargingFleetAmount(period.publicCostExcludingVatMinor),'−12\u00a0345\u00a0678\u00a0901\u00a0234\u00a0567\u00a0890\u00a0123,45\u00a0kr');
     assert.equal(formatChargingFleetEnergy(period.publicEnergyWh),'12\u00a0009\u00a0kWh');
+    const rate = (wh,minor) => formatChargingFleetRate({publicEnergyWh:wh,publicCostExcludingVatMinor:minor});
+    assert.equal(rate('0','1'),'Vägt snittpris saknas');
+    assert.equal(rate('2000','-1'),'−0,01\u00a0kr/kWh');
+    assert.equal(rate('2000','1'),'0,01\u00a0kr/kWh');
+    assert.equal(rate('1000',period.publicCostExcludingVatMinor),formatChargingFleetAmount(period.publicCostExcludingVatMinor)+'/kWh');
     assert.equal(formatChargingFleetAmount('-1'),'−0,01\u00a0kr');
     assert.equal(formatChargingFleetEnergy('1001'),'1,001\u00a0kWh');
 
