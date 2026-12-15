@@ -1,5 +1,5 @@
 import { chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
-import {Plan,Battery,IndependentBattery} from './Plan'
+import {FamilySharing,Plan,Battery,IndependentBattery} from './Plan'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
@@ -123,7 +123,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         <button type="submit" className="min-h-11 rounded-lg border border-white/20 px-4">Visa konto</button>
       </form>}
       {process.env.GRIDEX_BATTERY_PREVIEW==='true' && (!selectedAccount?.energyAccess||selectedAccount.energyAccess==='plan') && <Battery key={'battery'+overview.accountId} account={overview.accountId}/>}
-      {process.env.GRIDEX_PLAN_PILOT==='true' && selectedAccount?.energyAccess!=='none' && <Plan nextOnly={selectedAccount?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} cars={overview.vehicles}/>}
+      {process.env.GRIDEX_PLAN_PILOT==='true' && selectedAccount?.energyAccess!=='none' && <Plan family={selectedAccount?.kind==='personal'&&process.env.GRIDEX_FAMILY_DEPARTURES==='true'} nextOnly={selectedAccount?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} cars={overview.vehicles}/>}
       <div className="grid gap-5 md:grid-cols-2">
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Bilar</h2>
@@ -236,6 +236,7 @@ export default async function ChargingPage({searchParams}: {searchParams:Promise
       <h1 className="mb-6 text-4xl font-semibold">Laddning</h1>
       {query.feedback === 'invalid' && <p className="mb-4" role="status">Kopplingen kunde inte verifieras. Starta ett nytt försök.</p>}
       {query.feedback === 'unavailable' && <p className="mb-4" role="status">Kopplingen kan inte hanteras just nu. Försök igen om en stund.</p>}
+      {process.env.GRIDEX_FAMILY_DEPARTURES==='true'&&chargingLinkEnabled()&&!query.account&&<FamilySharing/>}
       {process.env.GRIDEX_INDEPENDENT_BATTERY==='true'&&chargingLinkEnabled()&&!query.account&&<IndependentBattery/>}
       <ChargingContent searchParams={query} />
     </div>

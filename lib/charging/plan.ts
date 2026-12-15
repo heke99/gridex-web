@@ -13,6 +13,11 @@ export async function planFor(subject:string,input:unknown,signal?:AbortSignal){
  if(apiVersion===2&&action==='battery'&&process.env.GRIDEX_BATTERY_PREVIEW==='true')
    return callChargingService(subject,'energy.plan','/v1/gridex/charging/battery/v2',payload,signal)
  if(process.env.GRIDEX_PLAN_PILOT!=='true'||action==='battery')throw new ChargingServiceError(404,'charging_item_not_found')
+ if(typeof action==='string'&&action.startsWith('family')){
+   if(apiVersion!==2||process.env.GRIDEX_FAMILY_DEPARTURES!=='true'||process.env.GRIDEX_PLAN_EXCEPTIONS!=='true')
+     throw new ChargingServiceError(404,'charging_item_not_found')
+   return callChargingService(subject,'energy.plan','/v1/gridex/charging/plan/v2',payload,signal)
+ }
  const extended=apiVersion===2&&process.env.GRIDEX_PLAN_EXCEPTIONS==='true'&&['nextDeparture','load','preview','exception','notices','rules'].includes(String(action))
  if((action==='nextDeparture'||action==='exception'||action==='notices'||action==='rules')&&!extended)throw new ChargingServiceError(404,'charging_item_not_found')
  return callChargingService(subject,'energy.plan',extended?'/v1/gridex/charging/plan/v2':'/v1/gridex/charging/plan',payload,signal)

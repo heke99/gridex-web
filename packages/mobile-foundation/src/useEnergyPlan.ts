@@ -330,3 +330,66 @@ export function useDeparture(react:Hooks,account:string,vehicle:string,call:Plan
  return {read,busy,message:busy?'Hämtar avresa…':error?'Ingen delad avresa är tillgänglig.':
    result?'Nästa avresa '+local(result.deadline)+' · uppgiften gäller till '+local(result.validUntil):''}
 }
+
+type FamilyShare={id:string;until:number;deadline?:number;validUntil?:number}
+type FamilyAction='familyRequest'|'familyRead'|'familyLeave'|'familyGrant'|'familyRevoke'|'familyList'
+const familyCode=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
+export function useFamilySharing(react:Hooks,call:PlanCall,owner?:{account:string;vehicle:string}){
+ const [code,setCode]=react.useState('')
+ const [shares,setShares]=react.useState<FamilyShare[]>([])
+ const [busy,setBusy]=react.useState(false)
+ const [status,setStatus]=react.useState('')
+ const pending=react.useRef<AbortController|null>(null)
+ react.useEffect(()=>()=>pending.current?.abort(),[])
+ react.useEffect(()=>{
+   if(!shares.length)return ()=>{}
+   const expires=Math.min(...shares.map(s=>s.validUntil??s.until))
+   const timer=setTimeout(()=>{setShares([]);setStatus('Uppdatera för att se aktuell delning.')},Math.max(0,expires-Date.now()))
+   return ()=>clearTimeout(timer)
+ },[shares])
+ const run=async(action:FamilyAction,id?:string)=>{
+   if(pending.current)return
+   const c=new AbortController()
+   pending.current=c
+   setBusy(true);setShares([]);setStatus('')
+   try{
+     if(id!==undefined&&!familyCode.test(id))throw Error()
+     const r=await call({apiVersion:2,action,...owner,...(id?{id}:{})},c.signal) as {
+       account?:string;vehicle?:string;id?:string;revoked?:boolean;shares?:FamilyShare[]}
+     if(c.signal.aborted)return
+     if(r.account!==owner?.account||r.vehicle!==owner?.vehicle)throw Error()
+     if(action==='familyRequest'){
+       if(!r.id||!familyCode.test(r.id))throw Error()
+       setCode(r.id);setStatus('Ge koden till bilägaren inom 15 minuter. Tidigare oanvänd kod har upphört.')
+     }else if(action==='familyLeave'){
+       if(!r.revoked||r.id!==id)throw Error()
+       setCode('');setStatus('Delningen har avslutats.')
+     }else{
+       const now=Date.now()
+       if(!Array.isArray(r.shares)||r.shares.length>20||r.shares.some(s=>!familyCode.test(s.id)||
+         !Number.isSafeInteger(s.until)||s.until<=now||s.until>now+86460000||
+         ((s.deadline!==undefined||s.validUntil!==undefined)&&
+         (owner||!s.deadline||!s.validUntil||!Number.isSafeInteger(s.deadline)||!Number.isSafeInteger(s.validUntil)||
+         s.validUntil<=now||s.validUntil>Math.min(s.deadline,s.until,now+900000)))))throw Error()
+       if(action==='familyGrant'&&!r.shares.some(s=>s.id===id))throw Error()
+       if(action==='familyRevoke'&&r.shares.some(s=>s.id===id))throw Error()
+       setShares(r.shares);setCode('')
+       setStatus(action==='familyRevoke'?'Delningen har avslutats.':action==='familyGrant'?'Delning aktiverad.':
+         r.shares.length?'':'Ingen aktiv delning.')
+     }
+   }catch{
+     if(!c.signal.aborted)setStatus('Kunde inte bekräfta delningen. Kontrollera koden och uppdatera.')
+   }finally{
+     if(!c.signal.aborted)setBusy(false)
+     pending.current=null
+   }
+ }
+ const actions:[string,()=>Promise<void>][]=[
+   [owner?'Visa delningar':'Hämta delade avresor',()=>run(owner?'familyList':'familyRead')]]
+ if(!owner)actions.push(['Skapa mottagarkod',()=>run('familyRequest')])
+ else if(familyCode.test(code))actions.push(['Dela avresetid i 24 timmar',()=>run('familyGrant',code)])
+ const rows=shares.map(s=>({id:s.id,label:'Delning '+s.id.slice(0,8)+' · till '+local(s.until)+
+   (owner?'':s.deadline?' · Nästa avresa '+local(s.deadline):' · Väntar på ny prognos'),
+   revoke:()=>run(owner?'familyRevoke':'familyLeave',s.id)}))
+ return {code,setCode:(value:string)=>setCode(value.trim().toLowerCase()),status,busy,actions,rows}
+}

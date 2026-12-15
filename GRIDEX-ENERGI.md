@@ -65,3 +65,11 @@ I V2 för både battery och siteBattery kan phaseProfile anges vid simulering av
 Installera Laddning före Web och appen i provmiljön. Återställ klienterna först vid återgång. Utan fasuppgifter gäller tidigare totalberäkning. Saknat fassvar vid vald fasberäkning ger fel. Inga nya flaggor eller migreringar. Manuella värden ersätter inte validerade mätningar eller kontroll av fysisk installation. Ingen order skickas.
 
 För GRIDEX_SHARED_PLAN krävs även gridex-shared-revisions.sql efter gridex-schedule-publication.sql i Laddning. Vid återgång ska delad publicering stängas först.
+
+### Familjens avresetid i isolerad pilot
+
+Installera database/optional/gridex-family-departures.sql efter gridex-schedule-publication.sql i Laddning. Kontrollera readiness och aktivera GRIDEX_FAMILY_DEPARTURES enbart i test i Laddning och Web, med GRIDEX_PLAN_PILOT och GRIDEX_PLAN_EXCEPTIONS samt GRIDEX_PLAN_WORKER i Laddning. Appen kräver EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES och befintligt stöd för planering. Ingen ny roll för mottagaren.
+
+V2 på planvägen använder familyRequest, familyRead och familyLeave för mottagaren. Koden är ett slumpmässigt engångs-ID knutet till mottagarens verifierade identitet. Ny kod ersätter tidigare oanvänd kod. Privatägaren får koden direkt från mottagaren, väljer bil och godkänner med familyGrant inom 15 minuter. familyList och familyRevoke kräver ägarens konto och bil. Högst 20 aktiva delningar per bil och mottagarvyn läser högst 20. Kontrollera mottagaren personligen före godkännande. Ingen extern avisering.
+
+Delningen gäller i 24 timmar. Endast nästa avresetid efter ny prognos, delnings-ID och giltighet visas. Produktens aktuella version måste stämma. Ändrad regel tar bort kopierad avresa. Båda kan avsluta delningen. Återkallelse spärrar nästa läsning. Redan hämtad avresa kan visas fram till nästa hämtning eller prognosens utgång, högst 15 minuter. Stäng klientflaggorna och serverflaggan vid återgång. Behåll tabell och utlösare tills delningar löpt ut. Vid permanent avveckling måste ansvarig funktion fastställa gallring av förfrågningar och historik.

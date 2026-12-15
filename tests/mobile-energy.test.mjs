@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import React from '../apps/mobile/node_modules/react/index.js'
 import Renderer from '../apps/mobile/node_modules/react-test-renderer/index.js'
 import {gridexBrand} from '../apps/mobile/brands/gridex.mjs'
-import {EnergyEditor} from '../apps/mobile/src/EnergyEditor.tsx'
+import {EnergyEditor,FamilySharing} from '../apps/mobile/src/EnergyEditor.tsx'
 globalThis.IS_REACT_ACT_ENVIRONMENT=true
 const {act}=Renderer
 const rule={days:[1],departure:'07:00',kw:8,goal:{amount:4.5,unit:'kWh'},tariff:{kind:'fixed',ore:112}}
@@ -166,4 +166,34 @@ test('T14 T15 manual battery phase profile is explicit, clears results and requi
  assert.doesNotMatch(text(),/Befintlig överlast|Efter 15 minuter/)
  assert.equal(v.root.findAllByType('TextInput').length,10)
  await act(async()=>v.unmount())
+})
+
+test('T16 family view limits the recipient to departures and clears stale or revoked results',async()=>{
+ const id='a98f296c-c6ef-49e9-bfa4-f8816b335d2d'
+ const seen=[]
+ let view,invalid=false
+ const call=async input=>{
+   seen.push(input)
+   if(input.action==='familyRequest')return {id}
+   if(input.action==='familyLeave')return {id,revoked:true}
+   return {shares:[{id,until:Date.now()+3600000,deadline:Date.now()+300000,validUntil:invalid?1:Date.now()+60000}]}
+ }
+ const tap=label=>act(async()=>view.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')===label).props.onPress())
+ const text=()=>JSON.stringify(view.toJSON())
+ await act(async()=>{view=Renderer.create(React.createElement(FamilySharing,{call,theme:gridexBrand.theme}))})
+ await tap('Skapa mottagarkod')
+ assert.match(text(),new RegExp(id))
+ await tap('Hämta delade avresor')
+ assert.match(text(),/Nästa avresa/)
+ invalid=true
+ await tap('Hämta delade avresor')
+ assert.doesNotMatch(text(),/Nästa avresa/)
+ assert.match(text(),/Kunde inte bekräfta/)
+ invalid=false
+ await tap('Hämta delade avresor')
+ await tap('Avsluta delning a98f296c')
+ assert.doesNotMatch(text(),/Nästa avresa/)
+ assert.deepEqual(seen.at(-1),{action:'familyLeave',apiVersion:2,id})
+ assert.ok(seen.every(r=>!('account' in r)&&!('vehicle' in r)))
+ await act(async()=>view.unmount())
 })

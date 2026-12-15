@@ -1,11 +1,11 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
 import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
-import {useVehicleChoice,useDeparture,phaseOptions,inverterOptions,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import {useFamilySharing,useVehicleChoice,useDeparture,phaseOptions,inverterOptions,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
-export function EnergyEditor({cars,nextOnly,...props}:Props&{cars:Car[];nextOnly?:boolean}){
+export function EnergyEditor({cars,nextOnly,family,...props}:Props&{family?:boolean;cars:Car[];nextOnly?:boolean}){
  const {vehicle,choose}=useVehicleChoice(React,props.account,cars,!!nextOnly)
  if(nextOnly)return <View style={{gap:8}}>
   <Text accessibilityRole="header" style={{color:props.theme.text}}>Nästa avresa för tilldelad bil</Text>
@@ -18,6 +18,7 @@ export function EnergyEditor({cars,nextOnly,...props}:Props&{cars:Car[];nextOnly
   <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" accessibilityState={{selected:car.id===vehicle}} key={car.id} onPress={()=>choose(car.id===vehicle?'':car.id)}>
    <Text style={{padding:14,color:car.id===vehicle?props.theme.accent:props.theme.text}}>{car.plate}</Text></Pressable>)}</ScrollView>
   {cars.some(c=>c.id===vehicle)&&<Editor {...props} vehicle={vehicle} key={props.account+vehicle}/>}
+  {family&&vehicle&&<FamilySharing owner={{account:props.account,vehicle}} call={props.call} theme={props.theme} key={'family'+props.account+vehicle}/>}
  </View>
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
@@ -151,4 +152,21 @@ function Departure({theme,account,car,call}:Props&{car:Car}){
  return <View><Pressable accessibilityRole="button" disabled={busy} onPress={read} style={{minHeight:48,justifyContent:'center'}}>
   <Text style={{color:theme.accent}}>Visa nästa avresa · {car.plate}</Text></Pressable>
   <Text accessibilityLiveRegion="polite" style={{color:theme.text}}>{message}</Text></View>
+}
+
+export function FamilySharing({call,owner,theme}:Omit<Props,'account'>&{owner?:{account:string;vehicle:string}}){
+ const {code,setCode,status,busy,actions,rows}=useFamilySharing(React,call,owner)
+ const button=(label:string,run:()=>Promise<void>)=><Pressable key={label} disabled={busy} accessibilityRole="button"
+  style={{minHeight:48,justifyContent:'center'}} onPress={run}><Text style={{color:theme.accent}}>{label}</Text></Pressable>
+ return <View style={{gap:8}}>
+  <Text accessibilityRole="header" style={{color:theme.text}}>{owner?'Dela bilens avresetid':'Familj · ta emot avresetid'}</Text>
+  <Text style={{color:theme.text}}>{owner?'Kontrollera koden direkt med mottagaren. Endast nästa avresetid delas i 24 timmar.':'Ge koden direkt till bilägaren. Efter godkännande kan du se nästa avresetid i 24 timmar. Du kan inte styra bilen.'}</Text>
+  {owner?<TextInput accessibilityLabel="Mottagarkod" placeholder="Mottagarkod" autoCapitalize="none" autoCorrect={false}
+    style={{color:theme.text,borderColor:theme.text,borderWidth:1,padding:12}} value={code} editable={!busy} maxLength={36} onChangeText={setCode}/>
+    :code?<Text selectable style={{color:theme.text}}>{code}</Text>:null}
+  {actions.map(([label,run])=>button(label,run))}
+  <Text accessibilityLiveRegion="polite" style={{color:theme.text}}>{status}</Text>
+  {rows.map(row=><View key={row.id}><Text style={{color:theme.text}}>{row.label}</Text>
+   {button('Avsluta delning '+row.id.slice(0,8),row.revoke)}</View>)}
+ </View>
 }

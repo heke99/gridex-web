@@ -1,5 +1,5 @@
 import { ChargingDetailPanel } from './ChargingDetailPanel';
-import { IndependentBatteryEditor } from './EnergyEditor';
+import { FamilySharing, IndependentBatteryEditor } from './EnergyEditor';
 import { ChargingPanel } from './ChargingPanel';
 import { ConsumptionPanel } from './ConsumptionPanel';
 import React, { useEffect, useState } from 'react';
@@ -150,6 +150,8 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       {!charging && a.linkNotice && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.linkNotice}</Text>}
       {paused && <Text accessibilityRole="alert" style={{ color: t.text }}>Funktionen är tillfälligt otillgänglig i appen.</Text>}
       {consumption && !paused && <ConsumptionPanel theme={t} read={a.readConsumption} initialPreference={a.consumptionPreference} onPreferenceChange={a.setConsumptionPreference} />}
+      {charging && a.account && !chargingTarget && process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true' &&
+        <FamilySharing key={'family-'+a.account} call={a.planEnergy} theme={t}/>}
       {charging && a.account && !chargingTarget && process.env.EXPO_PUBLIC_GRIDEX_INDEPENDENT_BATTERY==='true' &&
         <IndependentBatteryEditor key={'battery-sites-'+a.account} call={a.planEnergy} theme={t}/>}
       {charging && a.account && (chargingTarget && pendingLink ? (

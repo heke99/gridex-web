@@ -1,10 +1,10 @@
 'use client'
 import * as React from 'react'
 import {fieldError,series,forecastView,type Period,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
-import {useVehicleChoice,useDeparture,phaseOptions,inverterOptions,useBatterySites,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
+import {useFamilySharing,useVehicleChoice,useDeparture,phaseOptions,inverterOptions,useBatterySites,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
 import {requestPlan} from './plan-action'
 
-export function Plan({account,cars,nextOnly}:{account:string;cars:Car[];nextOnly?:boolean}){
+export function Plan({account,cars,nextOnly,family}:{family?:boolean;account:string;cars:Car[];nextOnly?:boolean}){
  const {vehicle,choose}=useVehicleChoice(React,account,cars,!!nextOnly,true)
  if(nextOnly)return <section className="grid gap-3 rounded-xl border border-white/20 p-4">
    <h2>Nästa avresa för tilldelad bil</h2>
@@ -19,6 +19,7 @@ export function Plan({account,cars,nextOnly}:{account:string;cars:Car[];nextOnly
    <option value="">Välj bil</option>
    {cars.map(c=><option key={c.id} value={c.id}>{c.plate}</option>)}</select></label>
   {vehicle&&<Editor account={account} vehicle={vehicle} key={account+vehicle}/>}
+  {family&&vehicle&&<FamilySharing owner={{account,vehicle}} key={'family'+account+vehicle}/>}
  </details>
 }
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
@@ -186,4 +187,20 @@ function Departure({account,car}:{account:string;car:Car}){
  const {read,message,busy}=useDeparture(React,account,car.id,requestPlan)
  return <div><button className={style} type="button" disabled={busy} onClick={read}>Visa nästa avresa · {car.plate}</button>
   <p role="status">{message}</p></div>
+}
+
+export function FamilySharing({owner}:{owner?:{account:string;vehicle:string}}){
+ const {code,setCode,status,busy,actions,rows}=useFamilySharing(React,requestPlan,owner)
+ return <details className="my-4 rounded-xl border border-white/20 p-4">
+  <summary className="cursor-pointer font-semibold">{owner?'Dela bilens avresetid':'Familj · ta emot avresetid'}</summary>
+  <div className="mt-3 grid gap-3">
+   <p>{owner?'Kontrollera koden direkt med mottagaren. Endast nästa avresetid delas i 24 timmar.':'Skapa en kod och ge den direkt till bilägaren. Efter godkännande kan du se nästa avresetid i 24 timmar. Du kan inte styra bilen.'}</p>
+   {owner?<label>Mottagarkod <input className={style} value={code} disabled={busy} onChange={e=>setCode(e.target.value)} maxLength={36}/></label>
+    :code&&<code className="select-all break-all">{code}</code>}
+   {actions.map(([label,run])=><button type="button" className={style} key={label} disabled={busy} onClick={run}>{label}</button>)}
+   <p role="status">{status}</p>
+   {rows.map(row=><div key={row.id}><p>{row.label}</p>
+    <button className={style} type="button" disabled={busy} onClick={row.revoke}>Avsluta delning {row.id.slice(0,8)}</button></div>)}
+  </div>
+ </details>
 }
