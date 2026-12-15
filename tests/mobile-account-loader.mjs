@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 const moduleUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
-const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|CustomerAccess|CustomerInvoiceList|ChargingPanel|EnergyEditor|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
+const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|CustomerAccess|CustomerInvoiceList|ChargingPanel|EnergyEditor|RetailQuarter|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
 const chargingPushStubs = {
   './src/ContractActions': 'export const ContractActions = () => null;',
   './src/MarketPrices': 'export const MarketPrices = () => null;',
@@ -113,7 +113,7 @@ export async function resolve(specifier, context, next) {
 }
 
 export async function load(url,context,next){
- if(chargingPushView(url)||url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||url.endsWith('/CustomerList.tsx')||url.endsWith('/MobileUpdateNotice.tsx')||url.endsWith('/ChargingOrdersPanel.tsx')){
+ if(url.endsWith('/RetailQuarter.tsx')||chargingPushView(url)||url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||url.endsWith('/CustomerList.tsx')||url.endsWith('/MobileUpdateNotice.tsx')||url.endsWith('/ChargingOrdersPanel.tsx')){
   const {readFile}=await import('node:fs/promises');
   const ts=(await import('../apps/mobile/node_modules/typescript/lib/typescript.js')).default;
   const result=ts.transpileModule(await readFile(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.React,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});

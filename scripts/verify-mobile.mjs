@@ -1,6 +1,7 @@
 import {spawnSync,execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 const checks=[
+ ['retail-prices',['--experimental-strip-types','--experimental-loader','./tests/mobile-account-loader.mjs','--test','tests/retail-prices.test.mjs','tests/retail-ui.test.mjs']],
  ['mobile-config-revisions',['--experimental-strip-types','--experimental-loader','./tests/mobile-read-loader.mjs','--test','tests/mobile-config-revisions.test.mjs','tests/mobile-version-policy.test.mjs']],
  ['published-consumption-contract',['--experimental-strip-types','--experimental-loader','./tests/typescript-alias-loader.mjs','--test','tests/mobile-gridex-consumption-openapi.test.mjs']],
  ['customer-routes',['--experimental-strip-types','--experimental-loader','./tests/mobile-read-loader.mjs','--test','tests/mobile-detail-routes.test.mjs','tests/mobile-extras.test.mjs','tests/customer-app-links.test.mjs','tests/mobile-push-installation.test.mjs']],

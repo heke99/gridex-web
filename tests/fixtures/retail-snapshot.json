@@ -1,0 +1,109 @@
+{
+  "snapshot": "synthetic-v2-1",
+  "records": [
+    {
+      "account": "A",
+      "facility_reference": "F1",
+      "contract_reference": "K1",
+      "direction": "consumption",
+      "area": "SE3",
+      "kind": "fixed",
+      "validFrom": 1796083200000,
+      "validTo": 1796085900000,
+      "contractVersion": 3,
+      "priceRevision": 1,
+      "priceStatus": "final",
+      "priceSource": "synthetic",
+      "retrievedAt": 1796082300000,
+      "currency": "SEK",
+      "unit": "ore/kWh",
+      "vatIncluded": true,
+      "vatRate": 0.25,
+      "markup": 2000000,
+      "includedComponents": [
+        "energy",
+        "vat",
+        "markup"
+      ],
+      "microOre": 112000000
+    },
+    {
+      "account": "A",
+      "facility_reference": "F2",
+      "contract_reference": "K2",
+      "direction": "consumption",
+      "area": "SE3",
+      "kind": "quarter",
+      "validFrom": 1796083200000,
+      "validTo": 1796084100000,
+      "contractVersion": 3,
+      "priceRevision": 1,
+      "priceStatus": "final",
+      "priceSource": "synthetic",
+      "retrievedAt": 1796082300000,
+      "currency": "SEK",
+      "unit": "ore/kWh",
+      "vatIncluded": true,
+      "vatRate": 0.25,
+      "markup": 2000000,
+      "includedComponents": [
+        "energy",
+        "vat",
+        "markup"
+      ],
+      "microOre": -50000000
+    },
+    {
+      "account": "A",
+      "facility_reference": "F2",
+      "contract_reference": "K2",
+      "direction": "consumption",
+      "area": "SE3",
+      "kind": "quarter",
+      "validFrom": 1796084100000,
+      "validTo": 1796085000000,
+      "contractVersion": 3,
+      "priceRevision": 1,
+      "priceStatus": "final",
+      "priceSource": "synthetic",
+      "retrievedAt": 1796082300000,
+      "currency": "SEK",
+      "unit": "ore/kWh",
+      "vatIncluded": true,
+      "vatRate": 0.25,
+      "markup": 2000000,
+      "includedComponents": [
+        "energy",
+        "vat",
+        "markup"
+      ],
+      "microOre": 0
+    },
+    {
+      "account": "A",
+      "facility_reference": "F2",
+      "contract_reference": "K2",
+      "direction": "consumption",
+      "area": "SE3",
+      "kind": "quarter",
+      "validFrom": 1796083200000,
+      "validTo": 1796084100000,
+      "contractVersion": 3,
+      "priceRevision": 2,
+      "priceStatus": "corrected",
+      "priceSource": "synthetic",
+      "retrievedAt": 1796085900000,
+      "currency": "SEK",
+      "unit": "ore/kWh",
+      "vatIncluded": true,
+      "vatRate": 0.25,
+      "markup": 2000000,
+      "includedComponents": [
+        "energy",
+        "vat",
+        "markup"
+      ],
+      "microOre": -25000000
+    }
+  ]
+}
