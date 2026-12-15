@@ -190,8 +190,11 @@ export function forecastView(plan:Preview,period:Period,selected:string,metric:M
 const priceLabels={final:'Fastställt',corrected:'Korrigerat',preliminary:'Preliminärt',missing:'Pris saknas'}
 type MeasuredQuarter={from:number;measuredWh:number|null;measurementQuality:string;ore:number|null;
  priceStatus:keyof typeof priceLabels;measuredEnergyCost:number|null}
+export type HistorySelection={day:string}|{sessionStart:number}
+type HistoryIndex={days:string[];sessions:{from:number;to:number}[];
+ monthly:{month:string;from:number;to:number;invoiceAmount:null;measuredWh:number;gaps:number;measuredEnergyCost:number|null}[]}
 export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
- const p=(raw as {closedPeriod?:{account:string;vehicle:string;synthetic:boolean;from:number;to:number;
+ const p=(raw as {closedPeriod?:{history?:HistoryIndex;account:string;vehicle:string;synthetic:boolean;from:number;to:number;
   measuredWh:number;measuredEnergyCost:number|null;intervals:MeasuredQuarter[];invoiceAmount:null}}|null)?.closedPeriod
  if(!p||p.account!==account||p.vehicle!==vehicle||p.synthetic!==true||p.invoiceAmount!==null||
    !Number.isSafeInteger(p.from)||p.from%900000||p.from<0||p.to>Date.now()||
@@ -218,6 +221,33 @@ export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
  if(incomplete?p.measuredEnergyCost!==null:!Number.isFinite(p.measuredEnergyCost))return null
  const graph=(metric:Metric)=>barSeries(p.intervals,p.intervals.map(r=>
    metric==='ore'?r.ore:metric==='cost'?r.measuredEnergyCost:r.measuredWh===null?null:r.measuredWh/1000))
- return {cells,graph,title:'Syntetiskt prov · avslutad period '+local(p.from)+' – '+local(p.to),
+ const choices:{label:string;selection:HistorySelection}[]=[]
+ const months:string[]=[]
+ if(p.history){
+   const {days,sessions,monthly}=p.history
+   if(!Array.isArray(days)||!Array.isArray(sessions)||!Array.isArray(monthly)||days.length>33||
+     sessions.length>2980||monthly.length>3)return null
+   for(const day of days){
+     if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return null
+     choices.push({label:'Dygn '+day,selection:{day}})
+   }
+   for(const span of [...sessions,...monthly]){
+     if(!span||![span.from,span.to].every(n=>Number.isSafeInteger(n)&&n>=0&&n%900000===0&&n<=Date.now())||
+        span.from>=span.to)return null
+   }
+   for(const run of sessions){
+     if(run.to-run.from>90000000)return null
+     choices.push({label:'Laddpass '+local(run.from)+' – '+local(run.to),selection:{sessionStart:run.from}})
+   }
+   for(const m of monthly){
+     if(m.invoiceAmount!==null||m.month!==calendar.format(m.from).slice(0,7)||m.month!==calendar.format(m.to-1).slice(0,7)||
+        !Number.isSafeInteger(m.measuredWh)||m.measuredWh<0||!Number.isSafeInteger(m.gaps)||m.gaps<0||
+        (m.gaps?m.measuredEnergyCost!==null:!Number.isFinite(m.measuredEnergyCost)))return null
+     months.push('Månad '+m.month+' · '+(m.measuredWh/1000).toLocaleString('sv-SE')+' kWh, '+
+       (m.measuredEnergyCost===null?'ofullständigt underlag':num(m.measuredEnergyCost)+' kr')+
+       ' · endast '+local(m.from)+' – '+local(m.to))
+   }
+ }
+ return {choices,months,from:p.from,to:p.to,cells,graph,title:'Syntetiskt prov · avslutad period '+local(p.from)+' – '+local(p.to),
    total:'Uppmätt i provet '+(p.measuredWh/1000).toLocaleString('sv-SE')+' kWh · '+(p.measuredEnergyCost===null?'Ofullständigt underlag':num(p.measuredEnergyCost)+' kr')+' · ingen debitering',rows}
 }

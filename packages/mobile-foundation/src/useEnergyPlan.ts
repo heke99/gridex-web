@@ -1,4 +1,4 @@
-import {body,groupOptions,closedPeriodSummary,decode,publishedForecast,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
+import {body,groupOptions,closedPeriodSummary,decode,publishedForecast,initial,local,type HistorySelection,type Form,type Preview,type PlanCall} from './energyPlan'
 
 const noticeLabels={risk:'Risk att missa målet',ready:'Målet uppnått',interruption:'Avbrott'}
 type Kind=keyof typeof noticeLabels
@@ -41,6 +41,26 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const toggle=(day:number)=>change({days:form.days.includes(day)?form.days.filter(d=>d!==day):[...form.days,day]})
  const stored=server&&server.form!==initial
  const clean=stored&&JSON.stringify({...form,soc:'',once:''})===JSON.stringify(server.form)
+ async function historyPage(history:HistorySelection){
+   if(pending.current||!periodReport)return
+   const controller=new AbortController()
+   pending.current=controller
+   setBusy(true)
+   try{
+     const raw=await call({account,vehicle,apiVersion:2,action:'load',history},controller.signal)
+     if(controller.signal.aborted)return
+     const page=closedPeriodSummary(raw,account,vehicle)
+     const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit'})
+     if(!page||('day' in history?date.format(page.from)!==history.day||date.format(page.to-1)!==history.day:
+       page.from!==history.sessionStart))throw Error()
+     setReport(page)
+   }catch{
+     if(!controller.signal.aborted){setReport(null);setMessage('Mätperioden kunde inte hämtas.')}
+   }finally{
+     pending.current=null
+     if(!controller.signal.aborted)setBusy(false)
+   }
+ }
  async function run(action:Action,toggleNotice?:Kind){
    if(pending.current)return
    if(action==='keep'){setConflict(false);return}
@@ -143,7 +163,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const removeGroup=()=>change({extraDays:undefined,extraDeparture:undefined,extraAmount:undefined,extraEnabled:undefined})
  const toggleExtra=(day:number)=>change({extraDays:extraDays?.includes(day)?extraDays.filter(d=>d!==day):[...extraDays??[],day]})
  const groupError=extraDays&&(!extraDays.length||extraDays.some(d=>form.days.includes(d)))?'Välj minst en dag i andra gruppen. En dag får bara finnas i en grupp.':''
- return {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+ return {historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
 }
 
 export const batteryFields=[

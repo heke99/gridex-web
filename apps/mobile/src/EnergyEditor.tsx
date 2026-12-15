@@ -16,7 +16,7 @@ export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ const {historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
  const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
  const [quarter,setQuarter]=React.useState<number|null>(null)
@@ -64,6 +64,8 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
    <Text style={text}>{noticeMessage}</Text></>}
   {periodReport&&measured&&<><Text accessibilityRole="header" style={text}>{periodReport.title}</Text>
    <Text style={text}>{periodReport.total}</Text>
+   {periodReport.months.map(m=><Text key={m} style={text}>{m}</Text>)}
+   <ScrollView horizontal>{periodReport.choices.map(({label,selection})=>button(label,false,()=>{setQuarter(null);void historyPage(selection)}))}</ScrollView>
    <Text style={text}>Syntetiska boxvärden och provpriser inklusive moms och påslag. Grått anger en lucka.</Text>
    <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(series).map(([key,label])=>button('Uppmätt · '+label,measuredMetric===key,()=>setMeasuredMetric(key as Metric)))}</View>
    <ScrollView horizontal>{measured.points.map((pt,i)=><Pressable key={pt.key} accessibilityRole="button" accessibilityLabel={periodReport.rows[i]}

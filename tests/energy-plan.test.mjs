@@ -114,3 +114,15 @@ test('T20 measured chart retains negative rates, zero energy and gaps separately
  assert.equal(period.graph('ore').points[3].missing,true)
  assert.match(period.rows[1],/Korrigerat.*Validerat boxvärde/)
 })
+test('measured period index keeps month coverage explicit and rejects invoice or gap mismatches',async()=>{
+ const {closedPeriodSummary}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const from=Date.parse('2025-10-25T22:00Z'),to=from+900000
+ const total={from,to,measuredWh:1000,measuredEnergyCost:1,invoiceAmount:null}
+ const monthly={...total,month:'2025-10',gaps:0}
+ const page=patch=>closedPeriodSummary({closedPeriod:{...total,account:'a',vehicle:'v',synthetic:true,
+   history:{monthly:[{...monthly,...patch}],days:['2025-10-26'],sessions:[{from,to}]},
+   intervals:[{from,measuredWh:1000,measuredEnergyCost:1,measurementQuality:'validated',ore:100,priceStatus:'final'}]}},'a','v')
+ assert.match(page({}).months[0],/2025-10.*endast/)
+ assert.deepEqual(page({}).choices.map(x=>x.selection),[{day:'2025-10-26'},{sessionStart:from}])
+ for(const bad of [{invoiceAmount:1},{gaps:1},{month:'2025-11'}])assert.equal(page(bad),null)
+})

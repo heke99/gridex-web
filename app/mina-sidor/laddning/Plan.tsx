@@ -19,7 +19,7 @@ export function Plan({account,cars}:{account:string;cars:Car[]}){
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
 function Editor({account,vehicle}:{account:string;vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const {historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
  const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
  const [quarter,setQuarter]=React.useState<number|null>(null)
  const measured=periodReport?.graph(measuredMetric)
@@ -75,6 +75,9 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
  {periodReport&&measured&&<section className="grid gap-3">
   <h3 className="font-semibold">{periodReport.title}</h3>
   <p>{periodReport.total}</p>
+  {periodReport.months.map(m=><p key={m}>{m}</p>)}
+  <div className="flex flex-wrap gap-2">{periodReport.choices.map(({label,selection})=><button type="button" disabled={busy} className={style} key={label}
+    onClick={()=>{setQuarter(null);void historyPage(selection)}}>{label}</button>)}</div>
   <label>Uppmätt per kvart <select className={style} value={measuredMetric} onChange={e=>setMeasuredMetric(e.target.value as Metric)}>
    {Object.entries(series).map(([key,label])=><option key={key} value={key}>{label}</option>)}
   </select></label>
