@@ -67,3 +67,33 @@ test('T03 T16 independent advice discards other sites on reload and rejects a la
  assert.match(text(),/Ingen plats/)
  await act(async()=>view.unmount())
 })
+
+test('T03 T16 a shared departure never mounts an editor, expires and clears on account change or refusal',async()=>{
+ let view,reply,signal,done
+ const call=async(input,abort)=>{
+   assert.deepEqual(input,{account:'a',vehicle:'v',apiVersion:2,action:'nextDeparture'})
+   signal=abort
+   if(reply==='late')return new Promise(resolve=>{done=resolve})
+   return reply
+ }
+ const panel=account=>React.createElement(EnergyEditor,{account,call,nextOnly:true,theme:gridexBrand.theme,cars:[{id:'v',plate:account}]})
+ const tap=()=>act(async()=>view.root.findByType('Pressable').props.onPress())
+ const text=()=>JSON.stringify(view.toJSON())
+ await act(async()=>{view=Renderer.create(panel('a'))})
+ assert.equal(view.root.findAllByType('TextInput').length,0)
+ const good=()=>({account:'a',vehicle:'v',permissions:['energy.read'],deadline:Date.now()+120000,validUntil:Date.now()+60000})
+ reply=good();await tap();assert.match(text(),/uppgiften gäller/)
+ for(const patch of [{account:'b'},{vehicle:'x'},{permissions:['energy.plan']},{validUntil:0}]){
+   reply={...good(),...patch};await tap();assert.match(text(),/Ingen delad/);assert.doesNotMatch(text(),/uppgiften gäller/)
+ }
+ reply={...good(),validUntil:Date.now()+30};await tap()
+ await act(async()=>new Promise(resolve=>setTimeout(resolve,45)))
+ assert.doesNotMatch(text(),/uppgiften gäller/)
+ reply='late'
+ await act(async()=>{void view.root.findByType('Pressable').props.onPress()})
+ await act(async()=>view.update(panel('b')))
+ assert.equal(signal.aborted,true)
+ await act(async()=>done(good()))
+ assert.doesNotMatch(text(),/uppgiften gäller|Spara|Laddmål/)
+ await act(async()=>view.unmount())
+})

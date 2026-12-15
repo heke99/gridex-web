@@ -232,3 +232,40 @@ export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],acco
  }
  return {values,message,change,calculate}
 }
+
+export function useDeparture(react:Hooks,account:string,vehicle:string,call:PlanCall){
+ const {useEffect,useRef,useState}=react
+ const pending=useRef<AbortController|null>(null)
+ const [busy,setBusy]=useState(false)
+ const [result,setResult]=useState<{deadline:number;validUntil:number}|null>(null)
+ const [error,setError]=useState(false)
+ useEffect(()=>()=>pending.current?.abort(),[])
+ useEffect(()=>{
+   if(!result)return ()=>{}
+   const timer=setTimeout(()=>setResult(null),Math.max(0,result.validUntil-Date.now()))
+   return ()=>clearTimeout(timer)
+ },[result])
+ const read=async()=>{
+   if(pending.current)return
+   const request=new AbortController()
+   pending.current=request
+   setResult(null);setBusy(true);setError(false)
+   try{
+     const r=await call({account,vehicle,apiVersion:2,action:'nextDeparture'},request.signal) as {
+       account:string;vehicle:string;permissions:string[];deadline:number;validUntil:number}
+     if(request.signal.aborted)return
+     const now=Date.now()
+     if(r.account!==account||r.vehicle!==vehicle||!Array.isArray(r.permissions)||r.permissions.length!==1||
+       r.permissions[0]!=='energy.read'||!Number.isSafeInteger(r.deadline)||!Number.isSafeInteger(r.validUntil)||
+       r.validUntil<=now||r.validUntil>now+900000||r.deadline<r.validUntil||r.deadline>now+15*86400000)throw Error()
+     setResult({deadline:r.deadline,validUntil:r.validUntil})
+   }catch{
+     if(!request.signal.aborted)setError(true)
+   }finally{
+     if(!request.signal.aborted)setBusy(false)
+     pending.current=null
+   }
+ }
+ return {read,busy,message:busy?'Hämtar avresa…':error?'Ingen delad avresa är tillgänglig.':
+   result?'Nästa avresa '+local(result.deadline)+' · uppgiften gäller till '+local(result.validUntil):''}
+}

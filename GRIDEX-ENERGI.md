@@ -45,3 +45,9 @@ För syntetisk closedPeriod visas kWh, öre/kWh och kr med negativ axel, detaljt
 ## Delad effekt
 
 Laddnings GRIDEX_SHARED_PLAN i isolerat prov ger V2-prognosen shared, existingOverload och earliest null. Båda klienterna visar delad effekt och varnar för befintlig överlast. Vid underskott förblir ny klartid okänd. Enskild förhandsvisning är oförändrad. Använd kompatibla testinstallationer och stäng delad publicering i Laddning före återgång. Ingen ny Web-flagga.
+
+## Nästa avresa för tilldelad bil
+
+Mobilkontrakt 1.11.0 lägger till det valfria fältet energyAccess i kontolistan. Plan och EnergyEditor visar bara en läsknapp per tilldelad bil vid next. Vid none döljs planeringsvyn. Om fältet saknas används den äldre vyn där servern fortfarande prövar varje operation. V2 nextDeparture är bara läsning och kräver samma pilot- och undantagsflaggor som övrig V2. Ingen ny klientflagga eller paketändring. I Laddning tillkommer gridex-departure-grants.sql efter publiceringsmigreringen och GRIDEX_DEPARTURE_GRANTS för kompatibla testklienter. Stäng den vid återgång.
+
+Visad avresa försvinner vid byte av konto eller bil, omhämtning, avvisat svar och utgång. Redan visad uppgift kan stå kvar till nästa läsning eller utgång. Inget schema, pris eller batterivärde hämtas i den här operationen. Familjefallet kräver tilldelad förarroll plus separat tidsbegränsad rätt. Produktbeslut och administration för tilldelning återstår.

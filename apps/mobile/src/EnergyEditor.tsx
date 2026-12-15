@@ -1,12 +1,16 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
 import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
-import {batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import {useDeparture,batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
-export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
+export function EnergyEditor({cars,nextOnly,...props}:Props&{cars:Car[];nextOnly?:boolean}){
  const [vehicle,choose]=React.useState('')
+ if(nextOnly)return <View style={{gap:8}}>
+  <Text accessibilityRole="header" style={{color:props.theme.text}}>Nästa avresa för tilldelad bil</Text>
+  {cars.map(car=><Departure key={props.account+car.id} {...props} car={car}/>)}
+ </View>
  return <View style={{gap:8}}>
   <Text accessibilityRole="header" style={{color:props.theme.text}}>Smartladdning · Välj bil</Text>
   <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" key={car.id} onPress={()=>choose(car.id===vehicle?'':car.id)}>
@@ -123,4 +127,11 @@ export function BatteryEditor({account,theme,call,independent=false}:Props&{inde
    <Text accessibilityLiveRegion="polite" style={text}>{message}</Text>
   </>}
  </View>
+}
+
+function Departure({theme,account,car,call}:Props&{car:Car}){
+ const {read,message,busy}=useDeparture(React,account,car.id,call)
+ return <View><Pressable accessibilityRole="button" disabled={busy} onPress={read} style={{minHeight:48,justifyContent:'center'}}>
+  <Text style={{color:theme.accent}}>Visa nästa avresa · {car.plate}</Text></Pressable>
+  <Text accessibilityLiveRegion="polite" style={{color:theme.text}}>{message}</Text></View>
 }

@@ -1,12 +1,17 @@
 'use client'
 import * as React from 'react'
 import {fieldError,series,forecastView,type Period,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
-import {batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
+import {useDeparture,batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
 import {requestPlan} from './plan-action'
 
-export function Plan({account,cars}:{account:string;cars:Car[]}){
+export function Plan({account,cars,nextOnly}:{account:string;cars:Car[];nextOnly?:boolean}){
  const [chosen,setChosen]=React.useState('')
  const vehicle=cars.find(c=>c.id===chosen)?.id??cars[0]?.id
+ if(nextOnly)return <section className="grid gap-3 rounded-xl border border-white/20 p-4">
+   <h2>Nästa avresa för tilldelad bil</h2>
+   {!cars.length&&<p>Ingen bil är tilldelad.</p>}
+   {cars.map(car=><Departure key={account+car.id} account={account} car={car}/>)}
+ </section>
  if(!vehicle)return <p>Lägg till en bil för att planera laddning manuellt.</p>
  return <details className="rounded-2xl border border-white/20 p-5">
   <summary className="cursor-pointer font-semibold">Smartladdning · Planera din avresa</summary>
@@ -156,4 +161,10 @@ export function Battery({account,independent=false}:{account:string;independent?
     <button className={style} type="button" key={mode} onClick={()=>void calculate(mode)}>{mode==='off'?'Beräkna avstängt läge':'Beräkna egenanvändning'}</button>)}</div>
   <p role="status">{message}</p>
  </details>
+}
+
+function Departure({account,car}:{account:string;car:Car}){
+ const {read,message,busy}=useDeparture(React,account,car.id,requestPlan)
+ return <div><button className={style} type="button" disabled={busy} onClick={read}>Visa nästa avresa · {car.plate}</button>
+  <p role="status">{message}</p></div>
 }

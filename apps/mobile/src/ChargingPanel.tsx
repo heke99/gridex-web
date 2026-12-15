@@ -162,10 +162,10 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
         <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
       </Pressable>)}
     </View>}
-    {process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true' && planEnergy &&
+    {process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true' && (!account?.energyAccess||account.energyAccess==='plan') && planEnergy &&
       <BatteryEditor key={'battery'+overview.accountId} account={overview.accountId} theme={theme} call={planEnergy}/>}
-    {process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true' && planEnergy && overview.vehicles.length>0 &&
-      <EnergyEditor key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
+    {process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true' && planEnergy && account?.energyAccess!=='none' && overview.vehicles.length>0 &&
+      <EnergyEditor nextOnly={account?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
       hasMore={overview.vehiclesHasMore} read={readVehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>

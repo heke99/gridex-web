@@ -645,6 +645,12 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     };
     signedResponse = () => Response.json(fleetOverview);
     assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,fleetOverview);
+    for (const energyAccess of ['plan','next','none']) {
+      const access = {...overview,accounts:[{...overview.accounts[0],energyAccess}]};
+      signedResponse = () => Response.json(access);
+      assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,access);
+    }
+    assert.equal(validation('Account')({...overview.accounts[0],energyAccess:'control'}),false);
     const billing = {...fleetOverview,accounts:[{...fleetOverview.accounts[0],canManageFleetVehicles:false}]};
     signedResponse = () => Response.json(billing);
     assert.deepEqual((await reply(await overviewRoute(mobileRequest('/overview')),200,'OverviewResponse')).data.charging,billing);
