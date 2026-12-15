@@ -197,3 +197,33 @@ test('T16 family view limits the recipient to departures and clears stale or rev
  assert.ok(seen.every(r=>!('account' in r)&&!('vehicle' in r)))
  await act(async()=>view.unmount())
 })
+
+test('T01 T09 T12 two eligible outlets require an explicit choice and a version-matched reply',async()=>{
+ const villa={id:crypto.randomUUID(),label:'Villa',maxKw:8,revision:'a'.repeat(64)}
+ const cabin={id:crypto.randomUUID(),label:'Stuga',maxKw:4,revision:'b'.repeat(64)}
+ const calls=[]
+ let view,wrong=false
+ const call=async input=>{
+   calls.push(input)
+   const save=input.action==='rules'
+   return {account:'p',vehicle:'v',sites:save?[villa,cabin]:[cabin,villa],siteUnavailable:false,
+     siteId:save?(wrong?cabin.id:villa.id):null,version:save?2:1,rule,extra:null,priority:2,exception:null}
+ }
+ await act(async()=>{view=Renderer.create(React.createElement(EnergyEditor,{account:'p',call,theme:gridexBrand.theme,cars:[{id:'v',plate:'BIL'}]}))})
+ const tap=label=>act(async()=>view.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')===label).props.onPress())
+ const text=()=>JSON.stringify(view.toJSON())
+ await tap('BIL');await tap('Hämta schema');await tap('Spara veckoschema')
+ assert.match(text(),/Välj plats/)
+ await tap('Stuga · högst 4 kW');await tap('Spara veckoschema')
+ assert.equal(calls.length,1)
+ await tap('Villa · högst 8 kW')
+ wrong=true
+ await tap('Spara veckoschema')
+ assert.equal(calls.at(-1).siteId,villa.id)
+ assert.equal(calls.at(-1).siteRevision,villa.revision)
+ assert.doesNotMatch(text(),/Veckoschemat sparades/)
+ wrong=false
+ await tap('Spara veckoschema')
+ assert.match(text(),/Veckoschemat sparades/)
+ await act(async()=>view.unmount())
+})
