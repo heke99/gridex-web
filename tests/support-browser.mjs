@@ -114,7 +114,13 @@ try {
     }
     page.on('request', record)
     try {
-      await page.getByRole('link', { name: 'Äldre händelser' }).click()
+      const [eventsResponse] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === casePath + '/pages/events'),
+        page.getByRole('link', { name: 'Äldre händelser' }).click(),
+      ])
+      expect(eventsResponse.status()).toBe(200)
+      expect(eventsResponse.headers()['cache-control']).toContain('private, no-store')
+      expect(new URL(eventsResponse.url()).searchParams.get('cursor')).toBeTruthy()
       await expect(page.getByText('Äldre syntetisk händelse', { exact: true })).toBeVisible()
       const historyCursor = new URL(page.url()).searchParams.get('events_cursor')
       expect(historyCursor).toBeTruthy()
