@@ -51,6 +51,14 @@ test('T17 server forecast must belong to this rule, client and validity window',
  for(const patch of [{account:'x'},{vehicle:'x'},{version:4},{deadline:31},{rule:null},{forecast:{...forecast,needsSoc:true}}])
   assert.equal(publishedForecast({...state,...patch},'a','v',19),null)
  assert.equal(publishedForecast(state,'a','v',20),null)
+ const shared={...forecast,shared:true,existingOverload:true,ready:null,earliest:null,missing:1,delivered:0,
+   slots:[{...forecast.slots[0],kwh:0}]}
+ const lines=summary(publishedForecast({...state,forecast:shared},'a','v',19),form).join(' ')
+ assert.match(lines,/delad platseffekt/)
+ assert.match(lines,/överskrider/)
+ assert.match(lines,/Ny klartid är okänd/)
+ assert.doesNotMatch(lines,/Tidigast klar|konstant effekt/)
+ assert.equal(publishedForecast({...state,forecast:{...forecast,earliest:null}},'a','v',19),null)
 })
 test('period drilldown uses Stockholm boundaries and distinguishes repeated hours, missing and negative prices',async()=>{
  const {forecastView}=await import('../packages/mobile-foundation/src/energyPlan.ts')

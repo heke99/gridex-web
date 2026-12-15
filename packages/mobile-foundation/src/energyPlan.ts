@@ -55,7 +55,7 @@ export function body(f:Form,preview:boolean){
   ...(preview&&f.once?{once:f.once}:{}),...(preview&&f.unit==='%'&&f.soc!==''?{soc:value(f.soc,0,100)}:{})}
 }
 type Slot={from:number;to:number;ore:number|null;kwh:number;cost:number|null}
-export type Preview={minimum?:{percent:number;state:'unknown'|'shortfall'|'reachable'};ruleId?:'extra'|'primary';level?:{value:number;measuredAt:number};totals?:Record<string,{kwh:number;cost:number|null}>;validUntil?:number;createdAt?:number;required:number;complete:boolean;ready:number|null;deadline:number;earliest:number;missing:number;delivered:number;cost:number|null;projected:number|null;slots:Slot[]}
+export type Preview={shared?:boolean;existingOverload?:boolean;minimum?:{percent:number;state:'unknown'|'shortfall'|'reachable'};ruleId?:'extra'|'primary';level?:{value:number;measuredAt:number};totals?:Record<string,{kwh:number;cost:number|null}>;validUntil?:number;createdAt?:number;required:number;complete:boolean;ready:number|null;deadline:number;earliest:number|null;missing:number;delivered:number;cost:number|null;projected:number|null;slots:Slot[]}
 export function decode(data:unknown,account:string,vehicle:string,preview:boolean){
  if(!data||typeof data!=='object')throw Error()
  const x=data as Record<string,unknown>
@@ -65,7 +65,8 @@ export function decode(data:unknown,account:string,vehicle:string,preview:boolea
   if(x.needsSoc===true)throw Error('soc')
   const p=data as Preview
   const optional=(n:number|null)=>n===null||Number.isFinite(n)
-  if(x.execution!=='not_dispatched'||typeof p.complete!=='boolean'||![p.required,p.deadline,p.earliest,p.missing,p.delivered].every(Number.isFinite)||
+  if(x.execution!=='not_dispatched'||typeof p.complete!=='boolean'||![p.required,p.deadline,p.missing,p.delivered].every(Number.isFinite)||
+    (p.shared===true?p.earliest!==null||typeof p.existingOverload!=='boolean':!Number.isFinite(p.earliest))||
     ![p.ready,p.projected,p.cost].every(optional)||!Array.isArray(p.slots)||!p.slots.length||p.slots.length>1350||
     !p.slots.every(s=>[s.from,s.to,s.kwh].every(Number.isFinite)&&s.to>s.from&&s.kwh>=0&&optional(s.cost)&&optional(s.ore)))throw Error()
   return {plan:p}
@@ -104,8 +105,9 @@ export function summary(plan:Preview,form:Form){
  return ['Laddförslag – bilen styrs inte',minimum,plan.ruleId==='extra'?'Andra daggruppen · mål '+form.extraAmount+' '+form.unit:'',plan.createdAt?'Serverprognos från '+local(plan.createdAt):'',plan.level&&Number.isFinite(plan.level.value)&&plan.level.value>=0&&plan.level.value<=100&&plan.createdAt&&
    Number.isSafeInteger(plan.level.measuredAt)&&plan.level.measuredAt<=plan.createdAt&&plan.createdAt-plan.level.measuredAt<300000?
    'Uppmätt batterinivå '+num(plan.level.value)+' % · '+local(plan.level.measuredAt):'',
-   plan.ready===null?'Målet hinns inte med. Tidigast klar '+local(plan.earliest):'Beräknas klar '+local(plan.ready),
- Number.isFinite(plan.required)?'Behövs '+num(plan.required)+' kWh vid boxen · planerad energi med konstant effekt':'',
+   plan.shared&&plan.existingOverload?'Platsens övriga last överskrider redan en gräns.':'',
+   plan.ready===null?(plan.earliest===null?'Målet hinns inte med vid delad effekt. Ny klartid är okänd.':'Målet hinns inte med. Tidigast klar '+local(plan.earliest)):'Beräknas klar '+local(plan.ready),
+ Number.isFinite(plan.required)?'Behövs '+num(plan.required)+' kWh vid boxen · '+(plan.shared?'delad platseffekt efter prioritet och avresa':'planerad energi med konstant effekt'):'',
  first?'Första laddkvart '+local(first.from)+' – '+local(first.to):'',
  'Avresa '+local(plan.deadline)+' · '+num(plan.delivered)+' kWh'+(plan.projected===null?'':' · cirka '+num(plan.projected)+' %'),
  plan.missing>0?'Saknas '+num(plan.missing)+' kWh vid avresa. Välj senare avresa eller lägre mål.':'',

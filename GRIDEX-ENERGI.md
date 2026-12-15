@@ -41,3 +41,7 @@ Webs requestPlan och mobilens POST /api/mobile/customer/charging/plan använder 
 ## Mätgraf och val av historik
 
 För syntetisk closedPeriod visas kWh, öre/kWh och kr med negativ axel, detaljtext och textalternativ. Web har även tabell. Varje månad visar serverbelopp och faktisk täckning. V2 load med history.day eller history.sessionStart hämtar kvartar utan att ersätta schemats redigerade fält. Äldre svar utan index visar bara levererade intervall. Laddnings testkälla har ett sammanhängande fönster per bil och visar längre pass än 100 kvartar via dygn. Inga nya byggberoenden. Ta bort testkällan för att dölja historiken.
+
+## Delad effekt
+
+Laddnings GRIDEX_SHARED_PLAN i isolerat prov ger V2-prognosen shared, existingOverload och earliest null. Båda klienterna visar delad effekt och varnar för befintlig överlast. Vid underskott förblir ny klartid okänd. Enskild förhandsvisning är oförändrad. Använd kompatibla testinstallationer och stäng delad publicering i Laddning före återgång. Ingen ny Web-flagga.
