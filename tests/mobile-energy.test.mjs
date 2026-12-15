@@ -227,3 +227,41 @@ test('T01 T09 T12 two eligible outlets require an explicit choice and a version-
  assert.match(text(),/Veckoschemat sparades/)
  await act(async()=>view.unmount())
 })
+
+test('T03 T16 the owner grants and revokes only for the selected vehicle and ignores a late list',async()=>{
+ const id=crypto.randomUUID()
+ const shares=[{id,until:Date.now()+3600000}]
+ const cars=[{id:'one',plate:'Första'},{id:'two',plate:'Andra'}]
+ const calls=[]
+ let view,signal,finish
+ const call=async(input,abort)=>{
+   calls.push(input)
+   if(input.action==='familyList'){
+     signal=abort
+     return new Promise(resolve=>{finish=resolve})
+   }
+   return {account:'p',vehicle:'one',shares:input.action==='familyGrant'?shares:[]}
+ }
+ const tap=label=>act(async()=>view.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')===label).props.onPress())
+ const text=()=>JSON.stringify(view.toJSON())
+ const code=()=>view.root.findByProps({accessibilityLabel:'Mottagarkod'})
+ await act(async()=>{view=Renderer.create(React.createElement(EnergyEditor,{account:'p',call,family:true,theme:gridexBrand.theme,cars}))})
+ assert.doesNotMatch(text(),/Mottagarkod/)
+ await tap('Första')
+ await act(async()=>code().props.onChangeText('ej giltig'))
+ assert.doesNotMatch(text(),/Dela avresetid i 24 timmar/)
+ await act(async()=>code().props.onChangeText(id.toUpperCase()))
+ await tap('Dela avresetid i 24 timmar')
+ assert.match(text(),/Delning aktiverad/)
+ assert.equal(code().props.value,'')
+ await tap('Avsluta delning '+id.slice(0,8))
+ assert.match(text(),/Delningen har avslutats/)
+ assert.doesNotMatch(text(),/Avsluta delning/)
+ assert.deepEqual(calls,['familyGrant','familyRevoke'].map(action=>({action,apiVersion:2,account:'p',vehicle:'one',id})))
+ await act(async()=>{void view.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')==='Visa delningar').props.onPress()})
+ await tap('Andra')
+ assert.equal(signal.aborted,true)
+ await act(async()=>finish({account:'p',vehicle:'one',shares}))
+ assert.doesNotMatch(text(),/Avsluta delning|Delningen har avslutats/)
+ await act(async()=>view.unmount())
+})
