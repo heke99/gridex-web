@@ -133,3 +133,37 @@ test('T03 T16 removing the selected car clears the editor even if the assignment
  assert.equal(calls.length,1)
  await act(async()=>view.unmount())
 })
+
+test('T14 T15 manual battery phase profile is explicit, clears results and requires a matching response',async()=>{
+ const {BatteryEditor}=await import('../apps/mobile/src/EnergyEditor.tsx')
+ const account=crypto.randomUUID(),requests=[]
+ let v,reply={}
+ const call=async input=>{
+   requests.push(input)
+   return {account,execution:'not_dispatched',kw:-2,gridKw:4,stored:9.444,reservePercent:45,belowReserve:false,...reply}
+ }
+ await act(async()=>{v=Renderer.create(React.createElement(BatteryEditor,{account,theme:gridexBrand.theme,call,independent:true}))})
+ const tap=label=>act(async()=>v.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')===label).props.onPress())
+ const text=()=>JSON.stringify(v.toJSON())
+ await tap('Batteri och sol · manuell prognos')
+ await tap('L2')
+ const values=['20','10','9','6','6','4','95','90','10','0','0','4','2','0','4','4','0','4']
+ for(const [i,n] of values.entries())await act(async()=>v.root.findAllByType('TextInput')[i].props.onChangeText(n))
+ await tap('Beräkna egenanvändning')
+ assert.equal(requests.length,0)
+ assert.match(text(),/Ange om växelriktaren/)
+ await tap('Separat växelriktare')
+ await tap('Beräkna egenanvändning')
+ assert.deepEqual(requests[0],{account,apiVersion:2,action:'siteBattery',mode:'self',capacity:20,stored:10,reserve:9,
+   inputLimit:6,outputLimit:6,inverterLimit:4,chargeEfficiency:.95,dischargeEfficiency:.9,load:6,solar:0,
+   phaseProfile:{other:[0,2,4],solar:[0,0,0],limits:[4,4,4],phases:[1],siteLimit:10,inverter:'separate'}})
+ assert.match(text(),/inte tillgängligt/)
+ reply={netByPhase:[0,0,4],initialOverload:true,overloaded:false}
+ await tap('Beräkna egenanvändning')
+ assert.match(text(),/L1 0 kW · L2 0 kW · L3 4 kW/)
+ assert.match(text(),/Befintlig överlast/)
+ await tap('Utan fasuppgifter')
+ assert.doesNotMatch(text(),/Befintlig överlast|Efter 15 minuter/)
+ assert.equal(v.root.findAllByType('TextInput').length,10)
+ await act(async()=>v.unmount())
+})

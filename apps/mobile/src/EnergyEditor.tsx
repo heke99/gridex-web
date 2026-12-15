@@ -1,7 +1,7 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
 import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
-import {useVehicleChoice,useDeparture,batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import {useVehicleChoice,useDeparture,phaseOptions,inverterOptions,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
@@ -117,7 +117,7 @@ export function IndependentBatteryEditor({theme,call}:Omit<Props,'account'>){
  </View>
 }
 export function BatteryEditor({account,theme,call,independent=false}:Props&{independent?:boolean}){
- const {values,change,message,calculate}=useBatteryPreview(React,account,call,independent)
+ const {values,change,message,calculate,phase,detailed,fields:inputs}=useBatteryPreview(React,account,call,independent)
  const [open,toggle]=React.useState(false)
  const text={color:theme.text}
  return <View style={{gap:8}}>
@@ -125,8 +125,18 @@ export function BatteryEditor({account,theme,call,independent=false}:Props&{inde
     <Text style={{color:theme.accent,padding:14}}>Batteri och sol · manuell prognos</Text>
   </Pressable>
   {open&&<>
-   <Text style={text}>En kvart med oförändrad last. Ingen styrning. Fasgränser ingår inte.</Text>
-   {batteryFields.map(([key,label])=><View key={key}><Text style={text}>{label}</Text>
+   <Text style={text}>En kvart med oförändrad last. Ingen styrning. {detailed?'Ange bruttolast utan batteri och solproduktion var för sig.':'Fasgränser ingår inte.'}</Text>
+   <Text style={text}>Batteriets anslutning</Text>
+   <View style={{flexDirection:'row',flexWrap:'wrap'}}>{phaseOptions.map(option=>
+    <Pressable key={option} accessibilityRole="button" accessibilityState={{selected:option===phase}}
+      onPress={()=>change('phase',option)}><Text style={{color:option===phase?theme.accent:theme.text,padding:14}}>
+      {option}</Text></Pressable>)}</View>
+   {detailed&&<><Text style={text}>Växelriktare</Text>
+    {inverterOptions.map(([id,label])=><Pressable key={id} accessibilityRole="button"
+     accessibilityState={{selected:id===values.inverter}} onPress={()=>change('inverter',id)}>
+     <Text style={{color:id===values.inverter?theme.accent:theme.text,padding:14}}>{label}</Text>
+    </Pressable>)}</>}
+   {inputs.map(([key,label])=><View key={key}><Text style={text}>{label}</Text>
     <TextInput accessibilityLabel={label} keyboardType="decimal-pad" value={values[key]??''} onChangeText={v=>change(key,v)}
       style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/></View>)}
    {(['off','self'] as const).map(mode=><Pressable accessibilityRole="button" key={mode} onPress={()=>void calculate(mode)}>

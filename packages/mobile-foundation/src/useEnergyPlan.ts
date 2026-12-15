@@ -215,6 +215,15 @@ export function useBatterySites(react:Hooks,call:PlanCall){
  }
  return {sites,selected,select,status,load}
 }
+export const phaseOptions=['Utan fasuppgifter','L1','L2','L3','Trefas'] as const
+export const inverterOptions=[['separate','Separat växelriktare'],['shared','Delad med solceller']] as const
+const phaseFields=[
+ ['siteLimit','Total importgräns (kW)'],
+ ...[1,2,3].flatMap(i=>[
+  ['load'+i,'Huslast L'+i+' (kW)'],['solar'+i,'Solproduktion L'+i+' (kW)'],['limit'+i,'Importgräns L'+i+' (kW)']
+ ] as const)
+] as const
+
 export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],account:string,call:PlanCall,independent=false){
  const [values,set]=react.useState<Record<string,string>>({})
  const [message,show]=react.useState('')
@@ -225,12 +234,15 @@ export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],acco
    show('')
    set(old=>({...old,[k]:v}))
  }
+ const phase=values.phase||phaseOptions[0]
+ const detailed=phase!==phaseOptions[0]
+ const fields=detailed?[...batteryFields.filter(([key])=>key!=='load'&&key!=='solar'),...phaseFields]:batteryFields
  async function calculate(mode:'self'|'off'){
    pending.current?.abort()
    const c=new AbortController()
    pending.current=c
    const payload:Record<string,number>={}
-   for(const [k,label] of batteryFields){
+   for(const [k,label] of fields){
      const n=Number(values[k]?.replace(',','.'))
      const efficiency=k.endsWith('Efficiency')
      if(!/^\d+([.,]\d+)?$/.test(values[k]??'')||n>100000||(k==='capacity'&&!n)||efficiency&&(!n||n>100)){
@@ -239,16 +251,47 @@ export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],acco
      payload[k]=efficiency?n/100:n
    }
    if(Math.max(payload.stored,payload.reserve)>payload.capacity){show('Reserv och lagrad energi får inte överstiga kapaciteten.');return}
+   let phaseProfile
+   if(detailed){
+     const {inverter}=values
+     if(inverter!=='separate'&&inverter!=='shared'){show('Ange om växelriktaren delas med solceller.');return}
+     const vector=(prefix:string)=>[1,2,3].map(i=>{
+       const key=prefix+i
+       const value=payload[key]
+       delete payload[key]
+       return value
+     })
+     const other=vector('load'),solar=vector('solar'),limits=vector('limit')
+     payload.load=other.reduce((a,b)=>a+b,0)
+     payload.solar=solar.reduce((a,b)=>a+b,0)
+     if(Math.max(payload.load,payload.solar)>100000){show('Kontrollera summan av fasvärdena.');return}
+     if(inverter==='shared'&&payload.solar>payload.inverterLimit+1e-8){
+       show('Solproduktionen överstiger den delade växelriktarens gräns.');return
+     }
+     const phases=phase==='Trefas'?[0,1,2]:[Number(phase.slice(1))-1]
+     phaseProfile={other,solar,limits,siteLimit:payload.siteLimit,phases,inverter}
+     delete payload.siteLimit
+   }
    show('Beräknar…')
    try{
-     const r=await call({account,apiVersion:2,action:independent?'siteBattery':'battery',mode,...payload},c.signal) as Record<string,unknown>
+     const r=await call({account,apiVersion:2,action:independent?'siteBattery':'battery',mode,...payload,
+       ...(phaseProfile?{phaseProfile}:{})},c.signal) as Record<string,unknown>
      if(c.signal.aborted)return
      if(r.account!==account||r.execution!=='not_dispatched'||![r.kw,r.gridKw,r.stored,r.reservePercent].every(Number.isFinite))throw Error()
      const fmt=(n:unknown)=>Number(n).toLocaleString('sv-SE',{maximumFractionDigits:2})
-     show((r.belowReserve?'Under reserv. Urladdning spärrad. ':'')+'Efter 15 minuter '+fmt(r.stored)+' kWh · reserv '+fmt(r.reservePercent)+' % · batteri '+fmt(r.kw)+' kW (+ laddning) · nät '+fmt(r.gridKw)+' kW (+ import).')
+     let details=''
+     if(detailed){
+       const net=r.netByPhase
+       if(!Array.isArray(net)||net.length!==3||!net.every(Number.isFinite)||
+         typeof r.initialOverload!=='boolean'||typeof r.overloaded!=='boolean')throw Error()
+       details=' '+net.map((n,i)=>'L'+(i+1)+' '+fmt(n)+' kW').join(' · ')+'.'
+       if(r.initialOverload)details+=' Befintlig överlast.'
+       if(r.overloaded)details+=' Importgräns överskriden i prognosen.'
+     }
+     show((r.belowReserve?'Under reserv. Urladdning spärrad. ':'')+'Efter 15 minuter '+fmt(r.stored)+' kWh · reserv '+fmt(r.reservePercent)+' % ('+fmt(payload.reserve)+' kWh) · batteri '+fmt(r.kw)+' kW (+ laddning) · nät '+fmt(r.gridKw)+' kW (+ import).'+details)
    }catch{if(!c.signal.aborted)show('Batteriförslaget är inte tillgängligt för kontot.')}
  }
- return {values,message,change,calculate}
+ return {values,message,change,calculate,phase,detailed,fields}
 }
 
 export function useDeparture(react:Hooks,account:string,vehicle:string,call:PlanCall){

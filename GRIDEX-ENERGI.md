@@ -57,3 +57,11 @@ Visad avresa försvinner vid byte av konto eller bil, omhämtning, avvisat svar 
 Web förväljer en ensam bil när vyn öppnas. Flera bilar kräver aktivt val. Web och appen glömmer valet om bilen försvinner eller behörigheten ändras till enbart avresa. Om listan sorteras om ligger rätt bil kvar.
 
 Vid Hämta schema kan V2 load visa historySources. Välj plats och uttag för att läsa avslutade provpass. Vidare hämtning av dygn och pass skickar samma historySource. Tidigare resultat försvinner vid byte och avvisad läsning. Ingen påverkan på prognos eller aktiva sessioner. Kräver Laddnings testvärd med namngivna provkällor, samma pilotflaggor och V2 som tidigare. Ta bort testkällorna före återgång. Inga nya paket eller migreringar.
+
+### Valfri fasberäkning för batteri
+
+I V2 för både battery och siteBattery kan phaseProfile anges vid simulering av en kvart. other, solar och limits har tre kW-värden i ordning L1–L3 för övrig last, solel respektive importgräns. siteLimit är platsens importgräns i kW. Summorna ska matcha load och solar. phases är [0], [1], [2] eller [0,1,2] med jämn fördelning. inverter är separate eller shared. Vid delad växelriktare dras hela soleffekten av från AC-gränsen i båda riktningar som försiktig uppskattning. Batteriet får inte skapa export vid urladdning på någon ansluten fas. netByPhase visar netto i kW, initialOverload och overloaded markerar överlast före respektive efter. Redan för låg batterinivå spärrar urladdning men tillåter laddning.
+
+Installera Laddning före Web och appen i provmiljön. Återställ klienterna först vid återgång. Utan fasuppgifter gäller tidigare totalberäkning. Saknat fassvar vid vald fasberäkning ger fel. Inga nya flaggor eller migreringar. Manuella värden ersätter inte validerade mätningar eller kontroll av fysisk installation. Ingen order skickas.
+
+För GRIDEX_SHARED_PLAN krävs även gridex-shared-revisions.sql efter gridex-schedule-publication.sql i Laddning. Vid återgång ska delad publicering stängas först.
