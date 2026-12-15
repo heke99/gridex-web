@@ -1,0 +1,91 @@
+appId: se.gridex.energytrial
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Isolerat energiprov"
+- tapOn: "BIL111"
+- scrollUntilVisible:
+    element: "Hämta schema"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Hämta schema"
+- scrollUntilVisible:
+    element: "Spara veckoschema"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Spara veckoschema"
+- scrollUntilVisible:
+    element: "Välj plats och kontrollera högsta tillåtna effekt.*"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Stuga · högst 4 kW"
+    direction: UP
+    centerElement: true
+- tapOn: "Stuga · högst 4 kW"
+- scrollUntilVisible:
+    element: "Spara veckoschema"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Spara veckoschema"
+- scrollUntilVisible:
+    element: "Välj plats och kontrollera högsta tillåtna effekt.*"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Villa · högst 8 kW"
+    direction: UP
+    centerElement: true
+- tapOn: "Villa · högst 8 kW"
+- scrollUntilVisible:
+    element: "Spara veckoschema"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Spara veckoschema"
+- scrollUntilVisible:
+    element: "Veckoschemat sparades.*"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Mottagarkod"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Mottagarkod"
+- inputText: "33333333-3333-4333-8333-333333333333"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Dela avresetid i 24 timmar"
+    direction: DOWN
+- tapOn: "Dela avresetid i 24 timmar"
+- scrollUntilVisible:
+    element: "Avsluta delning 33333333"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Avsluta delning 33333333"
+- assertVisible: "Delningen har avslutats.*"
+- assertNotVisible: "Avsluta delning 33333333"
+- scrollUntilVisible:
+    element: "BIL222"
+    direction: UP
+- tapOn: "BIL222"
+- scrollUntilVisible:
+    element: "Hämta schema"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Hämta schema"
+- scrollUntilVisible:
+    element: "Planeringen är inte tillgänglig.*"
+    direction: DOWN
+- assertNotVisible: "Spara veckoschema"
+- scrollUntilVisible:
+    element: "Batteri och sol · manuell prognos"
+    direction: DOWN
+- tapOn: "Batteri och sol · manuell prognos"
+- scrollUntilVisible:
+    element: "Trefas"
+    direction: DOWN
+- tapOn: "Trefas"
+- scrollUntilVisible:
+    element: "Prova kvartspris"
+    direction: DOWN
+- tapOn: "Prova kvartspris"
+- scrollUntilVisible:
+    element: "Kontrollera Användbar kapacitet.*"
+    direction: DOWN
