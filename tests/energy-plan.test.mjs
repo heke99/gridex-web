@@ -134,3 +134,19 @@ test('measured period index keeps month coverage explicit and rejects invoice or
  assert.deepEqual(page({}).choices.map(x=>x.selection),[{day:'2025-10-26'},{sessionStart:from}])
  for(const bad of [{invoiceAmount:1},{gaps:1},{month:'2025-11'}])assert.equal(page(bad),null)
 })
+
+test('T09 T12 history source needs the requested account, car, alias and label',async()=>{
+ const {historySources}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const source={id:crypto.randomUUID(),label:'Villa · Box 1'}
+ const second={id:crypto.randomUUID(),label:'Lägenhet · Box 2'}
+ const r={account:'a',vehicle:'v',historySources:[source,second]}
+ assert.deepEqual(historySources(r,'a','v'),[source,second])
+ assert.deepEqual(historySources({account:'a',vehicle:'v'},'a','v'),[])
+ assert.throws(()=>historySources({...r,closedPeriod:{}},'a','v'))
+ const selected={...r,historySource:source.id}
+ assert.deepEqual(historySources(selected,'a','v',source),r.historySources)
+ for(const patch of [{account:'b'},{vehicle:'x'},{historySource:second.id},{historySource:undefined},
+  {historySources:[source,source]},{historySources:[source,{...second,label:source.label}]},
+  {historySources:[{...source,label:'Annan'}]},{historySources:undefined}])
+  assert.throws(()=>historySources({...selected,...patch},'a','v',source))
+})

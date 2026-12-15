@@ -1,30 +1,30 @@
 'use client'
 import * as React from 'react'
 import {fieldError,series,forecastView,type Period,type Metric,fields,areas,labels,local,num,weekdays,summary,type Form,type Car} from '@/packages/mobile-foundation/src/energyPlan'
-import {useDeparture,batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
+import {useVehicleChoice,useDeparture,batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '@/packages/mobile-foundation/src/useEnergyPlan'
 import {requestPlan} from './plan-action'
 
 export function Plan({account,cars,nextOnly}:{account:string;cars:Car[];nextOnly?:boolean}){
- const [chosen,setChosen]=React.useState('')
- const vehicle=cars.find(c=>c.id===chosen)?.id??cars[0]?.id
+ const {vehicle,choose}=useVehicleChoice(React,account,cars,!!nextOnly,true)
  if(nextOnly)return <section className="grid gap-3 rounded-xl border border-white/20 p-4">
    <h2>Nästa avresa för tilldelad bil</h2>
    {!cars.length&&<p>Ingen bil är tilldelad.</p>}
    {cars.map(car=><Departure key={account+car.id} account={account} car={car}/>)}
  </section>
- if(!vehicle)return <p>Lägg till en bil för att planera laddning manuellt.</p>
+ if(!cars.length)return <p>Lägg till en bil för att planera laddning manuellt.</p>
  return <details className="rounded-2xl border border-white/20 p-5">
   <summary className="cursor-pointer font-semibold">Smartladdning · Planera din avresa</summary>
   <p className="my-3">Laddförslag från nu, svensk tid. Du styr själv laddningen. Hämta schemat innan du ändrar det.</p>
-  <label>Bil <select className="rounded bg-neutral-900 p-3" value={vehicle} onChange={e=>setChosen(e.target.value)}>
+  <label>Bil <select className="rounded bg-neutral-900 p-3" value={vehicle} onChange={e=>choose(e.target.value)}>
+   <option value="">Välj bil</option>
    {cars.map(c=><option key={c.id} value={c.id}>{c.plate}</option>)}</select></label>
-  <Editor account={account} vehicle={vehicle} key={account+vehicle}/>
+  {vehicle&&<Editor account={account} vehicle={vehicle} key={account+vehicle}/>}
  </details>
 }
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
 function Editor({account,vehicle}:{account:string;vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const {location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
  const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
  const [quarter,setQuarter]=React.useState<number|null>(null)
  const measured=periodReport?.graph(measuredMetric)
@@ -77,6 +77,12 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
   {preferences.map(item=><label key={item.label} className="block p-2"><input type="checkbox" checked={item.active} onChange={item.toggle}/> {item.label}</label>)}
   <p>{noticeMessage}</p>
  </fieldset>}
+ {locations.length>0&&<fieldset disabled={busy} className="my-3 flex flex-wrap gap-2">
+  <legend>Välj plats och uttag för avslutade provpass</legend>
+  {locations.map(site=><button type="button" key={site.id} className={style} aria-pressed={location?.id===site.id}
+   onClick={()=>{setQuarter(null);void historyPage(undefined,site)}}>{site.label}</button>)}
+ </fieldset>}
+ {location&&<p>Visar mätvärden för {location.label}</p>}
  {periodReport&&measured&&<section className="grid gap-3">
   <h3 className="font-semibold">{periodReport.title}</h3>
   <p>{periodReport.total}</p>

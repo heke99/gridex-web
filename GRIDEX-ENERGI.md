@@ -51,3 +51,9 @@ Laddnings GRIDEX_SHARED_PLAN i isolerat prov ger V2-prognosen shared, existingOv
 Mobilkontrakt 1.11.0 lägger till det valfria fältet energyAccess i kontolistan. Plan och EnergyEditor visar bara en läsknapp per tilldelad bil vid next. Vid none döljs planeringsvyn. Om fältet saknas används den äldre vyn där servern fortfarande prövar varje operation. V2 nextDeparture är bara läsning och kräver samma pilot- och undantagsflaggor som övrig V2. Ingen ny klientflagga eller paketändring. I Laddning tillkommer gridex-departure-grants.sql efter publiceringsmigreringen och GRIDEX_DEPARTURE_GRANTS för kompatibla testklienter. Stäng den vid återgång.
 
 Visad avresa försvinner vid byte av konto eller bil, omhämtning, avvisat svar och utgång. Redan visad uppgift kan stå kvar till nästa läsning eller utgång. Inget schema, pris eller batterivärde hämtas i den här operationen. Familjefallet kräver tilldelad förarroll plus separat tidsbegränsad rätt. Produktbeslut och administration för tilldelning återstår.
+
+## Bilval och historik för flera bostäder
+
+Web förväljer en ensam bil när vyn öppnas. Flera bilar kräver aktivt val. Web och appen glömmer valet om bilen försvinner eller behörigheten ändras till enbart avresa. Om listan sorteras om ligger rätt bil kvar.
+
+Vid Hämta schema kan V2 load visa historySources. Välj plats och uttag för att läsa avslutade provpass. Vidare hämtning av dygn och pass skickar samma historySource. Tidigare resultat försvinner vid byte och avvisad läsning. Ingen påverkan på prognos eller aktiva sessioner. Kräver Laddnings testvärd med namngivna provkällor, samma pilotflaggor och V2 som tidigare. Ta bort testkällorna före återgång. Inga nya paket eller migreringar.

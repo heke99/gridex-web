@@ -97,3 +97,39 @@ test('T03 T16 a shared departure never mounts an editor, expires and clears on a
  assert.doesNotMatch(text(),/uppgiften gäller|Spara|Laddmål/)
  await act(async()=>view.unmount())
 })
+
+test('T03 T16 removing the selected car clears the editor even if the assignment returns',async()=>{
+ let view,resolve,signal
+ const calls=[]
+ const call=async(input,abort)=>{
+   calls.push(input)
+   signal=abort
+   return new Promise(done=>{resolve=done})
+ }
+ const render=(ids,account='a',nextOnly=false)=>React.createElement(EnergyEditor,{
+   account,nextOnly,theme:gridexBrand.theme,call,cars:ids.map(id=>({id,plate:id}))})
+ const tap=label=>act(async()=>view.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')===label).props.onPress())
+ const editor=()=>view.root.findAllByType('TextInput').length>0
+ await act(async()=>{view=Renderer.create(render(['A','B']))})
+ assert.equal(editor(),false)
+ await tap('B')
+ await tap('Hämta schema')
+ await act(async()=>view.update(render(['B','A'])))
+ assert.equal(signal.aborted,false)
+ assert.equal(calls[0].vehicle,'B')
+ await act(async()=>view.update(render(['A'])))
+ assert.ok(signal.aborted)
+ assert.equal(editor(),false)
+ await act(async()=>view.update(render(['A','B'])))
+ await act(async()=>resolve({account:'a',vehicle:'B',rule,version:1}))
+ assert.equal(editor(),false)
+ await tap('A')
+ await act(async()=>view.update(render(['A'],'other')))
+ assert.equal(editor(),false)
+ await tap('A')
+ await act(async()=>view.update(render(['A'],'other',true)))
+ await act(async()=>view.update(render(['A'],'other')))
+ assert.equal(editor(),false)
+ assert.equal(calls.length,1)
+ await act(async()=>view.unmount())
+})

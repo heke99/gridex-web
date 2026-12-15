@@ -1,26 +1,28 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
 import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
-import {useDeparture,batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import {useVehicleChoice,useDeparture,batteryFields,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
 export function EnergyEditor({cars,nextOnly,...props}:Props&{cars:Car[];nextOnly?:boolean}){
- const [vehicle,choose]=React.useState('')
+ const {vehicle,choose}=useVehicleChoice(React,props.account,cars,!!nextOnly)
  if(nextOnly)return <View style={{gap:8}}>
   <Text accessibilityRole="header" style={{color:props.theme.text}}>Nästa avresa för tilldelad bil</Text>
+  {!cars.length&&<Text style={{color:props.theme.text}}>Ingen bil är tilldelad.</Text>}
   {cars.map(car=><Departure key={props.account+car.id} {...props} car={car}/>)}
  </View>
  return <View style={{gap:8}}>
   <Text accessibilityRole="header" style={{color:props.theme.text}}>Smartladdning · Välj bil</Text>
-  <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" key={car.id} onPress={()=>choose(car.id===vehicle?'':car.id)}>
+  {!cars.length&&<Text style={{color:props.theme.text}}>Lägg till en bil för att planera laddning manuellt.</Text>}
+  <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" accessibilityState={{selected:car.id===vehicle}} key={car.id} onPress={()=>choose(car.id===vehicle?'':car.id)}>
    <Text style={{padding:14,color:car.id===vehicle?props.theme.accent:props.theme.text}}>{car.plate}</Text></Pressable>)}</ScrollView>
   {cars.some(c=>c.id===vehicle)&&<Editor {...props} vehicle={vehicle} key={props.account+vehicle}/>}
  </View>
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ const {location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
  const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
  const [quarter,setQuarter]=React.useState<number|null>(null)
@@ -66,6 +68,11 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
   {preferences.length>0&&<><Text style={text}>Lokala testaviseringar för denna schemaversion</Text>
    {preferences.map(item=>button(item.label,item.active,item.toggle))}
    <Text style={text}>{noticeMessage}</Text></>}
+  {locations.length>0&&<><Text style={text}>Välj plats och uttag för avslutade provpass</Text>
+   <ScrollView horizontal>{locations.map(site=>button(site.label,location?.id===site.id,()=>{
+    setQuarter(null);void historyPage(undefined,site)
+   }))}</ScrollView></>}
+  {location&&<Text style={text}>Visar mätvärden för {location.label}</Text>}
   {periodReport&&measured&&<><Text accessibilityRole="header" style={text}>{periodReport.title}</Text>
    <Text style={text}>{periodReport.total}</Text>
    {periodReport.months.map(m=><Text key={m} style={text}>{m}</Text>)}

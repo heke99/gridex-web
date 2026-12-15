@@ -1,4 +1,4 @@
-import {body,groupOptions,closedPeriodSummary,decode,publishedForecast,initial,local,type HistorySelection,type Form,type Preview,type PlanCall} from './energyPlan'
+import {historySources,type HistorySource,body,groupOptions,closedPeriodSummary,decode,publishedForecast,initial,local,type Car,type HistorySelection,type Form,type Preview,type PlanCall} from './energyPlan'
 
 const noticeLabels={risk:'Risk att missa målet',ready:'Målet uppnått',interruption:'Avbrott'}
 type Kind=keyof typeof noticeLabels
@@ -12,12 +12,23 @@ type Hooks={
  useRef<T>(initial:T):{current:T}
  useEffect(effect:()=>()=>void,deps:readonly unknown[]):void
 }
+// Only preselect a sole car at initial Web mount. A later list update must
+// never redirect an editor to another vehicle or revive a removed assignment.
+export function useVehicleChoice(react:Hooks,account:string,cars:Car[],readOnly:boolean,preselect=false){
+ const [choice,setChoice]=react.useState({account,id:preselect&&!readOnly&&cars.length===1?cars[0].id:''})
+ const valid=choice.account===account&&!readOnly&&choice.id!==''&&cars.some(c=>c.id===choice.id)
+ if(choice.account!==account||(choice.id&&!valid))setChoice({account,id:''})
+ return {vehicle:valid?choice.id:'',choose:(id:string)=>setChoice({account,id})}
+}
+
 export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:PlanCall){
  const {useState,useEffect,useRef}=react
  const [form,setForm]=useState(initial)
  const [server,setServer]=useState<State|null>(null)
  const [conflict,setConflict]=useState(false)
  const [notices,setNotices]=useState<Notices|null>(null)
+ const [locations,setLocations]=useState<HistorySource[]>([])
+ const [location,setLocation]=useState<HistorySource|undefined>(undefined)
  const [periodReport,setReport]=useState<ReturnType<typeof closedPeriodSummary>>(null)
  const [plan,setPlan]=useState<Preview|null>(null)
  const [message,setMessage]=useState('')
@@ -41,21 +52,27 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const toggle=(day:number)=>change({days:form.days.includes(day)?form.days.filter(d=>d!==day):[...form.days,day]})
  const stored=server&&server.form!==initial
  const clean=stored&&JSON.stringify({...form,soc:'',once:''})===JSON.stringify(server.form)
- async function historyPage(history:HistorySelection){
-   if(pending.current||!periodReport)return
+ async function historyPage(history?:HistorySelection,source=location){
+   if(pending.current||(history?!periodReport:!source))return
+   setReport(null)
+   setLocation(undefined)
    const controller=new AbortController()
    pending.current=controller
    setBusy(true)
    try{
-     const raw=await call({account,vehicle,apiVersion:2,action:'load',history},controller.signal)
+     const raw=await call({account,vehicle,apiVersion:2,action:'load',...(history?{history}:{}),...(source?{historySource:source.id}:{})},controller.signal)
      if(controller.signal.aborted)return
+     const options=historySources(raw,account,vehicle,source)
      const page=closedPeriodSummary(raw,account,vehicle)
      const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit'})
-     if(!page||('day' in history?date.format(page.from)!==history.day||date.format(page.to-1)!==history.day:
+     if(!page||history&&('day' in history?date.format(page.from)!==history.day||date.format(page.to-1)!==history.day:
        page.from!==history.sessionStart))throw Error()
+     setLocations(options)
+     setLocation(source)
      setReport(page)
+     setMessage('Mätperioden hämtades.')
    }catch{
-     if(!controller.signal.aborted){setReport(null);setMessage('Mätperioden kunde inte hämtas.')}
+     if(!controller.signal.aborted){setLocations([]);setReport(null);setMessage('Mätperioden kunde inte hämtas.')}
    }finally{
      pending.current=null
      if(!controller.signal.aborted)setBusy(false)
@@ -71,7 +88,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
    if(writing&&(!server||conflict||editing&&!clean))return
    const controller=new AbortController()
    pending.current=controller
-   setNotices(null);setReport(null);setBusy(true);setMessage('');setPlan(null)
+   setNotices(null);setReport(null);setLocations([]);setLocation(undefined);setBusy(true);setMessage('');setPlan(null)
    setValidate(action==='preview'||action==='save'||action==='move')
    const read=async(input:object,preview=false)=>decode(await call({account,vehicle,apiVersion:2,...input},controller.signal),account,vehicle,preview)
    try{
@@ -110,6 +127,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
            if(status)observation=' '+status+' vid beräkningen '+local(f.createdAt)+'.'
          }
          setPlan(publishedForecast(raw,account,vehicle))
+         setLocations(historySources(raw,account,vehicle))
          setReport(closedPeriodSummary(raw,account,vehicle))
        }
        setServer({...result,groups:result.groups||action==='clear'&&!!server?.groups,extended:result.extended||!!server?.extended})
@@ -163,7 +181,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const removeGroup=()=>change({extraDays:undefined,extraDeparture:undefined,extraAmount:undefined,extraEnabled:undefined})
  const toggleExtra=(day:number)=>change({extraDays:extraDays?.includes(day)?extraDays.filter(d=>d!==day):[...extraDays??[],day]})
  const groupError=extraDays&&(!extraDays.length||extraDays.some(d=>form.days.includes(d)))?'Välj minst en dag i andra gruppen. En dag får bara finnas i en grupp.':''
- return {historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+ return {locations,location,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
 }
 
 export const batteryFields=[

@@ -253,3 +253,18 @@ export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
  return {choices,months,from:p.from,to:p.to,cells,graph,title:'Syntetiskt prov · avslutad period '+local(p.from)+' – '+local(p.to),
    total:'Uppmätt i provet '+(p.measuredWh/1000).toLocaleString('sv-SE')+' kWh · '+(p.measuredEnergyCost===null?'Ofullständigt underlag':num(p.measuredEnergyCost)+' kr')+' · ingen debitering',rows}
 }
+
+export type HistorySource={id:string;label:string}
+export function historySources(raw:unknown,account:string,vehicle:string,selected?:HistorySource){
+ const r=raw as {account:string;vehicle:string;historySources?:HistorySource[];historySource?:string;closedPeriod?:unknown}
+ if(!r||r.account!==account||r.vehicle!==vehicle||r.historySource!==selected?.id)throw Error('history')
+ const sites=r.historySources
+ if(sites===undefined&&!selected)return []
+ if(!Array.isArray(sites)||!sites.length||sites.length>50||sites.some(s=>!s||typeof s.id!=='string'||
+    !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(s.id)||typeof s.label!=='string'||
+    !s.label.trim()||s.label.length>80||/[\p{C}]/u.test(s.label))||
+    new Set(sites.map(s=>s.id.toLowerCase())).size!==sites.length||
+    new Set(sites.map(s=>s.label.trim().normalize().toLowerCase())).size!==sites.length||
+    (selected?!sites.some(s=>s.id===selected.id&&s.label===selected.label):r.closedPeriod!==undefined))throw Error('history')
+ return sites
+}
