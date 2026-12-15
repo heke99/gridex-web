@@ -246,20 +246,25 @@ const phaseFields=[
  ] as const)
 ] as const
 
+export const batteryTrials=[['quarter','Kvartspris'],['fixed','Fastpris'],['monthly','Månadspris'],['portfolio','Portföljpris']] as const
+type TrialTariff=typeof batteryTrials[number][0]
+
 export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],account:string,call:PlanCall,independent=false){
  const [values,set]=react.useState<Record<string,string>>({})
  const [message,show]=react.useState('')
+ const [trialRows,setTrialRows]=react.useState<string[]>([])
  const pending=react.useRef<AbortController|null>(null)
  react.useEffect(()=>()=>pending.current?.abort(),[account])
  function change(k:string,v:string){
    pending.current?.abort()
-   show('')
+   setTrialRows([]);show('')
    set(old=>({...old,[k]:v}))
  }
  const phase=values.phase||phaseOptions[0]
  const detailed=phase!==phaseOptions[0]
  const fields=detailed?[...batteryFields.filter(([key])=>key!=='load'&&key!=='solar'),...phaseFields]:batteryFields
- async function calculate(mode:'self'|'off'){
+ async function calculate(mode:'self'|'off'|'trial',trialTariff?:TrialTariff){
+   setTrialRows([])
    pending.current?.abort()
    const c=new AbortController()
    pending.current=c
@@ -296,11 +301,39 @@ export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],acco
    }
    show('Beräknar…')
    try{
-     const r=await call({account,apiVersion:2,action:independent?'siteBattery':'battery',mode,...payload,
+     const r=await call({account,apiVersion:2,action:independent?'siteBattery':'battery',mode,...payload,...(trialTariff?{trialTariff}:{}),
        ...(phaseProfile?{phaseProfile}:{})},c.signal) as Record<string,unknown>
      if(c.signal.aborted)return
-     if(r.account!==account||r.execution!=='not_dispatched'||![r.kw,r.gridKw,r.stored,r.reservePercent].every(Number.isFinite))throw Error()
+     if(r.account!==account||r.execution!=='not_dispatched')throw Error()
      const fmt=(n:unknown)=>Number(n).toLocaleString('sv-SE',{maximumFractionDigits:2})
+     if(mode==='trial'){
+       const label=batteryTrials.find(([id])=>id===trialTariff)?.[1]
+       if(!label||r.synthetic!==true||r.tariff!==trialTariff||!detailed)throw Error()
+       if(r.complete===false&&r.reason==='price'){show('Ofullständigt provpris. Ingen prisoptimering.');return}
+       if(r.complete!==true||!Array.isArray(r.slots)||r.slots.length!==8||
+         ![r.baselineCost,r.plannedCost,r.stored,r.reservePercent].every(Number.isFinite)||
+         typeof r.initialOverload!=='boolean'||typeof r.belowReserve!=='boolean'||
+         Math.abs(Number(r.stored)-payload.stored)>1e-7)throw Error()
+       let last=0
+       const rows=r.slots.map((s,i)=>{
+         if(!s||![s.kw,s.gridKw,s.stored,s.cost,s.ore].every(Number.isFinite)||
+           !Number.isSafeInteger(s.from)||s.from%900000!==0||s.to!==s.from+900000||(i&&s.from!==last)||
+           !Number.isSafeInteger(s.priceRevision)||s.priceRevision<1||!['final','corrected'].includes(s.priceStatus)||
+           typeof s.overloaded!=='boolean'||s.overloaded&&!r.initialOverload||
+           s.stored<Math.min(payload.reserve,payload.stored)-1e-7||s.stored>payload.capacity+1e-7)throw Error()
+         last=s.to
+         return local(s.from)+' · '+fmt(s.ore)+' öre/kWh · '+(s.priceStatus==='corrected'?'rättat':'fastställt')+
+           ' v'+s.priceRevision+' · '+(s.kw>0?'ladda ':s.kw<0?'urladda ':'vila ')+fmt(Math.abs(s.kw))+' kW · '+
+           fmt(s.stored)+' kWh lagrat · nät '+fmt(s.gridKw)+' kW · '+fmt(s.cost)+' kr'
+       })
+       setTrialRows(rows)
+       show(label+' · syntetiskt avtal. Två timmar med oförändrad last och sol. Elhandel inklusive moms och påslag. Nät, skatt, slitage och exportvärde ingår inte. '+
+         'Med batteri '+fmt(r.plannedCost)+' kr · avstängt '+fmt(r.baselineCost)+' kr · slutnivå '+fmt(r.stored)+' kWh · reserv '+
+         fmt(r.reservePercent)+' % ('+fmt(payload.reserve)+' kWh). Ingen styrning.'+
+         (r.initialOverload?' Befintlig överlast.':'')+(r.belowReserve?' Under reserv. Urladdning spärrad.':''))
+       return
+     }
+     if(![r.kw,r.gridKw,r.stored,r.reservePercent].every(Number.isFinite))throw Error()
      let details=''
      if(detailed){
        const net=r.netByPhase
@@ -313,7 +346,7 @@ export function useBatteryPreview(react:Parameters<typeof useEnergyPlan>[0],acco
      show((r.belowReserve?'Under reserv. Urladdning spärrad. ':'')+'Efter 15 minuter '+fmt(r.stored)+' kWh · reserv '+fmt(r.reservePercent)+' % ('+fmt(payload.reserve)+' kWh) · batteri '+fmt(r.kw)+' kW (+ laddning) · nät '+fmt(r.gridKw)+' kW (+ import).'+details)
    }catch{if(!c.signal.aborted)show('Batteriförslaget är inte tillgängligt för kontot.')}
  }
- return {values,message,change,calculate,phase,detailed,fields}
+ return {values,message,change,calculate,phase,detailed,fields,trialRows}
 }
 
 export function useDeparture(react:Hooks,account:string,vehicle:string,call:PlanCall){

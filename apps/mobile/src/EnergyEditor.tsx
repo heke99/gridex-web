@@ -1,7 +1,7 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
 import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
-import {useFamilySharing,useVehicleChoice,useDeparture,phaseOptions,inverterOptions,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
+import {useFamilySharing,useVehicleChoice,useDeparture,phaseOptions,inverterOptions,batteryTrials,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
@@ -121,7 +121,7 @@ export function IndependentBatteryEditor({theme,call}:Omit<Props,'account'>){
  </View>
 }
 export function BatteryEditor({account,theme,call,independent=false}:Props&{independent?:boolean}){
- const {values,change,message,calculate,phase,detailed,fields:inputs}=useBatteryPreview(React,account,call,independent)
+ const {values,change,message,calculate,phase,detailed,trialRows,fields:inputs}=useBatteryPreview(React,account,call,independent)
  const [open,toggle]=React.useState(false)
  const text={color:theme.text}
  return <View style={{gap:8}}>
@@ -129,7 +129,7 @@ export function BatteryEditor({account,theme,call,independent=false}:Props&{inde
     <Text style={{color:theme.accent,padding:14}}>Batteri och sol · manuell prognos</Text>
   </Pressable>
   {open&&<>
-   <Text style={text}>En kvart med oförändrad last. Ingen styrning. {detailed?'Ange bruttolast utan batteri och solproduktion var för sig.':'Fasgränser ingår inte.'}</Text>
+   <Text style={text}>Avstängt läge och egenanvändning gäller en kvart med oförändrad last. Ingen styrning. {detailed?'Ange bruttolast utan batteri och solproduktion var för sig.':'Fasgränser ingår inte.'}</Text>
    <Text style={text}>Batteriets anslutning</Text>
    <View style={{flexDirection:'row',flexWrap:'wrap'}}>{phaseOptions.map(option=>
     <Pressable key={option} accessibilityRole="button" accessibilityState={{selected:option===phase}}
@@ -145,7 +145,15 @@ export function BatteryEditor({account,theme,call,independent=false}:Props&{inde
       style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/></View>)}
    {(['off','self'] as const).map(mode=><Pressable accessibilityRole="button" key={mode} onPress={()=>void calculate(mode)}>
     <Text style={{color:theme.accent,padding:14}}>{mode==='off'?'Beräkna avstängt läge':'Beräkna egenanvändning'}</Text></Pressable>)}
+   {process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PRICE_TRIAL==='true'&&<>
+    <Text style={text} accessibilityRole="header">Prisoptimering · syntetiska avtal</Text>
+    {!detailed?<Text style={text}>Välj batteriets fasanslutning för att prova prisoptimering.</Text>:
+      batteryTrials.map(([id,label])=><Pressable key={id} accessibilityRole="button" onPress={()=>void calculate('trial',id)}>
+       <Text style={{color:theme.accent,padding:14}}>{'Prova '+label.toLowerCase()}</Text>
+      </Pressable>)}
+   </>}
    <Text accessibilityLiveRegion="polite" style={text}>{message}</Text>
+   {trialRows.map(row=><Text key={row} style={text}>{row}</Text>)}
   </>}
  </View>
 }
