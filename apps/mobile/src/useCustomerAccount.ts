@@ -1,3 +1,14 @@
+import {
+  chargingDetailResource, isChargingCursor, isChargingFleetMonth, isChargingMonth, isChargingOverviewId, parseChargingDetail, parseChargingFleetCosts,
+  parseChargingFleetUnassignedCosts,
+  parseChargingFleetVehicleCosts, parseChargingHomeSettlements, parseChargingOrders, parseChargingOverview, parseChargingVehicles,
+} from '../../../packages/mobile-foundation/src/chargingOverview';
+import { isChargingInvoiceCursor, parseChargingInvoices } from '../../../packages/mobile-foundation/src/chargingInvoices';
+import type { ChargingHomeSettlementsRead, ChargingRead, ChargingReadError } from './ChargingPanel';
+import type { ChargingDetailRead } from './ChargingDetailPanel';
+import type { ChargingOrdersRead } from './ChargingOrdersPanel';
+import type { ChargingInvoicesRead } from './CustomerInvoiceList';
+import type { ChargingFleetCostsRead, ChargingFleetUnassignedCostsRead, ChargingFleetVehicleCostsRead, ChargingVehiclesRead } from './ChargingFleetPanels';
 import { DAILY_CONSUMPTION_MEDIA_TYPE } from '../../../packages/customer-backend/consumption.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -12,14 +23,14 @@ import type { SupportCategory } from '../../../packages/mobile-foundation/src/su
 import { beginMobileWriteAttempt } from './mobileWriteAttempt';
 import { flushSupportDrafts, loadSupportDraft, queueSupportDraft, removeSupportDraft, type SupportDraft } from './supportDraftStorage';
 import { fetchMobileCustomer } from './mobileInstallation';
-import { customerAppTarget, notificationAppTarget, type CustomerAppLinkState, type CustomerAppTarget, type PendingCustomerAppLink } from '../../../packages/mobile-foundation/src/customerAppLink';
+import { customerAppTarget, isChargingAppTarget, notificationAppTarget, type ElectricityAppTarget, type CustomerAppLinkState, type CustomerAppTarget, type PendingCustomerAppLink } from '../../../packages/mobile-foundation/src/customerAppLink';
 import { isPushMessageReference, type PushRegistration } from '../../../packages/mobile-foundation/src/customerPush';
 
 export type ConsumptionPreference = { facility: string; days: number };
 export type { SupportDraft } from './supportDraftStorage';
 const defaultConsumptionPreference = { facility: '', days: 7 };
 const paginatedViews = new Set<CustomerView>(['sites', 'documents', 'notifications', 'invoices', 'support']);
-const linkedViews: Record<CustomerAppTarget['section'], CustomerView> = { faktura: 'invoiceDetail', avtal: 'contracts', support: 'supportDetail', inkorg: 'notifications' };
+const linkedViews: Record<ElectricityAppTarget['section'], CustomerView> = { faktura: 'invoiceDetail', avtal: 'contracts', support: 'supportDetail', inkorg: 'notifications' };
 type InvoiceList = { account: string; rows: CustomerRow[]; nextCursor: string | null; cursors: Set<string>; notice: string };
 type NotificationList = { account: string; rows: CustomerRow[]; nextCursor: string | null };
 
@@ -501,7 +512,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       linkedRead.current = null;
     }
     const account = verifiedAccount.current;
-    if (!link || !active || !authenticated || !account || consumption || !bindLink || !resolveLink || !isCurrentLink || busy || inFlight.current) return;
+    if (!link || isChargingAppTarget(link.target) || !active || !authenticated || !account || consumption || !bindLink || !resolveLink || !isCurrentLink || busy || inFlight.current) return;
     const openInbox = () => {
       setLinkNotice('Länken kunde inte öppnas. Inkorgen visas.');
       resolveLink(link.sequence);
@@ -811,6 +822,105 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setBindingProblem(null);
     return body;
   }, [client, clear, clearDetails, signOut, authCall]);
+  const readPrivateCharging = useCallback(async (resource: string, query: {account?:string; cursor?:string; subscription?:string}, signal: AbortSignal, plan?:object):
+    Promise<{data:unknown} | {error:ChargingReadError; invalidCursor?:true}> => {
+    const account = verifiedAccount.current;
+    const epoch = generation.current;
+    const current = () => !signal.aborted && epoch === generation.current
+      && verifiedAccount.current === account && AppState.currentState === 'active';
+    if (!account || !current()) throw new Error('Login required');
+    const session = await readSession(signal);
+    if (!session || session.user.id !== account || !current()) throw new Error('Login required');
+    const url = new URL(customerEndpoint(customerApi, resource, query.cursor, process.env.EXPO_PUBLIC_CUSTOMER_API_PATH));
+    if (query.account) url.searchParams.set('account', query.account);
+    if (query.subscription) url.searchParams.set('subscription', query.subscription);
+    const response = await abortable(fetchMobileCustomer(url.href, {
+      ...(plan ? {method:'POST',body:JSON.stringify(plan)} : {}),
+      headers: { Authorization: `Bearer ${session.access_token}`, ...(plan ? {'Content-Type':'application/json'} : {}) }, cache: 'no-store', signal,
+    }), signal);
+    if (!current()) throw new Error('Cancelled');
+    if (response.status === 401) {
+      clear();
+      await signOut();
+      throw new Error('Login required');
+    }
+    if (response.status === 403) return {error:'denied'};
+    if (response.status === 409) return {error:'link'};
+    const cursorError = response.status === 400 && isChargingOverviewId(query.account) && (
+      (resource === 'charging/overview' && isChargingCursor(query.cursor)) ||
+      (resource === 'charging/invoices' && isChargingInvoiceCursor(query.cursor))
+    );
+    if (cursorError || response.status === 404) {
+      const problem = await abortable(response.json().catch(() => null), signal);
+      if (!current()) throw new Error('Cancelled');
+      if (cursorError && problem?.code === 'charging_cursor_invalid') return {error:'unavailable',invalidCursor:true};
+      return {error:response.status === 404 && problem?.code === 'charging_item_not_found' ? 'denied' : 'unavailable'};
+    }
+    if (!response.ok) return {error:'unavailable'};
+    const body = await abortable(response.json(),signal);
+    if (!current()) throw new Error('Cancelled');
+    return {data:body?.data?.charging};
+  },[clear,readSession,signOut]);
+
+  const planEnergy = useCallback(async (input:object,signal:AbortSignal)=>{
+    const result=await readPrivateCharging('charging/plan',{},signal,input);
+    if('error' in result)throw Error('Plan unavailable');
+    return result.data;
+  },[readPrivateCharging]);
+  const readCharging = useCallback<ChargingRead>(async (query, signal) => {
+    const result = await readPrivateCharging('charging/overview', query, signal);
+    if ('data' in result) return {data:parseChargingOverview(result.data, query.account)};
+    return result.invalidCursor ? {error:'invalid_cursor'} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingOrders = useCallback<ChargingOrdersRead>(async (query, signal) => {
+    const result = await readPrivateCharging('charging/orders', query, signal);
+    return 'data' in result ? {data:parseChargingOrders(result.data, query.account)} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingInvoices = useCallback<ChargingInvoicesRead>(async (query,signal) => {
+    const {account,cursor} = query;
+    if ((account !== undefined && !isChargingOverviewId(account)) ||
+      (cursor !== undefined && (!account || !isChargingInvoiceCursor(cursor)))) throw new Error('Invalid charging invoice query');
+    const result = await readPrivateCharging('charging/invoices',query,signal);
+    if ('data' in result) return {data:parseChargingInvoices(result.data,account,cursor)};
+    return result.invalidCursor ? {error:'invalid_cursor'} : result;
+  },[readPrivateCharging]);
+
+  const readChargingVehicles = useCallback<ChargingVehiclesRead>(async (query, signal) => {
+    const result = await readPrivateCharging('charging/vehicles', query, signal);
+    return 'data' in result ? {data:parseChargingVehicles(result.data, query.account)} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingFleetCosts = useCallback<ChargingFleetCostsRead>(async (query, signal) => {
+    const result = await readPrivateCharging('charging/roaming-cost-periods', query, signal);
+    return 'data' in result ? {data:parseChargingFleetCosts(result.data, query.account)} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingFleetVehicleCosts = useCallback<ChargingFleetVehicleCostsRead>(async (query, signal) => {
+    if (!isChargingFleetMonth(query.month)) throw new Error('Invalid charging fleet cost period');
+    const result = await readPrivateCharging(`charging/roaming-cost-periods/${query.month}/vehicle-totals`, query, signal);
+    return 'data' in result ? {data:parseChargingFleetVehicleCosts(result.data, query.account, query.month)} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingFleetUnassignedCosts = useCallback<ChargingFleetUnassignedCostsRead>(async (query,signal) => {
+    if (!isChargingFleetMonth(query.month)) throw new Error('Invalid charging fleet cost period');
+    const result = await readPrivateCharging(`charging/roaming-cost-periods/${query.month}/unassigned`,query,signal);
+    return 'data' in result ? {data:parseChargingFleetUnassignedCosts(result.data,query.account,query.month)} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingHomeSettlements = useCallback<ChargingHomeSettlementsRead>(async (query, signal) => {
+    if (!isChargingOverviewId(query.account) || !isChargingOverviewId(query.subscription) ||
+      (query.cursor !== undefined && !isChargingMonth(query.cursor))) throw new Error('Invalid home settlement query');
+    const result = await readPrivateCharging('charging/home-settlements', query, signal);
+    return 'data' in result ? {data:parseChargingHomeSettlements(result.data, query.account, query.subscription)} : result;
+  }, [readPrivateCharging]);
+
+  const readChargingDetail = useCallback<ChargingDetailRead>(async (target, signal) => {
+    const result = await readPrivateCharging(chargingDetailResource(target), {}, signal);
+    return 'data' in result ? {data:parseChargingDetail(result.data, target)} : result;
+  }, [readPrivateCharging]);
+
   const account = authenticated ? verifiedAccount.current : null;
   const draftKey = resource === 'support' ? 'new' : support ? `case:${support.reference}` : invoice ? `invoice:${invoice.reference}` : null;
   useEffect(() => {
@@ -827,5 +937,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

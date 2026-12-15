@@ -5,6 +5,7 @@ import { GET as apple } from '../app/.well-known/apple-app-site-association/rout
 import { GET as appleRoot } from '../app/apple-app-site-association/route.ts';
 import { GET as android } from '../app/.well-known/assetlinks.json/route.ts';
 import { customerAppLinkOrigin, customerAppLinkPath, customerAppWebPath, parseCustomerAppLink } from '../packages/mobile-foundation/src/customerAppLink.ts';
+import { chargingWebUrl, customerEndpoint } from '../apps/mobile/src/customerEndpoint.ts';
 
 const origin = 'https://links.fixture.invalid';
 
@@ -63,4 +64,47 @@ test('association responds for the configured domain, signed application identit
   assert.equal(apple(new Request('https://different.fixture.invalid/.well-known/apple-app-site-association')).status, 404);
   process.env.GRIDEX_ANDROID_APP_LINK_SHA256 = 'invalid';
   assert.equal(android(new Request(`${origin}/.well-known/assetlinks.json`)).status, 404);
+});
+
+test('charging links use the separate app association and return to the authenticated web host', async t => {
+  const chargingOrigin = 'https://charging-links.fixture.invalid';
+  const webOrigin = 'https://customer-web.fixture.invalid';
+  const apiOrigin = 'https://customer-api.fixture.invalid';
+  const accountItem = 'b7d75e29-bdb7-4423-a337-2e2795ca4a84';
+  const values = {
+    GRIDEX_APP_LINK_ORIGIN: origin,
+    GRIDEX_CHARGING_APP_LINK_ORIGIN: chargingOrigin,
+    GRIDEX_CHARGING_WEB_ORIGIN: webOrigin,
+    GRIDEX_IOS_ASSOCIATED_APP_ID: 'EXAMPLE123.se.gridex.el.fixture',
+  };
+  for (const [key, value] of Object.entries(values)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+
+  assert.equal(customerEndpoint(apiOrigin, 'charging/overview'), apiOrigin + '/api/mobile/customer/charging/overview');
+  assert.equal(chargingWebUrl(webOrigin), webOrigin + '/mina-sidor/laddning');
+  assert.throws(() => chargingWebUrl('https://customer-web.fixture.invalid/path'), /Invalid customer origin/);
+  for (const [section, resource] of [['laddsession','sessioner'],['laddorder','ordrar']]) {
+    const target = {section,reference:accountItem};
+    const path = customerAppLinkPath(target);
+    assert.deepEqual(parseCustomerAppLink(chargingOrigin + path, origin, chargingOrigin), target);
+    assert.equal(parseCustomerAppLink(origin + path, origin, chargingOrigin), null);
+    assert.equal(parseCustomerAppLink(chargingOrigin + path, origin), null);
+    assert.equal(parseCustomerAppLink(origin + path, origin, origin), null);
+    const context = {params:Promise.resolve({target:[section,accountItem]})};
+    const result = await fallback(new Request(chargingOrigin + path), context);
+    assert.equal(result.status,307);
+    assert.equal(result.headers.get('Location'), webOrigin + '/mina-sidor/laddning/' + resource + '/' + accountItem);
+    assert.equal(chargingWebUrl(webOrigin, target), result.headers.get('Location'));
+    assert.equal(result.headers.get('Cache-Control'),'private, no-store');
+    assert.equal((await fallback(new Request(origin + path), context)).status,404);
+  }
+  assert.equal(parseCustomerAppLink(chargingOrigin + '/app-lank/faktura/old-ref', origin, chargingOrigin), null);
+  assert.equal(parseCustomerAppLink(chargingOrigin + '/app-lank/laddsession/invalid', origin, chargingOrigin), null);
+  const appleCharging = await apple(new Request(chargingOrigin + '/.well-known/apple-app-site-association')).json();
+  assert.deepEqual(appleCharging.applinks.details[0].paths, ['/app-lank/laddsession/*','/app-lank/laddorder/*']);
+  const appleExisting = await apple(new Request(origin + '/.well-known/apple-app-site-association')).json();
+  assert.deepEqual(appleExisting.applinks.details[0].paths, ['/app-lank/faktura/*','/app-lank/avtal/*','/app-lank/support/*','/app-lank/inkorg']);
 });

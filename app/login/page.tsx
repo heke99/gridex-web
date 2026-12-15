@@ -139,8 +139,9 @@ export default async function LoginPage({ searchParams }: Props) {
               <input type="hidden" name="next" value={next} />
 
               <div className="space-y-2">
-                <label className="text-sm text-white/75">E-post</label>
+                <label htmlFor="login-email" className="text-sm text-white/75">E-post</label>
                 <input
+                  id="login-email"
                   name="email"
                   type="email"
                   autoComplete="email"
@@ -151,8 +152,9 @@ export default async function LoginPage({ searchParams }: Props) {
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm text-white/75">Lösenord</label>
+                <label htmlFor="login-password" className="text-sm text-white/75">Lösenord</label>
                 <input
+                  id="login-password"
                   name="password"
                   type="password"
                   autoComplete="current-password"

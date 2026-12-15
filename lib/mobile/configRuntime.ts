@@ -45,19 +45,26 @@ export async function activeMobileConfig(): Promise<MobileConfig> {
   return config
 }
 
+export async function readMobileAccessPolicy(installation: ReturnType<typeof parseMobileInstallation>) {
+  let config: MobileConfig
+  try {
+    config = await activeMobileConfig()
+  } catch {
+    return Response.json({ code: 'app_config_unavailable', error: 'Appens driftstatus kan inte verifieras just nu.' },
+      { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
+  }
+  const update = mobileUpdateFor(installation, config.versionPolicies, config.expiresAt)
+  if (update?.status === 'required') return Response.json({ code: 'app_update_required', error: 'Uppdatera Gridex-appen för att fortsätta.',
+    revision: config.revision, update }, { status: 426, headers: { 'Cache-Control': 'private, no-store' } })
+  return { config }
+}
+
 export function withMobileFeature(feature: MobileFeature | undefined, handle: (request: Request) => Promise<Response>) {
   async function handleFeature(request: Request, installation: ReturnType<typeof parseMobileInstallation>): Promise<Response> {
     if (feature && process.env.GRIDEX_MOBILE_API_ENABLED === 'true' && process.env.GRIDEX_MOBILE_CONFIG_ENABLED === 'true') {
-      let config: MobileConfig
-      try {
-        config = await activeMobileConfig()
-      } catch {
-        return Response.json({ code: 'app_config_unavailable', error: 'Appens driftstatus kan inte verifieras just nu.' },
-          { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
-      }
-      const update = mobileUpdateFor(installation, config.versionPolicies, config.expiresAt)
-      if (update?.status === 'required') return Response.json({ code: 'app_update_required', error: 'Uppdatera Gridex-appen för att fortsätta.',
-        revision: config.revision, update }, { status: 426, headers: { 'Cache-Control': 'private, no-store' } })
+      const policy = await readMobileAccessPolicy(installation)
+      if (policy instanceof Response) return policy
+      const { config } = policy
       if (config.features[feature] !== 'available') {
         const maintenance = config.features[feature] === 'maintenance'
         return Response.json({ code: maintenance ? 'app_feature_maintenance' : 'app_feature_disabled',

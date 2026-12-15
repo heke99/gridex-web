@@ -1,4 +1,5 @@
 import { customerContractPriceModel, customerContractProjections } from '../customerPortal/contractProjection';
+import { projectInvoicePeriod } from '../../packages/customer-backend/projection.mjs';
 
 export type Resource = 'contracts' | 'sites' | 'invoices';
 type Row = Record<string, unknown>;
@@ -38,6 +39,7 @@ export function normalizeResource(resource: Resource, payload: unknown): Row[] {
     }
     return { reference, number: text(row, 'invoice_number'), status: text(row, 'status'),
       amount: typeof row.amount_inc_vat === 'number' && Number.isFinite(row.amount_inc_vat) ? row.amount_inc_vat : null,
-      currency: text(row, 'currency'), dueDate: text(row, 'due_date'), paidAt: text(row, 'paid_at') };
+      currency: text(row, 'currency'), dueDate: text(row, 'due_date'), paidAt: text(row, 'paid_at'),
+      ...projectInvoicePeriod(row.period_start, row.period_end) };
   });
 }

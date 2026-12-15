@@ -10,7 +10,25 @@
     "deploymentEnabled": {
       "main": false,
       "codex/gridex-public-first-release": false,
-      "codex/gridex-guide-storage": false
+      "codex/gridex-guide-storage": false,
+      "codex/gridex-web-charging-review": false,
+      "codex/gridex-web-charging-order-history": false,
+      "codex/gridex-web-charging-request-trace": false,
+      "codex/gridex-web-charging-active-sessions": false,
+      "codex/gridex-web-charging-fleet-read": false,
+      "codex/gridex-web-charging-cost-breakdown": false,
+      "codex/gridex-web-charging-order-agreement": false,
+      "codex/gridex-web-charging-contract-lifecycle": false,
+      "codex/gridex-web-charging-fleet-management": false,
+      "codex/gridex-web-charging-home-settlement": false,
+      "codex/gridex-web-charging-fleet-export-handoff": false,
+      "codex/gridex-web-charging-fallback-expiry": false,
+      "codex/gridex-web-charging-account-recovery": false,
+      "codex/gridex-web-charging-scoped-history-retry": false,
+      "codex/gridex-web-charging-terms-evidence": false,
+      "codex/gridex-web-charging-checkout-state": false,
+      "codex/gridex-web-charging-accessible-history": false,
+      "codex/gridex-web-account-portal-host": false
     }
   },
   "crons": [

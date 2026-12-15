@@ -25,8 +25,10 @@ adapter in your own environment. Customer rows are not copied during export.
 GET data keys contain arrays. Row reference is a nonempty canonical string.
 Exact field whitelists/validation: apps/mobile/src/customerData.ts and detailData.ts;
 detail types: packages/mobile-foundation/src/customerDetails.ts. Null values mean
-unknown, never invented defaults. List all projected fields explicitly, including
-nulls. A normal list has shape {"data":{"profile":[{"reference":"...", ...}]}}.
+unknown, never invented defaults. List all required projected fields explicitly,
+including nulls. A normal list has shape {"data":{"profile":[{"reference":"...", ...}]}}.
+Electricity invoice rows may include `periodStart` and `periodEnd` as verified
+Stockholm calendar dates in `YYYY-MM-DD` format.
 Support GET accepts only a bounded cursor and returns page.hasMore (boolean or null)
 and page.nextCursor (string or null). hasMore=true requires a nonempty nextCursor.
 The first support detail request returns the case and the first message page. A request

@@ -12,6 +12,7 @@ export type MobileConfig = {
   expiresAt: string | null;
   features: Record<MobileFeature, MobileFeatureMode>;
   banner: { message: string; expiresAt: string | null; link: 'support' | 'portal' | null } | null;
+  charging?: 'available';
   versionPolicies?: MobileVersionPolicy[];
 };
 
@@ -52,6 +53,7 @@ export function parseMobileConfig(value: unknown): MobileConfig | null {
   const versionPolicies = row.versionPolicies === undefined ? undefined : parseMobileVersionPolicies(row.versionPolicies);
   if (versionPolicies === null) return null;
   return { schemaVersion: 1, revision: row.revision, effectiveAt: row.effectiveAt, expiresAt: row.expiresAt, features: modes, banner,
+    ...(row.charging === 'available' ? { charging: 'available' as const } : {}),
     ...(versionPolicies === undefined ? {} : { versionPolicies }) };
 }
 

@@ -25,6 +25,8 @@ Public build configuration:
 - EXPO_PUBLIC_CUSTOMER_API_URL: HTTPS tenant backend origin.
 - EXPO_PUBLIC_CONTRACT_WEB_ORIGIN: optional HTTPS customer website origin for
   recovery/contracts/support handoffs when the API is hosted separately.
+  Required in signed builds using `EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN`; set it
+  to the customer website origin configured as `GRIDEX_CHARGING_WEB_ORIGIN`.
 - EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL: `store` for the public store or
   `preview` for TestFlight or Play testing. Leave it empty for development.
 

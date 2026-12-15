@@ -1,0 +1,604 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gridex kundapp – Laddning",
+    "version": "1.11.0",
+    "description": "The paths are relative to the installed application's configured customer API origin. The bearer is a confirmed Gridex customer session. X-Gridex-App selects an eligible build. The charging platform independently verifies the current link, membership and product entitlement on every read. A supplied account is a selection among eligible accounts. Responses are private and non-cacheable."
+  },
+  "security": [{ "gridexSession": [] }],
+  "paths": {
+    "/api/mobile/customer/charging/overview": {
+      "get": {
+        "operationId": "getMobileChargingOverview",
+        "summary": "Read available accounts, vehicles, subscriptions, current charging and a page of session history",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/SelectedAccount" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": {
+            "description": "Current charging overview. The activeSessions collection is independent of the history cursor and can be absent on older charging platform revisions.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OverviewResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/orders": {
+      "get": {
+        "operationId": "listMobileChargingOrders",
+        "summary": "Read the selected charging account's order history",
+        "description": "Requires current owner or billing membership. Returns up to 25 orders newest first. Follow nextCursor with the same account. Each query parameter may appear once.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/RequiredAccount" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": {
+            "description": "A page of customer-facing order summaries. A customer can open the returned UUID with the order detail operation.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OrdersResponse" },
+                "example": { "data": { "charging": { "accountId": "11111111-1111-4111-8111-111111111111", "orders": [{ "accountId": "11111111-1111-4111-8111-111111111111", "id": "22222222-2222-4222-8222-222222222222", "vehicleId": null, "plate": null, "status": "paid", "createdAt": "2026-12-01T10:00:00.000Z" }], "page": { "hasMore": false, "nextCursor": null } } } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/vehicles": {
+      "get": {
+        "operationId": "listMobileChargingVehicles",
+        "summary": "Read a page of vehicles in the selected charging account",
+        "description": "Up to 25 vehicles are returned in registration-plate and UUID order. Drivers see vehicles allowed by their current grants. Follow nextCursor with the same account and operation. Each query parameter may appear once.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/RequiredAccount" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": {
+            "description": "A page of customer-facing vehicle fields.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VehiclesResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/roaming-cost-periods": {
+      "get": {
+        "operationId": "listMobileChargingFleetCostPeriods",
+        "summary": "Read sealed public charging costs for the selected business account",
+        "description": "Requires current owner or billing membership in the selected business charging account. Up to 25 sealed periods are returned newest first. Amounts in minor SEK exclude VAT. The decimal strings preserve ledger precision, including negative corrections. Each query parameter may appear once.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/RequiredAccount" }, { "$ref": "#/components/parameters/FleetMonthCursor" }],
+        "responses": {
+          "200": {
+            "description": "One page of sealed period totals for public charging.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FleetCostsResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/roaming-cost-periods/{month}/vehicle-totals": {
+      "get": {
+        "operationId": "getMobileChargingFleetVehicleCosts",
+        "summary": "Read vehicle costs and unassigned totals for a sealed period",
+        "description": "Requires current owner or billing membership in the selected business charging account. The selected month must be sealed. Follow the cursor with the same account and month. Public charging amounts in minor SEK exclude VAT. The weighted average is rounded to the nearest minor unit per kWh, with absolute half units rounded away from zero. The unassigned total covers the full period on every page.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/RequiredAccount" }, { "$ref": "#/components/parameters/FleetMonth" }, { "$ref": "#/components/parameters/FleetVehicleCursor" }],
+        "responses": {
+          "200": {
+            "description": "A page of sealed vehicle totals and the selected month's unassigned total.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FleetVehicleCostsResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/roaming-cost-periods/{month}/unassigned": {
+      "get": {
+        "operationId": "listMobileChargingFleetUnassignedCosts",
+        "summary": "Read unassigned charging entries for a sealed period",
+        "description": "Requires current owner or billing membership in the selected business charging account. Returns up to 25 sealed evidence revisions in evidence ID order. Follow nextCursor with the same account, month and operation. Amounts in minor SEK exclude VAT. Energy and signed costs use exact decimal strings.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Installation" },
+          { "$ref": "#/components/parameters/RequiredAccount" },
+          { "$ref": "#/components/parameters/FleetMonth" },
+          { "$ref": "#/components/parameters/FleetUnassignedCursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of sealed public charging entries without a vehicle assignment.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FleetUnassignedCostsResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/invoices": {
+      "get": {
+        "operationId": "listMobileChargingInvoices",
+        "summary": "Read verified home charging invoice metadata",
+        "description": "Requires an approved charging build and an enabled mobile invoices feature. Read the initial page without a query to resolve the customer's eligible personal charging account. For the next page, send that account and the cursor from the latest page. Each query parameter may appear once. The result contains invoice metadata only.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Installation" },
+          { "$ref": "#/components/parameters/SelectedAccount" },
+          { "$ref": "#/components/parameters/ChargingInvoiceCursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to four verified invoices for the eligible personal account. A null account means no eligible personal account was selected.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChargingInvoicesResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/home-settlements": {
+      "get": {
+        "operationId": "listMobileChargingHomeSettlements",
+        "summary": "Read stored calculated home charging figures for a subscription",
+        "description": "Requires a current personal owner and the subscription's accepted V5 terms. Shows saved base figures for closed Swedish calendar months. A later correction is handled outside this view. The results describe calculated amounts. Each query parameter may appear once.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Installation" },
+          { "$ref": "#/components/parameters/RequiredAccount" },
+          { "$ref": "#/components/parameters/HomeSubscription" },
+          { "$ref": "#/components/parameters/HomeMonthCursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 25 saved closed periods for the selected subscription. An empty page means no qualifying base is available to show.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HomeSettlementsResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/orders/{reference}": {
+      "get": {
+        "operationId": "getMobileChargingOrder",
+        "summary": "Read a charging order when its account allows access to this customer",
+        "description": "Requires current owner or billing membership in the order's charging account. The reference is a lowercase UUID. The operation has no query parameters.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/Reference" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OrderDetail" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/mobile/customer/charging/sessions/{reference}": {
+      "get": {
+        "operationId": "getMobileChargingSession",
+        "summary": "Read one session within the customer's current charging scope",
+        "description": "Driver access follows current vehicle grants. The reference is a lowercase UUID. The operation has no query parameters.",
+        "parameters": [{ "$ref": "#/components/parameters/Installation" }, { "$ref": "#/components/parameters/Reference" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/SessionDetail" },
+          "400": { "$ref": "#/components/responses/InvalidInput" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/AccessDenied" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/LinkRequired" },
+          "426": { "$ref": "#/components/responses/UpdateRequired" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "gridexSession": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } },
+    "headers": {
+      "Private": { "schema": { "type": "string", "const": "private, no-store" } },
+      "RequestId": { "description": "Gridex Web issues a new request identifier for each request.", "schema": { "type": "string", "format": "uuid" } }
+    },
+    "parameters": {
+      "Installation": { "name": "X-Gridex-App", "in": "header", "required": true, "description": "platform/channel/applicationId/version/build/os of the installation", "schema": { "type": "string", "maxLength": 200 } },
+      "SelectedAccount": { "name": "account", "in": "query", "description": "Select an already eligible charging account.", "schema": { "$ref": "#/components/schemas/Id" } },
+      "RequiredAccount": { "name": "account", "in": "query", "required": true, "description": "The selected eligible charging account for this read.", "schema": { "$ref": "#/components/schemas/Id" } },
+      "Cursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same operation and account.", "schema": { "$ref": "#/components/schemas/Cursor" } },
+      "ChargingInvoiceCursor": { "name": "cursor", "in": "query", "description": "Opaque invoice cursor. Requires the account returned with this cursor.", "schema": { "$ref": "#/components/schemas/ChargingInvoiceCursor" } },
+      "FleetMonthCursor": { "name": "cursor", "in": "query", "description": "Read periods earlier than this month in the selected business account.", "schema": { "$ref": "#/components/schemas/FleetMonth" } },
+      "FleetMonth": { "name": "month", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/FleetMonth" } },
+      "FleetVehicleCursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for the same selected business account and month.", "schema": { "$ref": "#/components/schemas/Cursor" } },
+      "FleetUnassignedCursor": { "name": "cursor", "in": "query", "description": "Opaque cursor for unassigned entries in the same selected business account and month.", "schema": { "$ref": "#/components/schemas/Cursor" } },
+      "HomeSubscription": { "name": "subscription", "in": "query", "required": true, "description": "The selected eligible subscription in the selected personal account.", "schema": { "$ref": "#/components/schemas/Id" } },
+      "HomeMonthCursor": { "name": "cursor", "in": "query", "description": "Read earlier months for this account and subscription.", "schema": { "$ref": "#/components/schemas/FleetMonth" } },
+      "Reference": { "name": "reference", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" } }
+    },
+    "responses": {
+      "OrderDetail": {
+        "description": "One scoped charging order.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderDetailResponse" } } }
+      },
+      "SessionDetail": {
+        "description": "One scoped charging session.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/Private" }, "X-Request-ID": { "$ref": "#/components/headers/RequestId" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionDetailResponse" } } }
+      },
+      "InvalidInput": { "description": "Invalid request parameters or an invalid charging cursor (charging_cursor_invalid).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unauthenticated": { "description": "Missing, expired or unconfirmed Gridex customer session.", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "AccessDenied": { "description": "Current scope, link, membership or product access is denied (charging_access_denied), or the mobile invoices feature is disabled (app_feature_disabled).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "Build or feature unavailable, or detail reference unavailable (charging_item_not_found).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "LinkRequired": { "description": "The customer needs to link an existing charging account (charging_link_required).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "UpdateRequired": { "description": "Mobile release policy requires an app update (app_update_required).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateRequired" } } } },
+      "Unavailable": { "description": "Auth, charging API or mobile release configuration is temporarily unavailable (charging_unavailable or app_config_unavailable), or the mobile invoices feature is in maintenance (app_feature_maintenance).", "headers": { "X-Request-ID": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "Id": { "type": "string", "format": "uuid" },
+      "Cursor": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,512}$" },
+      "ChargingInvoiceCursor": { "type": "string", "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])\\.[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" },
+      "FleetMonth": { "type": "string", "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$" },
+      "NonnegativeDecimalInteger": { "type": "string", "pattern": "^(?:0|[1-9][0-9]*)$" },
+      "SignedDecimalInteger": { "type": "string", "pattern": "^(?:0|-?[1-9][0-9]*)$" },
+      "Date": { "type": "string", "format": "date-time" },
+      "OrderStatus": { "enum": ["pending", "paid", "blocked", "refunded"] },
+      "CheckoutFailure": { "enum": ["expired", "async_payment_failed"], "description": "A stored payment-provider result for a pending order. An absent value keeps the ordinary pending status." },
+      "SessionStatus": { "enum": ["pending", "uncertain", "charging", "stopping", "completed", "failed"] },
+      "ActiveSessionStatus": { "enum": ["pending", "uncertain", "charging", "stopping"] },
+      "EnergyWh": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+      "NullableId": { "anyOf": [{ "$ref": "#/components/schemas/Id" }, { "type": "null" }] },
+      "Label": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "NullableLabel": { "anyOf": [{ "$ref": "#/components/schemas/Label" }, { "type": "null" }] },
+      "Page": {
+        "type": "object", "required": ["hasMore", "nextCursor"], "additionalProperties": false,
+        "properties": { "hasMore": { "type": "boolean" }, "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] } },
+        "if": { "properties": { "hasMore": { "const": true } } },
+        "then": { "properties": { "nextCursor": { "$ref": "#/components/schemas/Cursor" } } },
+        "else": { "properties": { "nextCursor": { "type": "null" } } }
+      },
+      "Account": {
+        "type": "object", "required": ["id", "kind", "name"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "kind": { "enum": ["personal", "business"] }, "name": { "$ref": "#/components/schemas/Label" }, "canReadRoamingCostPeriods": { "type": "boolean", "description": "Indicates current eligibility for sealed business cost periods." }, "energyAccess": { "enum": ["plan", "next", "none"], "description": "Optional pilot display mode. A next-departure read still requires an individual active grant and current assignment." }, "canManageFleetVehicles": { "type": "boolean", "description": "Indicates current ownership of an eligible business charging account. The charging portal verifies access again before vehicle registration." } }
+      },
+      "Vehicle": {
+        "type": "object", "required": ["id", "plate", "verified"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "plate": { "$ref": "#/components/schemas/Label" }, "verified": { "type": "boolean" } }
+      },
+      "Subscription": {
+        "type": "object", "required": ["id", "vehicleId", "contract", "billing", "endsAt"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "contract": { "enum": ["pending", "active", "ended"] }, "billing": { "enum": ["pending", "paid", "past_due", "blocked"] }, "endsAt": { "$ref": "#/components/schemas/Date" }, "cancellation": { "$ref": "#/components/schemas/ChargingCancellation" }, "homeSettlementAvailable": { "type": "boolean", "description": "The current owner can open the home figures for this subscription when true." } }
+      },
+      "ChargingCancellation": {
+        "type": "object", "required": ["status"], "additionalProperties": false,
+        "description": "Saved cancellation evidence for a current owner or billing member. The requested end and the saved provider end may differ while the case is reconciled.",
+        "dependentRequired": { "requestedEndAt": ["requestedAt"] },
+        "properties": {
+          "status": { "enum": ["pending", "confirmed", "review_required"] },
+          "requestedAt": { "$ref": "#/components/schemas/Date" },
+          "requestedEndAt": { "$ref": "#/components/schemas/Date" },
+          "confirmedEndAt": { "$ref": "#/components/schemas/Date" }
+        },
+        "if": { "properties": { "status": { "const": "confirmed" } } },
+        "then": { "required": ["confirmedEndAt"] },
+        "else": { "required": ["requestedAt"] }
+      },
+      "Session": {
+        "type": "object", "required": ["id", "vehicleId", "status", "createdAt", "energyWh"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "status": { "$ref": "#/components/schemas/SessionStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "$ref": "#/components/schemas/EnergyWh" } }
+      },
+      "ActiveSession": {
+        "type": "object", "required": ["id", "vehicleId", "plate", "status", "createdAt"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/ActiveSessionStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" } }
+      },
+      "ActiveSessions": {
+        "type": "object", "required": ["items", "hasMore"], "additionalProperties": false,
+        "properties": { "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/ActiveSession" } }, "hasMore": { "type": "boolean" } },
+        "if": { "properties": { "hasMore": { "const": true } } },
+        "then": { "properties": { "items": { "type": "array", "minItems": 25 } } }
+      },
+      "Order": {
+        "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" } },
+        "dependentSchemas": { "checkoutFailure": { "properties": { "status": { "const": "pending" } } } }
+      },
+      "OrderDetail": {
+        "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" }, "agreement": { "$ref": "#/components/schemas/ChargingOrderAgreement" }, "withdrawal": { "$ref": "#/components/schemas/ChargingWithdrawal" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" }, "initialInvoiceAvailable": { "const": true, "description": "The personal subscription order can be checked for its first invoice in the customer web portal." } },
+        "dependentSchemas": {
+          "checkoutFailure": { "properties": { "status": { "const": "pending" } } },
+          "initialInvoiceAvailable": { "properties": { "status": { "enum": ["paid", "refunded"] } } }
+        }
+      },
+      "ChargingWithdrawal": {
+        "type": "object", "required": ["status", "receivedAt"], "additionalProperties": false,
+        "description": "The stored status of an order withdrawal visible to the current account owner. A positive refund in minor SEK is present only for a closed case with verified payment-provider evidence.",
+        "properties": {
+          "status": { "enum": ["received", "approved", "rejected", "refund_pending", "closed", "reconciliation_required"] },
+          "receivedAt": { "$ref": "#/components/schemas/Date" },
+          "decidedAt": { "$ref": "#/components/schemas/Date" },
+          "closedAt": { "$ref": "#/components/schemas/Date" },
+          "cancellationConfirmedAt": { "$ref": "#/components/schemas/Date" },
+          "refundedAmountMinor": { "type": "string", "pattern": "^[1-9][0-9]*$" }
+        },
+        "dependentSchemas": {
+          "refundedAmountMinor": { "required": ["closedAt"], "properties": { "status": { "const": "closed" } } }
+        }
+      },
+      "ChargingOrderAgreement": {
+        "type": "object", "required": ["name", "amountMinor", "currency", "termsVersion", "acceptedAt"], "additionalProperties": false,
+        "description": "The stored explicitly accepted agreement for a qualifying paid or refunded recurring charging order. The amount is the original monthly price in minor SEK. Older orders without acceptance evidence omit this object.",
+        "properties": {
+          "name": { "type": "string", "pattern": "\\S" },
+          "amountMinor": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+          "currency": { "const": "SEK" },
+          "termsVersion": { "type": "string", "pattern": "\\S" },
+          "acceptedAt": { "$ref": "#/components/schemas/Date" },
+          "confirmedAt": { "$ref": "#/components/schemas/Date" },
+          "termsDocument": { "$ref": "#/components/schemas/ChargingTermsDocumentEvidence" }
+        }
+      },
+      "ChargingTermsDocumentEvidence": {
+        "type": "object", "required": ["path", "sha256", "issuerName", "issuerOrganizationNumber"], "additionalProperties": false,
+        "description": "Optional evidence of the immutable v5 PDF sealed at acceptance. The path and digest correspond to the accepted agreement version.",
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string" },
+          "issuerName": { "const": "Trafexa Nordic AB" },
+          "issuerOrganizationNumber": { "const": "556855-4884" }
+        },
+        "oneOf": [
+          { "properties": { "path": { "const": "/terms/privat-2026-11-13-v5.pdf" }, "sha256": { "const": "1e0bc599341136f264ce5accd590253e48309e6f1365807f4111f5f0b4fa8f39" } } },
+          { "properties": { "path": { "const": "/terms/sandbox-private-2026-11-13-v5.pdf" }, "sha256": { "const": "53b07e7a2a4c0e62455149bebd3b6755210da62f59faf5fc8d46810aa087e6df" } } }
+        ]
+      },
+      "SessionDetail": {
+        "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/SessionStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "$ref": "#/components/schemas/EnergyWh" } }
+      },
+      "Overview": {
+        "type": "object", "required": ["accounts", "accountId", "vehicles", "subscriptions", "sessions", "page"], "additionalProperties": false,
+        "properties": {
+          "accounts": { "type": "array", "items": { "$ref": "#/components/schemas/Account" } },
+          "accountId": { "$ref": "#/components/schemas/Id" },
+          "vehicles": { "type": "array", "items": { "$ref": "#/components/schemas/Vehicle" } },
+          "vehiclesHasMore": { "type": "boolean", "description": "The authorized vehicle collection continues beyond the overview preview." },
+          "subscriptions": { "type": "array", "items": { "$ref": "#/components/schemas/Subscription" } },
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Session" } },
+          "activeSessions": { "$ref": "#/components/schemas/ActiveSessions" },
+          "page": { "$ref": "#/components/schemas/Page" }
+        }
+      },
+      "Orders": {
+        "type": "object", "required": ["accountId", "orders", "page"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "orders": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/Order" } }, "page": { "$ref": "#/components/schemas/Page" } }
+      },
+      "Vehicles": {
+        "type": "object", "required": ["accountId", "items", "nextCursor"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/Vehicle" } }, "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] } }
+      },
+      "FleetCostPeriod": {
+        "type": "object", "required": ["month", "closedAt", "documentCount", "publicEnergyWh", "publicCostExcludingVatMinor", "currency"], "additionalProperties": false,
+        "properties": {
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "closedAt": { "$ref": "#/components/schemas/Date" },
+          "documentCount": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicEnergyWh": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicCostExcludingVatMinor": { "$ref": "#/components/schemas/SignedDecimalInteger" },
+          "currency": { "const": "SEK" },
+          "vehicleTotalsAvailable": { "type": "boolean", "description": "When true, the client can open the period's vehicle totals." }
+        }
+      },
+      "FleetCosts": {
+        "type": "object", "required": ["accountId", "items", "nextCursor"], "additionalProperties": false,
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetCostPeriod" } }, "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/FleetMonth" }, { "type": "null" }] } }
+      },
+      "FleetCostTotal": {
+        "type": "object", "required": ["documentCount", "publicEnergyWh", "publicCostExcludingVatMinor", "weightedPublicCostExcludingVatMinorPerKwh"],
+        "properties": {
+          "documentCount": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicEnergyWh": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicCostExcludingVatMinor": { "$ref": "#/components/schemas/SignedDecimalInteger" },
+          "weightedPublicCostExcludingVatMinorPerKwh": { "description": "Weighted public charging cost in minor SEK per kWh, null when energy is zero.", "anyOf": [{ "$ref": "#/components/schemas/SignedDecimalInteger" }, { "type": "null" }] }
+        }
+      },
+      "FleetVehicleCost": {
+        "type": "object", "$ref": "#/components/schemas/FleetCostTotal", "required": ["vehicleId", "plate"], "unevaluatedProperties": false,
+        "properties": {
+          "vehicleId": { "$ref": "#/components/schemas/Id" },
+          "plate": { "description": "Current registration when available in the selected account.", "type": ["string", "null"], "minLength": 1, "maxLength": 200 }
+        }
+      },
+      "FleetVehicleCosts": {
+        "type": "object", "required": ["accountId", "month", "items", "unassigned", "nextCursor"], "additionalProperties": false,
+        "properties": {
+          "accountId": { "$ref": "#/components/schemas/Id" },
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetVehicleCost" } },
+          "unassigned": { "type": "object", "$ref": "#/components/schemas/FleetCostTotal", "unevaluatedProperties": false },
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] },
+          "portalExportAvailable": { "type": "boolean", "description": "When true, the charging portal supports a separate authenticated CSV export for this closed month." },
+          "unassignedItemsAvailable": { "type": "boolean", "description": "When true, the client can open the sealed entries behind the unassigned total." }
+        }
+      },
+      "FleetUnassignedCost": {
+        "type": "object", "required": ["evidenceId", "revision", "startsAt", "endsAt", "energyWh", "publicCostExcludingVatMinor"], "additionalProperties": false,
+        "properties": {
+          "evidenceId": { "$ref": "#/components/schemas/Id" },
+          "revision": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "startsAt": { "$ref": "#/components/schemas/NonnegativeDecimalInteger", "description": "Start of the charging entry in Unix epoch milliseconds." },
+          "endsAt": { "$ref": "#/components/schemas/NonnegativeDecimalInteger", "description": "End of the charging entry in Unix epoch milliseconds." },
+          "energyWh": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+          "publicCostExcludingVatMinor": { "$ref": "#/components/schemas/SignedDecimalInteger" }
+        }
+      },
+      "FleetUnassignedCosts": {
+        "type": "object", "required": ["accountId", "month", "items", "nextCursor"], "additionalProperties": false,
+        "properties": {
+          "accountId": { "$ref": "#/components/schemas/Id" },
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/FleetUnassignedCost" } },
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/Cursor" }, { "type": "null" }] }
+        }
+      },
+      "ChargingInvoice": {
+        "type": "object", "required": ["subscriptionId", "month", "issuer", "invoiceNumber", "status"], "additionalProperties": false,
+        "properties": {
+          "subscriptionId": { "$ref": "#/components/schemas/Id" },
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "issuer": { "const": "Trafexa Nordic AB" },
+          "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "status": { "enum": ["open", "paid", "uncollectible"] }
+        }
+      },
+      "ChargingInvoices": {
+        "type": "object", "required": ["accountId", "items", "nextCursor"], "additionalProperties": false,
+        "properties": {
+          "accountId": { "$ref": "#/components/schemas/NullableId" },
+          "items": { "type": "array", "maxItems": 4, "items": { "$ref": "#/components/schemas/ChargingInvoice" } },
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/ChargingInvoiceCursor" }, { "type": "null" }] }
+        },
+        "if": { "properties": { "accountId": { "type": "null" } } },
+        "then": { "properties": { "items": { "type": "array", "maxItems": 0 }, "nextCursor": { "type": "null" } } }
+      },
+      "HomeSettlementPeriod": {
+        "type": "object", "required": ["month", "currency", "reimbursement", "surcharge"], "additionalProperties": false,
+        "properties": {
+          "month": { "$ref": "#/components/schemas/FleetMonth" },
+          "currency": { "const": "SEK" },
+          "reimbursement": {
+            "type": "object", "required": ["status", "amountIncludingVatMinor"], "additionalProperties": false,
+            "properties": {
+              "status": { "const": "calculated" },
+              "amountIncludingVatMinor": { "type": "string", "pattern": "^(?:0|-[1-9][0-9]*)$" },
+              "energyWh": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" }
+            }
+          },
+          "surcharge": {
+            "oneOf": [
+              {
+                "type": "object", "required": ["status", "amountExcludingVatMinor", "amountIncludingVatMinor"], "additionalProperties": false,
+                "properties": {
+                  "status": { "const": "calculated" },
+                  "amountExcludingVatMinor": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
+                  "amountIncludingVatMinor": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" }
+                }
+              },
+              {
+                "type": "object", "required": ["status"], "additionalProperties": false,
+                "properties": { "status": { "enum": ["pending", "not_applicable"] } }
+              }
+            ]
+          }
+        }
+      },
+      "HomeSettlements": {
+        "type": "object", "required": ["accountId", "subscriptionId", "items", "nextCursor"], "additionalProperties": false,
+        "properties": {
+          "accountId": { "$ref": "#/components/schemas/Id" },
+          "subscriptionId": { "$ref": "#/components/schemas/Id" },
+          "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/HomeSettlementPeriod" } },
+          "nextCursor": { "anyOf": [{ "$ref": "#/components/schemas/FleetMonth" }, { "type": "null" }] }
+        }
+      },
+      "OverviewResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/Overview" } } } }
+      },
+      "OrdersResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/Orders" } } } }
+      },
+      "VehiclesResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/Vehicles" } } } }
+      },
+      "FleetCostsResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetCosts" } } } }
+      },
+      "FleetVehicleCostsResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetVehicleCosts" } } } }
+      },
+      "FleetUnassignedCostsResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/FleetUnassignedCosts" } } } }
+      },
+      "ChargingInvoicesResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/ChargingInvoices" } } } }
+      },
+      "HomeSettlementsResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/HomeSettlements" } } } }
+      },
+      "OrderDetailResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/OrderDetail" } } } }
+      },
+      "SessionDetailResponse": {
+        "type": "object", "required": ["data"], "additionalProperties": false,
+        "properties": { "data": { "type": "object", "required": ["charging"], "additionalProperties": false, "properties": { "charging": { "$ref": "#/components/schemas/SessionDetail" } } } }
+      },
+      "Error": {
+        "type": "object", "additionalProperties": false,
+        "properties": { "error": { "type": "string" }, "code": { "type": "string" } },
+        "anyOf": [{ "required": ["error"] }, { "required": ["code"] }]
+      },
+      "UpdateRequired": {
+        "type": "object", "required": ["error", "code", "revision", "update"], "additionalProperties": false,
+        "properties": {
+          "error": { "type": "string" }, "code": { "const": "app_update_required" }, "revision": { "type": "integer" },
+          "update": {
+            "type": "object", "required": ["status", "target", "storeUrl", "expiresAt"], "additionalProperties": false,
+            "properties": { "status": { "const": "required" }, "target": { "type": "object", "required": ["version", "build"], "properties": { "version": { "type": "string" }, "build": { "type": "string" } } }, "storeUrl": { "type": "string", "format": "uri" }, "expiresAt": { "$ref": "#/components/schemas/Date" } }
+          }
+        }
+      }
+    }
+  }
+}

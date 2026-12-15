@@ -34,15 +34,39 @@ if (signedBuild) {
     throw new Error('Signed Gridex builds require the distribution identifiers for the selected platform');
   }
 }
-const linkOrigin = process.env.EXPO_PUBLIC_APP_LINK_ORIGIN;
-const linkHost = linkOrigin ? new URL(linkOrigin) : null;
-if (linkHost && (linkHost.protocol !== 'https:' || linkHost.origin !== linkOrigin?.replace(/\/$/, '') || linkHost.port)) {
-  throw new Error('Invalid Gridex app link origin');
+function appLinkHost(value?: string) {
+  if (!value) return null;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.origin !== value.replace(/\/$/, '') || url.port) {
+    throw new Error('Invalid Gridex app link origin');
+  }
+  return url.host;
 }
-const intentLinks = linkHost ? [
-  ...['faktura', 'avtal', 'support'].map(section => ({ scheme: 'https', host: linkHost.host, pathPrefix: `/app-lank/${section}/` })),
-  { scheme: 'https', host: linkHost.host, path: '/app-lank/inkorg' },
-] : null;
+const linkHost = appLinkHost(process.env.EXPO_PUBLIC_APP_LINK_ORIGIN);
+const chargingLinkHost = appLinkHost(process.env.EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN);
+if (chargingLinkHost && chargingLinkHost === linkHost) {
+  throw new Error('Charging app links require a different host from the existing app links');
+}
+if (signedBuild && chargingLinkHost) {
+  try {
+    if (!appLinkHost(process.env.EXPO_PUBLIC_CONTRACT_WEB_ORIGIN)) throw new Error('Missing customer website origin');
+  } catch {
+    throw new Error('Signed charging app links require EXPO_PUBLIC_CONTRACT_WEB_ORIGIN to be an explicit HTTPS website origin');
+  }
+}
+const associatedDomains = [linkHost, chargingLinkHost].filter(Boolean).map(host => `applinks:${host}`);
+const intentFilters: NonNullable<NonNullable<ExpoConfig['android']>['intentFilters']> = [];
+if (linkHost) {
+  intentFilters.push({ action:'VIEW', autoVerify:true, category:['BROWSABLE', 'DEFAULT'], data:[
+    ...['faktura', 'avtal', 'support'].map(section => ({ scheme:'https', host:linkHost, pathPrefix:`/app-lank/${section}/` })),
+    { scheme:'https', host:linkHost, path:'/app-lank/inkorg' },
+  ] });
+}
+if (chargingLinkHost) {
+  intentFilters.push({ action:'VIEW', autoVerify:true, category:['BROWSABLE', 'DEFAULT'], data:
+    ['laddsession', 'laddorder'].map(section => ({ scheme:'https', host:chargingLinkHost, pathPrefix:`/app-lank/${section}/` })),
+  });
+}
 
 function configuredUpdates(projectRoot: string): { projectId: string; updates: NonNullable<ExpoConfig['updates']> } | null {
   if (process.env.GRIDEX_OTA_ENABLED !== 'true') return null;
@@ -83,10 +107,10 @@ export default function gridexConfig({ projectRoot }: ConfigContext): ExpoConfig
     orientation: 'portrait', userInterfaceStyle: 'dark',
     scheme,
     ios: { bundleIdentifier: iosIdentifier, buildNumber: iosBuild, supportsTablet: false,
-      ...(linkHost ? { associatedDomains: [`applinks:${linkHost.host}`] } : {}),
+      ...(associatedDomains.length ? { associatedDomains } : {}),
       infoPlist: { ITSAppUsesNonExemptEncryption: false } },
     android: { package: androidPackage, versionCode: Number(androidBuild),
-      ...(intentLinks ? { intentFilters: [{ action: 'VIEW', autoVerify: true, data: intentLinks, category: ['BROWSABLE', 'DEFAULT'] }] } : {}) },
+      ...(intentFilters.length ? { intentFilters } : {}) },
     updates: ota?.updates ?? { enabled: false },
     ...(ota ? { runtimeVersion: { policy: 'fingerprint' } } : {}),
     ...(projectId ? { extra: { eas: { projectId } } } : {}),

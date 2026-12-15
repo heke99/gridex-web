@@ -1,20 +1,23 @@
-import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
-import { customerInvoiceStatusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
+import { ChargingDetailPanel } from './ChargingDetailPanel';
+import { FamilySharing, IndependentBatteryEditor } from './EnergyEditor';
+import { ChargingPanel } from './ChargingPanel';
 import { ConsumptionPanel } from './ConsumptionPanel';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, TextInput, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {CustomerList,ContractSummary} from './CustomerList';
+import { CustomerInvoiceList } from './CustomerInvoiceList';
 import { PhoneEditor } from './PhoneEditor';
 import { CustomerExtraPanel } from './CustomerExtraPanel';
 import { useCustomerAccount } from './useCustomerAccount';
+import { useChargingLinkExpired } from './useChargingLinkExpired';
 import { customerWebOrigin } from './accountClient';
 import { SupportComposer } from './SupportComposer';
 import { InvoicePanel, SupportPanel } from './CustomerDetailPanels';
 import { contractWebUrl, customerEndpoint, moveOutWebUrl } from './customerEndpoint';
 import { customerBindingMessage, recoveryUrl, type Resource } from './customerData';
 import { mobileFeatureForResource, type MobileConfig } from '../../../packages/mobile-foundation/src/mobileConfig';
-import { customerAppTargetLabels, notificationAppTarget, type CustomerAppLinkState } from '../../../packages/mobile-foundation/src/customerAppLink';
+import { customerAppTarget, customerAppTargetLabels, isChargingAppTarget, notificationAppTarget, type ChargingAppTarget, type CustomerAppLinkState } from '../../../packages/mobile-foundation/src/customerAppLink';
 import type { PushRegistration } from '../../../packages/mobile-foundation/src/customerPush';
 
 type UpdatePush = (account: string, registration: PushRegistration) => Promise<boolean>;
@@ -29,8 +32,8 @@ export type CustomerPushControls = {
 };
 
 const labels: Record<Resource, string> = { contracts: 'Avtal', sites: 'Anläggningar', invoices: 'Fakturor', support: 'Support', profile:'Profil', notifications:'Meddelanden', documents:'Dokument', powers:'Fullmakter', acceptances:'Godkännanden' };
-export function CustomerAccess({ brand, consumption = false, config, customerLinks, push, signedOutNotice }: { brand: MobileBrand; consumption?: boolean; config?: MobileConfig | null; customerLinks?: CustomerAppLinkState; push?: CustomerPushControls; signedOutNotice?: React.ReactNode }) {
-  const a = useCustomerAccount(brand.id, consumption, customerLinks);
+export function CustomerAccess({ brand, consumption = false, charging = false, config, customerLinks, push, signedOutNotice }: { brand: MobileBrand; consumption?: boolean; charging?: boolean; config?: MobileConfig | null; customerLinks?: CustomerAppLinkState; push?: CustomerPushControls; signedOutNotice?: React.ReactNode }) {
+  const a = useCustomerAccount(brand.id, consumption || charging, charging ? undefined : customerLinks);
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [linkError, setLinkError] = useState('');
   const [invoiceQuestion, setInvoiceQuestion] = useState<string | null>(null);
@@ -44,6 +47,24 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
   const pushExpiresAt = push?.expiresAt;
   const openCustomerLink = customerLinks?.open;
   const resolvePushTarget = a.resolvePushTarget;
+  const pendingLink = customerLinks?.pending;
+  const chargingTarget = charging && pendingLink && isChargingAppTarget(pendingLink.target) ? pendingLink.target : null;
+  const chargingLinkExpired = useChargingLinkExpired(chargingTarget ? pendingLink?.expiresAt : undefined);
+  const bindLink = customerLinks?.bind;
+  const chargingLinkSequence = chargingTarget ? pendingLink?.sequence : undefined;
+  const chargingLinkAccount = chargingTarget ? pendingLink?.account : null;
+  useEffect(() => {
+    if (chargingLinkSequence !== undefined && !chargingLinkAccount && a.account && a.active && pendingLink && pendingLink.expiresAt > Date.now()) {
+      bindLink?.(chargingLinkSequence, a.account);
+    }
+  }, [a.account, a.active, bindLink, chargingLinkAccount, chargingLinkSequence, pendingLink]);
+  const openChargingTarget = (section: ChargingAppTarget['section'], reference: string) => {
+    const target = customerAppTarget(section, reference);
+    if (target && a.account) customerLinks?.open(target, a.account);
+  };
+  const dismissChargingTarget = () => {
+    if (chargingLinkSequence !== undefined) customerLinks?.resolve(chargingLinkSequence);
+  };
   useEffect(() => {
     if (!pendingPush || !a.account || !a.active || a.busy || !openCustomerLink || !consumePush || !bindPush) return;
     const account = a.account;
@@ -91,7 +112,7 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
   const t = brand.theme;
   const listResource = a.resource === 'invoiceDetail' ? 'invoices' : a.resource === 'supportDetail' ? 'support' : a.resource;
   const visibleRows = a.resource === 'notifications' && unread ? a.rows?.filter(row => row.status === 'unread' && !row.readAt) : a.rows;
-  const feature = mobileFeatureForResource(consumption ? 'consumption' : a.resource);
+  const feature = charging ? undefined : mobileFeatureForResource(consumption ? 'consumption' : a.resource);
   const paused = Boolean(feature && config && config.features[feature] !== 'available');
   const button = { minHeight: 48, padding: 14, borderRadius: 12, backgroundColor: t.accent };
   const input = { color: t.text, padding: 14, borderWidth: 1, borderColor: t.muted, borderRadius: 12 };
@@ -116,7 +137,7 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
       <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openRecovery()} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: t.accent }}>Glömt lösenord? Återställ på hemsidan</Text></Pressable>
     </> : <>
       <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>Mina sidor</Text>
-      {a.bindingProblem && <View style={{ gap: 8 }}>
+      {!charging && a.bindingProblem && <View style={{ gap: 8 }}>
         <Text accessibilityRole="alert" style={{ color: t.text }}>{customerBindingMessage(a.bindingProblem)}</Text>
         {customerWebOrigin && a.bindingProblem === 'customer_binding_required' && <Pressable accessibilityRole="link" style={button} onPress={() => void openBindingWeb('/aktivera-kundkonto')}>
           <Text style={{ color: t.accentText }}>Koppla kundkontot på webben</Text>
@@ -126,10 +147,27 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
         </Pressable>}
       </View>}
       {pushUnavailable && a.resource === 'notifications' && <Text accessibilityRole="alert" style={{ color: t.text }}>Aviseringens meddelande kunde inte öppnas. Inkorgen visas.</Text>}
-      {a.linkNotice && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.linkNotice}</Text>}
+      {!charging && a.linkNotice && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.linkNotice}</Text>}
       {paused && <Text accessibilityRole="alert" style={{ color: t.text }}>Funktionen är tillfälligt otillgänglig i appen.</Text>}
       {consumption && !paused && <ConsumptionPanel theme={t} read={a.readConsumption} initialPreference={a.consumptionPreference} onPreferenceChange={a.setConsumptionPreference} />}
-      {!consumption && <>
+      {charging && a.account && !chargingTarget && process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true' &&
+        <FamilySharing key={'family-'+a.account} call={a.planEnergy} theme={t}/>}
+      {charging && a.account && !chargingTarget && process.env.EXPO_PUBLIC_GRIDEX_INDEPENDENT_BATTERY==='true' &&
+        <IndependentBatteryEditor key={'battery-sites-'+a.account} call={a.planEnergy} theme={t}/>}
+      {charging && a.account && (chargingTarget && pendingLink ? (
+        chargingLinkExpired || (chargingLinkAccount && chargingLinkAccount !== a.account)
+          ? <View><Text accessibilityRole="alert" style={{color:t.text}}>Länken kunde inte öppnas för det aktuella kundkontot.</Text>
+            <Pressable accessibilityRole="button" style={button} onPress={dismissChargingTarget}><Text style={{color:t.accentText}}>Tillbaka till Laddning</Text></Pressable></View>
+          : chargingLinkAccount === a.account
+            ? <ChargingDetailPanel key={`${a.account}:${chargingLinkSequence}`} target={chargingTarget} theme={t} read={a.readChargingDetail} back={dismissChargingTarget} />
+            : <ActivityIndicator accessibilityLabel="Verifierar kundkontot" color={t.accent} />
+      ) : <ChargingPanel planEnergy={a.planEnergy} key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
+        readVehicles={a.readChargingVehicles} readFleetCosts={a.readChargingFleetCosts} readFleetVehicleCosts={a.readChargingFleetVehicleCosts}
+        readFleetUnassignedCosts={a.readChargingFleetUnassignedCosts}
+        readHomeSettlements={a.readChargingHomeSettlements}
+        openSession={customerLinks ? reference => openChargingTarget('laddsession', reference) : undefined}
+        openOrder={customerLinks ? reference => openChargingTarget('laddorder', reference) : undefined} />)}
+      {!consumption && !charging && <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {(Object.keys(labels) as Resource[]).map(resource => <Pressable key={resource} accessibilityRole="button" accessibilityState={{ selected: listResource === resource, disabled: a.navigationBlocked }} disabled={a.navigationBlocked} onPress={() => void a.switchView(resource)} style={{ minHeight: 48, padding: 10, borderWidth: 1, borderColor: listResource === resource ? t.accent : t.muted, borderRadius: 10 }}><Text style={{ color: t.text }}>{labels[resource]}</Text></Pressable>)}
       </View>
@@ -138,7 +176,12 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
         <Pressable accessibilityRole="button" accessibilityState={{ selected: !unread }} onPress={() => setUnread(false)} style={button}><Text style={{ color: t.accentText }}>Alla</Text></Pressable>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: unread }} onPress={() => setUnread(true)} style={button}><Text style={{ color: t.accentText }}>Olästa</Text></Pressable>
       </View>}
-      {visibleRows && <CustomerList key={a.resource} resource={listResource} rows={visibleRows} theme={t}>{row => {
+      {a.resource === 'invoices' && a.account && <CustomerInvoiceList key={a.account}
+        electricity={visibleRows ?? null} electricityHasMore={Boolean(a.nextCursor)} busy={a.busy} theme={t}
+        read={config?.charging === 'available' ? a.readChargingInvoices : undefined} webOrigin={customerWebOrigin}
+        loadMore={() => void a.loadMore()} reloadElectricity={() => void a.retry()}
+        openElectricity={reference => void a.select('invoiceDetail',reference)} />}
+      {a.resource !== 'invoices' && visibleRows && <CustomerList key={a.resource} resource={listResource} rows={visibleRows} theme={t}>{row => {
         const target = a.resource === 'notifications' && customerLinks ? notificationAppTarget(row.entityType, row.entityId) : null;
         return <View key={row.reference} style={{ gap: 6, paddingVertical: 10 }}>
         <Text style={{ color: t.text, fontWeight: '600' }}>{String(row.name ?? row.address ?? row.number ?? row.title ?? row.reference)}</Text>
@@ -169,13 +212,7 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
             <Text style={{ color: t.accent }}>Flyttanmälan och kvitton på webben</Text>
           </Pressable>
         </>}
-        {a.resource === 'invoices' && <>
-          <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.select('invoiceDetail', row.reference)} style={button}><Text style={{ color: t.accentText }}>Visa fakturadetaljer</Text></Pressable>
-          <Text style={{ color: t.text }}>{row.amount === null ? 'Belopp saknas' : `${row.amount} ${row.currency ?? '(valuta saknas)'}`}</Text>
-          <Text style={{ color: t.muted }}>Förfallodag: {formatCustomerDate(typeof row.dueDate === 'string' ? row.dueDate : null)}</Text>
-          {typeof row.paidAt === 'string' && formatCustomerDate(row.paidAt) !== '—' && <Text style={{ color: t.muted }}>Betald: {formatCustomerDate(row.paidAt)}</Text>}
-        </>}
-        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url),typeof row.version === 'string' ? row.version : undefined)} /> : <Text style={{ color: t.muted }}>Status: {a.resource === 'invoices' ? customerInvoiceStatusLabel(typeof row.status === 'string' ? row.status : null) : row.status ?? 'Uppgift saknas'}</Text>}
+        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url),typeof row.version === 'string' ? row.version : undefined)} /> : <Text style={{ color: t.muted }}>Status: {row.status ?? 'Uppgift saknas'}</Text>}
         </View>;
       }}</CustomerList>}
       {!a.bindingProblem && a.resource === 'support' && <SupportComposer theme={t} busy={a.busy} draft={a.supportDrafts.new}
@@ -183,7 +220,7 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
       {a.support && a.support.status !== 'closed' && a.support.status !== 'resolved' && <SupportComposer key={a.support.reference} theme={t} busy={a.busy} reply
         draft={a.supportDrafts[`case:${a.support.reference}`]} changeDraft={draft => a.saveSupportDraft(`case:${a.support!.reference}`, draft)}
         submit={(title, message) => a.submitSupport(title, message, a.support!.reference)} />}
-      {(a.resource === 'support' || a.resource === 'invoices') && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>{a.resource === 'invoices' ? 'Visa fler fakturor' : 'Visa fler ärenden'}</Text></Pressable>}
+      {a.resource === 'support' && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler ärenden</Text></Pressable>}
       {['sites', 'documents', 'notifications'].includes(a.resource) && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler</Text></Pressable>}
       {a.invoice && <InvoicePanel invoice={a.invoice} theme={t} busy={a.busy} back={() => void a.select('invoices')} openDocument={reference => void a.openDocument(a.invoice!.reference, reference, url => Linking.openURL(url))} />}
       {a.invoice && (!config || config.features.support === 'available') && <>
@@ -197,13 +234,13 @@ export function CustomerAccess({ brand, consumption = false, config, customerLin
       </>}
       {a.support && <SupportPanel detail={a.support} theme={t} busy={a.busy} back={() => void a.select('support')} openWeb={() => void openSupportWeb()} />}
       {a.support && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler meddelanden</Text></Pressable>}
-      <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.retry()} style={button}><Text style={{ color: t.accentText, textAlign: 'center' }}>Hämta igen</Text></Pressable>
+      {a.resource !== 'invoices' && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.retry()} style={button}><Text style={{ color: t.accentText, textAlign: 'center' }}>Hämta igen</Text></Pressable>}
       </>}
       </>}
     </>}
     {a.busy && <ActivityIndicator accessibilityLabel="Hämtar kunduppgifter" color={t.accent} />}
     {(a.error || linkError) !== '' && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.error || linkError}</Text>}
-    {a.active && a.account && !consumption && push?.settings(a.account, a.updatePush)}
+    {a.active && a.account && !consumption && !charging && push?.settings(a.account, a.updatePush)}
     {(a.busy || a.authenticated || a.logoutFailed) && <Pressable accessibilityRole="button" disabled={leaving || (a.busy && a.logoutFailed)} onPress={() => {
       setPassword(''); setLinkError(''); setInvoiceQuestion(null); setPushUnavailable(false);
       if (customerLinks?.pending) customerLinks.resolve(customerLinks.pending.sequence);

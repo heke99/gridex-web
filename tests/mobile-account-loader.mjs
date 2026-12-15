@@ -1,6 +1,38 @@
 import { stat } from 'node:fs/promises';
 const moduleUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
+const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|CustomerAccess|CustomerInvoiceList|ChargingPanel|EnergyEditor|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
+const chargingPushStubs = {
+  './src/ContractActions': 'export const ContractActions = () => null;',
+  './src/MarketPrices': 'export const MarketPrices = () => null;',
+  './src/PushSettings': 'export const PushSettings = () => null;',
+  './src/useGridexOta': "export const useGridexOta = () => ({status:'idle'});",
+  './src/useMobileConfig': "export const useMobileConfig = () => globalThis.__customerAppLinkFixture?.mobileConfig ?? ({config:{charging:'available',features:{contracts:'available',inbox:'available'}}});",
+  './CustomerDetailPanels': 'export const InvoicePanel = () => null, SupportPanel = () => null;',
+  './CustomerExtraPanel': 'export const CustomerExtraPanel = () => null;',
+  './SupportComposer': 'export const SupportComposer = () => null;',
+};
+
 export async function resolve(specifier, context, next) {
+  if (chargingPushView(context.parentURL)) {
+    if (specifier === 'react-native') return { url: moduleUrl(`
+      export const ActivityIndicator='ActivityIndicator', InputAccessoryView='InputAccessoryView', Pressable='Pressable',
+        ScrollView='ScrollView', StatusBar='StatusBar', Text='Text', TextInput='TextInput', View='View';
+      export const Alert={alert:(...args)=>globalThis.__energyAlert(...args)}, Keyboard={dismiss(){}}, Platform={OS:'ios'}, StyleSheet={create:styles=>styles};
+      export const Linking={openURL:(url)=>globalThis.__customerAppLinkFixture.open(url)};
+    `), shortCircuit: true };
+    if (specifier === 'react-native-safe-area-context') return { url: moduleUrl(`
+      export const SafeAreaProvider='SafeAreaProvider', SafeAreaView='SafeAreaView';
+      export const useSafeAreaInsets=()=>({top:0,bottom:0,left:0,right:0});
+    `), shortCircuit: true };
+    if (specifier === './src/accountClient' || specifier === './accountClient') return { url: moduleUrl(`
+      export const customerApi='https://tenant.test', customerWebOrigin='https://customer-web.test';
+    `), shortCircuit: true };
+    if (Object.hasOwn(chargingPushStubs, specifier)) return { url: moduleUrl(chargingPushStubs[specifier]), shortCircuit: true };
+    if (specifier.startsWith('.') && !/\.[a-z]+$/i.test(specifier)) {
+      const url = new URL(`${specifier}.tsx`, context.parentURL);
+      try { await stat(url); return { url: url.href, shortCircuit: true }; } catch { /* use existing test resolver */ }
+    }
+  }
   if (context.parentURL?.endsWith('/useGridexOta.ts')) {
     if (specifier === 'react-native') return { url: moduleUrl('export const AppState = globalThis.__gridexOtaFixture.appState;'), shortCircuit: true };
     if (specifier === 'expo-updates') return { url: moduleUrl(`
@@ -64,7 +96,7 @@ export async function resolve(specifier, context, next) {
     if (specifier === '@supabase/supabase-js') return { url: moduleUrl('export const createClient = (...args) => globalThis.__mobileAdapterFixture.createClient(...args);'), shortCircuit: true };
     if (specifier === 'expo-secure-store') return { url: moduleUrl('export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1; export const getItemAsync = (...a) => globalThis.__mobileAdapterFixture.get(...a); export const setItemAsync = (...a) => globalThis.__mobileAdapterFixture.set(...a); export const deleteItemAsync = (...a) => globalThis.__mobileAdapterFixture.remove(...a);'), shortCircuit: true };
   }
-  if (context.parentURL?.endsWith('/ConsumptionPanel.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', ActivityIndicator='ActivityIndicator';"),shortCircuit:true};
+  if ((context.parentURL?.endsWith('/ConsumptionPanel.tsx') || context.parentURL?.endsWith('/ChargingOrdersPanel.tsx')) && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', ActivityIndicator='ActivityIndicator';"),shortCircuit:true};
   if (context.parentURL?.endsWith('/CustomerList.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', TextInput='TextInput';"),shortCircuit:true};
   if (context.parentURL?.endsWith('/PhoneEditor.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', TextInput='TextInput';"),shortCircuit:true};
   if (context.parentURL?.endsWith('/MarketPrices.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', ActivityIndicator='ActivityIndicator'; export const AppState=globalThis.__marketFixture;"),shortCircuit:true};
@@ -81,7 +113,7 @@ export async function resolve(specifier, context, next) {
 }
 
 export async function load(url,context,next){
- if(url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||url.endsWith('/CustomerList.tsx')||url.endsWith('/MobileUpdateNotice.tsx')){
+ if(chargingPushView(url)||url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||url.endsWith('/CustomerList.tsx')||url.endsWith('/MobileUpdateNotice.tsx')||url.endsWith('/ChargingOrdersPanel.tsx')){
   const {readFile}=await import('node:fs/promises');
   const ts=(await import('../apps/mobile/node_modules/typescript/lib/typescript.js')).default;
   const result=ts.transpileModule(await readFile(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.React,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});

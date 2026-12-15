@@ -9,6 +9,7 @@ import { readPortalQueueStatus } from '@/lib/customerPortal/queueStatus'
 import { isOpsError } from '@/lib/ops/errors'
 import { customerInvoiceStatusLabel, formatCustomerDate as formatDate } from '@/lib/customerPortal/display'
 import { portalBindingProblem } from '@/lib/customerPortal/identityReferences'
+import { chargingLinkEnabled } from '@/lib/charging/accountLink'
 import ContractOverview from '@/components/customer/ContractOverview'
 
 export const dynamic = 'force-dynamic'
@@ -106,6 +107,7 @@ export default async function MinaSidorPage({ searchParams }: {
     return (
       <main className="mx-auto max-w-7xl px-4 py-10 text-white">
         <h1 className="text-3xl font-bold">Mina sidor</h1>
+        {chargingLinkEnabled() && <Link href="/mina-sidor/laddning" className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline">Laddning</Link>}
         {notices}
         <p role="status" className="mt-4">{binding?.message ?? 'Kunduppgifterna kan inte hämtas just nu.'}</p>
         {binding ? <Link href="/kundservice" className="mt-2 inline-block underline">Kontakta kundservice</Link> :
@@ -139,6 +141,7 @@ export default async function MinaSidorPage({ searchParams }: {
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            {chargingLinkEnabled() && <Link href="/mina-sidor/laddning" className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline">Laddning</Link>}
             <Link href="/dashboard/support" className="rounded-xl border border-white/10 px-4 py-2 text-center text-sm text-white/80 hover:bg-white/5">
               Mina supportärenden
             </Link>
