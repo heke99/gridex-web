@@ -19,14 +19,14 @@ export function Plan({account,cars}:{account:string;cars:Car[]}){
 const style='min-h-11 rounded-lg border border-white/25 bg-neutral-900 px-3 py-2'
 function Editor({account,vehicle}:{account:string;vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
+ const {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan:p,message,actions,validate}=useEnergyPlan(React,account,vehicle,requestPlan)
  const [period,setPeriod]=React.useState<Period>('all')
  const [selected,setSelected]=React.useState('')
  const [focus,setFocus]=React.useState<number|null>(null)
  const periods={all:'Hela förslaget',day:'Dygn',month:'Månad'}
  const graph=p?forecastView(p,period,selected,metric,focus,f):null
  const inputs=(keys:(keyof Form)[])=>fields(f).filter(([k])=>keys.includes(k)).map(([k,label])=><label key={k} className="grid gap-1">{label}
-    <input className={style} type={k==='departure'||k==='once'?'time':'text'} value={String(f[k])} onChange={e=>change({[k]:e.target.value})}/>{validate&&<span role="alert">{fieldError(f,k)}</span>}</label>)
+    <input className={style} type={k==='departure'||k==='extraDeparture'||k==='once'?'time':'text'} value={String(f[k]??'')} onChange={e=>change({[k]:e.target.value})}/>{validate&&<span role="alert">{fieldError(f,k)}</span>}</label>)
  return <>
  <fieldset disabled={busy} className="mt-4 grid gap-4">
   <div className="flex flex-wrap gap-2">{weekdays.map((day,i)=>
@@ -36,7 +36,7 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
    {!f.days.length&&<span role="alert">Välj minst en veckodag.</span>}</div>
   <div className="grid gap-3 sm:grid-cols-2">
   {inputs(['departure','once'])}
-   <label className="grid gap-1">Måltyp<select className={style} value={f.unit} onChange={e=>change({unit:e.target.value as Form['unit'],amount:''})}>
+   <label className="grid gap-1">Måltyp<select className={style} value={f.unit} onChange={e=>change({unit:e.target.value as Form['unit'],amount:'',extraAmount:'',minSoc:''})}>
     <option value="kWh">Lägg till kWh</option><option value="%">Nå batterinivå i %</option></select></label>
   {inputs(['amount','capacity','efficiency','soc','kw'])}
    <label className="grid gap-1">Prisunderlag<select className={style} value={f.kind} onChange={e=>change({kind:e.target.value as Form['kind']})}>
@@ -44,6 +44,23 @@ function Editor({account,vehicle}:{account:string;vehicle:string}){
    {f.kind==='spot'&&<label className="grid gap-1">Elområde<select className={style} value={f.area} onChange={e=>change({area:e.target.value})}>{areas.map(a=><option key={a}>{a}</option>)}</select></label>}
    {inputs(['ore'])}
   </div>
+  {groups&&<div className="grid gap-2">
+    {inputs(['minSoc'])}
+    <label className="grid gap-1">Prioritet i planeringen<select className={style} value={f.priority??'2'} onChange={e=>change({priority:e.target.value})}>
+      <option value="1">1 · låg</option><option value="2">2 · normal</option><option value="3">3 · hög</option></select></label>
+    <p>Hög prioritet kan ge andra bilar längre väntetid vid delad effekt. Det manuella förslaget räknar bara på din bil.</p>
+   </div>}
+  {groups&&(f.extraDays?<fieldset className="grid gap-3 rounded-xl border border-white/25 p-3">
+    <legend>Andra daggruppen</legend>
+    <p>Effekt, pris och måltyp är gemensamma. Bara nästa gång använder första gruppens mål vid manuell förhandsvisning.</p>
+    <div className="flex flex-wrap gap-2">{weekdays.map((day,i)=><button key={day} type="button"
+      aria-label={'Andra gruppen '+day} aria-pressed={f.extraDays?.includes(i+1)}
+      className={style+' aria-pressed:border-teal-300 aria-pressed:text-teal-300'} onClick={()=>toggleExtra(i+1)}>{day}</button>)}</div>
+    {groupError&&<p role="alert">{groupError}</p>}
+    {inputs(['extraDeparture','extraAmount'])}
+    <label><input type="checkbox" checked={f.extraEnabled} onChange={e=>change({extraEnabled:e.target.checked})}/> Använd andra gruppen</label>
+    <button type="button" className={style} onClick={()=>{if(confirm('Ta bort andra daggruppen när du sparar?'))removeGroup()}}>Ta bort andra gruppen</button>
+  </fieldset>:<button type="button" className={style} onClick={addGroup}>Lägg till en daggrupp</button>)}
   <div className="flex flex-wrap gap-2">{actions.map(([key,label])=><button type="button" key={key} className={style} onClick={()=>{if(key!=='clear'||confirm('Rensa bilens veckoschema?'))void run(key)}}>{label}</button>)}</div>
  </fieldset>
  <div role="status" className="my-3">{busy?'Hämtar…':message}</div>

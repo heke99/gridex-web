@@ -1,11 +1,11 @@
-import {body,closedPeriodSummary,decode,publishedForecast,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
+import {body,groupOptions,closedPeriodSummary,decode,publishedForecast,initial,local,type Form,type Preview,type PlanCall} from './energyPlan'
 
 const noticeLabels={risk:'Risk att missa målet',ready:'Målet uppnått',interruption:'Avbrott'}
 type Kind=keyof typeof noticeLabels
 type Notices={revision:number;choices:Record<Kind,boolean>;event?:{kind:Kind;at:number}}
 const kinds=Object.keys(noticeLabels) as Kind[]
 type Action='notices'|'preview'|'load'|'clear'|'save'|'move'|'skip'|'restore'|'keep'
-type State={form:Form;version:number;extended:boolean;exception:boolean;deadline:number|null}
+type State={form:Form;groups:boolean;nextExtra:boolean;version:number;extended:boolean;exception:boolean;deadline:number|null}
 // The exported foundation resolves no React package of its own.
 type Hooks={
  useState<T>(initial:T):[T,(next:T|((previous:T)=>T))=>void]
@@ -56,7 +56,10 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
    const read=async(input:object,preview=false)=>decode(await call({account,vehicle,apiVersion:2,...input},controller.signal),account,vehicle,preview)
    try{
      if(action==='move'&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.once))throw Error('input')
-     const input={action:editing?'exception':action,
+     const grouped=server?.groups&&(action==='preview'||action==='save')
+     if(!server?.groups&&form.extraDays&&(action==='preview'||action==='save'))throw Error('input')
+     const input={action:editing?'exception':grouped&&action==='save'?'rules':action,
+       ...(grouped?groupOptions(form):{}),
        ...(editing?{change:action==='restore'?null:action==='skip'?{skip:true}:{departure:form.once}}:{}),
        ...(action==='preview'||action==='save'?body(form,action==='preview'):{}),
        ...(writing||updating?{version:server?.version}:{}),
@@ -66,6 +69,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
      if(controller.signal.aborted)return
      if(result.plan)setPlan(result.plan)
      else if(result.form){
+       if(grouped&&action==='save'&&(!result.groups||JSON.stringify(groupOptions(result.form))!==JSON.stringify(groupOptions(form))))throw Error()
        if(writing&&(result.version!==Number(server?.version)+1||(action==='clear')!==(result.form===initial)))throw Error()
        if(action==='load'||updating){
          const n=(raw as {notices?:Notices}).notices
@@ -88,7 +92,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
          setPlan(publishedForecast(raw,account,vehicle))
          setReport(closedPeriodSummary(raw,account,vehicle))
        }
-       setServer({...result,extended:result.extended||!!server?.extended})
+       setServer({...result,groups:result.groups||action==='clear'&&!!server?.groups,extended:result.extended||!!server?.extended})
        setConflict(false)
        setForm({...result.form,soc:action==='save'?form.soc:''})
        setMessage(action==='save'?'Veckoschemat sparades. Tidigare undantag upphör.':
@@ -124,13 +128,22 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
      if(server.exception)actions.push(['restore','Återställ veckotid'])
    }
  }
- const comparison=conflict&&server?(stored?'Serverns version '+server.version+' · '+server.form.days.join(', ')+' · '+server.form.departure+' · '+server.form.amount+' '+server.form.unit+' · '+server.form.kw+' kW · '+server.form.kind+' '+server.form.ore:'Serverns schema är rensat.'):''
- const status=server?.deadline?'Nästa avresa '+local(server.deadline)+(server.exception?' · engångsändring':''):''
+ const comparison=conflict&&server?(stored?'Serverns version '+server.version+' · '+server.form.days.join(', ')+' · '+server.form.departure+' · '+server.form.amount+' '+server.form.unit+' · '+server.form.kw+' kW · '+server.form.kind+' '+server.form.ore+
+    (server.form.extraDays?' · andra gruppen '+server.form.extraDays.join(', ')+' '+server.form.extraDeparture+' '+server.form.extraAmount+' '+server.form.unit:'')+
+    (server.form.priority?' · prioritet '+server.form.priority+(server.form.minSoc?' · lägsta nivå '+server.form.minSoc+' %':''):''):'Serverns schema är rensat.'):''
+ const status=server?.deadline?'Nästa avresa '+local(server.deadline)+(server.nextExtra?' · andra daggruppen':'')+(server.exception?' · engångsändring':''):''
  const event=notices?.event
  const noticeMessage=event&&kinds.includes(event.kind)&&notices.choices[event.kind]&&Number.isSafeInteger(event.at)&&event.at>=0&&event.at<=Date.now()
    ?'Lokal testavisering · '+noticeLabels[event.kind]+' · '+local(event.at):''
  const preferences=notices&&clean&&!conflict?kinds.map(k=>({label:noticeLabels[k],active:notices.choices[k],toggle:()=>void run('notices',k)})):[]
- return {preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+ const groups=server?.groups&&!conflict
+ const extraDays=form.extraDays
+ const addGroup=()=>change({extraDays:[1,2,3,4,5,6,7].filter(d=>!form.days.includes(d)),
+   extraDeparture:'09:00',extraAmount:form.amount,extraEnabled:true})
+ const removeGroup=()=>change({extraDays:undefined,extraDeparture:undefined,extraAmount:undefined,extraEnabled:undefined})
+ const toggleExtra=(day:number)=>change({extraDays:extraDays?.includes(day)?extraDays.filter(d=>d!==day):[...extraDays??[],day]})
+ const groupError=extraDays&&(!extraDays.length||extraDays.some(d=>form.days.includes(d)))?'Välj minst en dag i andra gruppen. En dag får bara finnas i en grupp.':''
+ return {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
 }
 
 export const batteryFields=[

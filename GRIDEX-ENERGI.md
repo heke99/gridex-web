@@ -25,3 +25,9 @@ I ett isolerat prov kan V2 load också ge closedPeriod för vald bil. Enbart syn
 ## Aviseringsval i lokal testkanal
 
 Efter gridex-schedule-publication.sql tillkommer valfri gridex-schedule-notices.sql i Laddning. Bara en uttryckligen vald testidentitet kan se valen med GRIDEX_LOCAL_NOTICES och workerflaggorna aktiva i Laddning. Stäng den lokala flaggan först vid återgång. Inga nya byggflaggor. Via lib/charging/plan.ts använder webb och app befintlig V2 med action notices, konto, bil, version, revision och choices för risk, ready och interruption. Varje val sparas direkt för den hämtade schemaversionen. En ny schemaversion återställer valen. Senaste giltiga testhändelse visas vid hämtning. Ingen extern sändning.
+
+## Två daggrupper
+
+Efter Laddnings valfria gridex-schedule-groups.sql och GRIDEX_PLAN_GROUPS=true i test annonserar V2 load fältet extra. Då visas en andra daggrupp med separat avresa, mål och aktivering. Måltyp, pris och effekt delas. V2 rules sparar båda grupperna i en version. V2 preview visar nästa aktiva grupp. Bara nästa gång i manuell förhandsvisning använder första gruppens mål. Prioritet 1–3 lagras för planering. En valfri lägsta nivå vid procentmål bedöms av serverjobbet med färsk validerad nivå. En manuell prognos ger ingen kapacitetstilldelning mellan bilar.
+
+Stäng GRIDEX_PLAN_GROUPS i Laddning vid återgång och behåll kolumnen. Gamla klienter ser bara den första gruppen och en V1-skrivning ersätter hela mallen. Avgränsa redigering till kompatibla installationer för test med flera grupper. Inga nya Web-flaggor.

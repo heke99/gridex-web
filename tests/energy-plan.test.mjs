@@ -79,3 +79,24 @@ test('closed synthetic report requires a complete binding and separates missing 
  assert.equal(view({intervals:[gap]}),null)
  assert.match(view({intervals:[gap],measuredEnergyCost:null}).total,/Ofullständigt/)
 })
+test('V2 groups preserve weekdays, reject conflicts and never extend the V1 rule',async()=>{
+ const {groupPayload}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const second={...form,extraDays:[6,7],extraAmount:'87,5',extraEnabled:true,extraDeparture:'09:00'}
+ const extra=groupPayload(second)
+ assert.equal(extra.amount,87.5)
+ assert.deepEqual(body(second,false),body(form,false))
+ const data={account:'a',vehicle:'v',version:3,rule:body(form,false).schedule,extra,ruleId:'extra'}
+ const response=decode(data,'a','v',false)
+ assert.equal(response.nextExtra,true)
+ assert.deepEqual(groupPayload(response.form),extra)
+ for(const patch of [{days:[5,7]},{days:[]},{days:[6,6]},{amount:101},{enabled:'true'},{departure:'24:00'}])
+   assert.throws(()=>decode({...data,extra:{...extra,...patch}},'a','v',false))
+})
+test('minimum level is bounded by both targets and cannot become a V1 field',async()=>{
+ const {groupOptions}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const f={...form,priority:'3',minSoc:'62,5',extraDays:[7],extraDeparture:'08:00',extraEnabled:true,extraAmount:'70'}
+ assert.equal(groupOptions(f).minSoc,62.5)
+ assert.equal(groupOptions(f).priority,3)
+ assert.equal(body(f,false).schedule.minSoc,undefined)
+ for(const patch of [{minSoc:'71'},{priority:'4'},{priority:'2.1'},{minSoc:'-1'}])assert.throws(()=>groupOptions({...f,...patch}))
+})

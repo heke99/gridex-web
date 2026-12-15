@@ -1,6 +1,8 @@
 export type PlanCall = (input:object,signal:AbortSignal)=>Promise<unknown>
 export type Car={id:string;plate:string}
 export type Form={
+  priority?:string;minSoc?:string
+  extraDays?:number[]; extraDeparture?:string; extraAmount?:string; extraEnabled?:boolean
   days:number[]; departure:string; kw:string; amount:string; unit:'%'|'kWh';
   capacity:string; efficiency:string; soc:string; once:string; area:string;
   kind:'spot'|'monthly'|'fixed'|'portfolio'|'unknown'; ore:string
@@ -18,6 +20,8 @@ export function fields(f:Form):[keyof Form,string][]{
  if(f.unit==='%')list.push(['capacity','Användbar kapacitet (kWh)'],['efficiency','Laddverkningsgrad (% · 90 är ett antagande)'],['soc','Batteri nu (%)'])
  if(!['spot','unknown'].includes(f.kind))list.push(['ore','Eget pris inkl. moms (öre/kWh)'])
  list.splice(list.findIndex(([k])=>k==='ore')<0?list.length:list.length-1,0,['kw','Tillgänglig effekt (kW)'])
+ if(f.unit==='%')list.push(['minSoc','Lägsta nivå (% · valfritt)'])
+ if(f.extraDays)list.push(['extraDeparture','Andra gruppens avresa (TT:MM)'],['extraAmount','Andra gruppens mål ('+f.unit+')'])
  return list
 }
 const time=/^([01]\d|2[0-3]):[0-5]\d$/
@@ -25,6 +29,22 @@ function value(s:string,min:number,max:number){
  const n=Number(s.replace(',','.'))
  if(!/^-?\d+([.,]\d+)?$/.test(s)||!(n>=min&&n<=max))throw Error('input')
  return n
+}
+export function groupPayload(f:Form){
+ if(!f.extraDays)return null
+ const days=f.extraDays
+ if(!Array.isArray(days)||!days.length||new Set(days).size!==days.length||
+    days.some(d=>!Number.isInteger(d)||d<1||d>7||f.days.includes(d))||
+    typeof f.extraEnabled!=='boolean'||!time.test(f.extraDeparture??''))throw Error('input')
+ return {days,departure:f.extraDeparture,enabled:f.extraEnabled,
+   amount:value(f.extraAmount??'',Number.MIN_VALUE,f.unit==='%'?100:2000)}
+}
+export function groupOptions(f:Form){
+ const extra=groupPayload(f)
+ if(!/^[123]$/.test(f.priority??'2'))throw Error('input')
+ const priority=Number(f.priority??2)
+ const minimum=f.unit==='%'&&f.minSoc?value(f.minSoc,0,Math.min(value(f.amount,Number.MIN_VALUE,100),extra?.amount??100)):undefined
+ return {extra,priority,...(minimum===undefined?{}:{minSoc:minimum})}
 }
 export function body(f:Form,preview:boolean){
  if(!['%','kWh'].includes(f.unit)||!Object.hasOwn(labels,f.kind)||(f.kind==='spot'&&!areas.includes(f.area))||new Set(f.days).size!==f.days.length||f.days.some(d=>!Number.isInteger(d)||d<1||d>7)||!time.test(f.departure)||!f.days.length||(preview&&f.once&&!time.test(f.once)))throw Error('input')
@@ -35,7 +55,7 @@ export function body(f:Form,preview:boolean){
   ...(preview&&f.once?{once:f.once}:{}),...(preview&&f.unit==='%'&&f.soc!==''?{soc:value(f.soc,0,100)}:{})}
 }
 type Slot={from:number;to:number;ore:number|null;kwh:number;cost:number|null}
-export type Preview={level?:{value:number;measuredAt:number};totals?:Record<string,{kwh:number;cost:number|null}>;validUntil?:number;createdAt?:number;required:number;complete:boolean;ready:number|null;deadline:number;earliest:number;missing:number;delivered:number;cost:number|null;projected:number|null;slots:Slot[]}
+export type Preview={minimum?:{percent:number;state:'unknown'|'shortfall'|'reachable'};ruleId?:'extra'|'primary';level?:{value:number;measuredAt:number};totals?:Record<string,{kwh:number;cost:number|null}>;validUntil?:number;createdAt?:number;required:number;complete:boolean;ready:number|null;deadline:number;earliest:number;missing:number;delivered:number;cost:number|null;projected:number|null;slots:Slot[]}
 export function decode(data:unknown,account:string,vehicle:string,preview:boolean){
  if(!data||typeof data!=='object')throw Error()
  const x=data as Record<string,unknown>
@@ -59,14 +79,29 @@ export function decode(data:unknown,account:string,vehicle:string,preview:boolea
  if(r){
   if(!Array.isArray(r.days)||!r.days.every(d=>Number.isInteger(d)&&d>=1&&d<=7)||!Object.prototype.hasOwnProperty.call(labels,form.kind)||
     !areas.includes(form.area)||!['%','kWh'].includes(form.unit))throw Error()
+  if(Object.hasOwn(x,'extra')){
+    if(x.priority!==undefined&&(typeof x.priority!=='number'||![1,2,3].includes(x.priority))||x.minSoc!=null&&(form.unit!=='%'||!Number.isFinite(x.minSoc)))throw Error()
+    form.priority=String(x.priority??2)
+    form.minSoc=String(x.minSoc??'')
+  }
+  if(x.extra!=null){
+   const extra=x.extra as NonNullable<ReturnType<typeof groupPayload>>
+   if(typeof extra.amount!=='number'||typeof extra.departure!=='string')throw Error()
+   Object.assign(form,{extraDays:extra.days,extraDeparture:extra.departure,extraEnabled:extra.enabled,extraAmount:String(extra.amount)})
+   if(!groupPayload(form))throw Error()
+  }
+  groupOptions(form)
   body(form,false)
  }
- return {form,version:x.version as number,extended:Object.hasOwn(x,'exception'),
+ return {form,groups:Object.hasOwn(x,'extra'),nextExtra:x.ruleId==='extra',version:x.version as number,extended:Object.hasOwn(x,'exception'),
   exception:!!x.exception,deadline:typeof x.deadline==='number'?x.deadline:null}
 }
 export function summary(plan:Preview,form:Form){
+ const min=plan.minimum
+ const minimum=min&&plan.createdAt&&Number.isFinite(min.percent)&&min.percent===Number(form.minSoc?.replace(',','.'))?
+   'Lägsta nivå '+num(min.percent)+' % · '+(min.state==='shortfall'?'hinns inte med vid angiven effekt':min.state==='reachable'?'beräknas nås':'kan inte bedömas'):''
  const first=plan.slots?.find(s=>s.kwh>0)
- return ['Laddförslag – bilen styrs inte',plan.createdAt?'Serverprognos från '+local(plan.createdAt):'',plan.level&&Number.isFinite(plan.level.value)&&plan.level.value>=0&&plan.level.value<=100&&plan.createdAt&&
+ return ['Laddförslag – bilen styrs inte',minimum,plan.ruleId==='extra'?'Andra daggruppen · mål '+form.extraAmount+' '+form.unit:'',plan.createdAt?'Serverprognos från '+local(plan.createdAt):'',plan.level&&Number.isFinite(plan.level.value)&&plan.level.value>=0&&plan.level.value<=100&&plan.createdAt&&
    Number.isSafeInteger(plan.level.measuredAt)&&plan.level.measuredAt<=plan.createdAt&&plan.createdAt-plan.level.measuredAt<300000?
    'Uppmätt batterinivå '+num(plan.level.value)+' % · '+local(plan.level.measuredAt):'',
    plan.ready===null?'Målet hinns inte med. Tidigast klar '+local(plan.earliest):'Beräknas klar '+local(plan.ready),
@@ -96,11 +131,15 @@ export function chart(plan:Preview,metric:Metric){
 }
 
 export function fieldError(f:Form,k:keyof Form){
- const v=String(f[k])
- if(k==='departure'||k==='once')return (k==='once'&&!v)||time.test(v)?'':'Ange TT:MM.'
+ const v=String(f[k]??'')
+ if(k==='departure'||k==='extraDeparture'||k==='once')return (k==='once'&&!v)||time.test(v)?'':'Ange TT:MM.'
+ if(k==='minSoc'){
+   if(!v)return ''
+   try{groupOptions(f);return ''}catch{return 'Ange 0–100 %, högst gruppens lägsta mål.'}
+ }
  if(k==='soc'&&!v)return ''
  const min=k==='ore'?-10000:k==='soc'?0:k==='efficiency'?50:Number.MIN_VALUE
- const max=k==='ore'?10000:k==='kw'?1000:k==='capacity'||(k==='amount'&&f.unit==='kWh')?2000:100
+ const max=k==='ore'?10000:k==='kw'?1000:k==='capacity'||((k==='amount'||k==='extraAmount')&&f.unit==='kWh')?2000:100
  try{value(v,min,max);return ''}catch{return 'Ange ett tal '+(min>0&&min<1?'över 0':'från '+min)+' till '+max+'.'}
 }
 

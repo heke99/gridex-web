@@ -16,7 +16,7 @@ export function EnergyEditor({cars,...props}:Props&{cars:Car[]}){
 }
 function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ const {groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
  const text={color:theme.text}
  const [period,setPeriod]=React.useState<Period>('all')
  const [selected,setSelected]=React.useState('')
@@ -27,18 +27,32 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
   accessibilityState={{selected:active,disabled:busy}} onPress={fn} style={{padding:12,minHeight:44,borderRadius:8,borderWidth:1,borderColor:active?theme.accent:theme.muted}}>
   <Text style={{color:active?theme.accent:theme.text}}>{label}</Text></Pressable>
  const inputs=(keys:(keyof Form)[])=>fields(f).filter(([k])=>keys.includes(k)).map(([k,label])=><View key={k}><Text style={text}>{label}</Text>
-   <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k])} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/>{validate&&<Text style={text}>{fieldError(f,k)}</Text>}</View>)
+   <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k]??'')} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/>{validate&&<Text style={text}>{fieldError(f,k)}</Text>}</View>)
  return <View style={{gap:10}}>
   <Text style={text}>Förslag från nu i svensk tid. Du styr själv laddningen. Hämta schemat innan du ändrar det.</Text>
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{weekdays.map((d,i)=>button(d,f.days.includes(i+1),()=>toggle(i+1)))}</View>
   <View style={{flexDirection:'row',gap:4}}>{button('Vardagar',false,()=>change({days:[1,2,3,4,5]}))}{button('Helg',false,()=>change({days:[6,7]}))}</View>
   {!f.days.length&&<Text style={text}>Välj minst en veckodag.</Text>}
   {inputs(['departure','once'])}
-  <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{(['kWh','%'] as const).map(unit=>button(unit,f.unit===unit,()=>change({unit,amount:''})))}</View>
+  <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{(['kWh','%'] as const).map(unit=>button(unit,f.unit===unit,()=>change({unit,amount:'',extraAmount:'',minSoc:''})))}</View>
   {inputs(['amount','capacity','efficiency','soc','kw'])}
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(labels).map(([k,label])=>button(label,f.kind===k,()=>change({kind:k as Form['kind']})))}</View>
   {f.kind==='spot'&&<View style={{flexDirection:'row',flexWrap:'wrap'}}>{areas.map(area=>button(area,f.area===area,()=>change({area})))}</View>}
   {inputs(['ore'])}
+  {groups&&<>
+   {inputs(['minSoc'])}
+   <Text style={text}>Hög prioritet kan ge andra bilar längre väntetid vid delad effekt. Det manuella förslaget räknar bara på din bil.</Text>
+   <View style={{flexDirection:'row',flexWrap:'wrap'}}>{['1','2','3'].map(n=>button('Prioritet '+n,(f.priority??'2')===n,()=>change({priority:n})))}</View>
+  </>}
+  {groups&&(f.extraDays?<View style={{gap:8}}>
+   <Text accessibilityRole="header" style={text}>Andra daggruppen</Text>
+   <Text style={text}>Effekt, pris och måltyp är gemensamma. Bara nästa gång använder första gruppens mål vid manuell förhandsvisning.</Text>
+   <View style={{flexDirection:'row',flexWrap:'wrap'}}>{weekdays.map((day,i)=>button('Andra gruppen '+day,!!f.extraDays?.includes(i+1),()=>toggleExtra(i+1)))}</View>
+   {!!groupError&&<Text style={text}>{groupError}</Text>}
+   {inputs(['extraDeparture','extraAmount'])}
+   {button('Använd andra gruppen',!!f.extraEnabled,()=>change({extraEnabled:!f.extraEnabled}))}
+   {button('Ta bort andra gruppen',false,()=>Alert.alert('Ta bort andra daggruppen när du sparar?',undefined,[{text:'Avbryt'},{text:'Ta bort',onPress:removeGroup}]))}
+  </View>:button('Lägg till en daggrupp',false,addGroup))}
   {actions.map(([key,label])=>button(label,false,()=>key==='clear'?Alert.alert('Rensa bilens schema?',undefined,[{text:'Avbryt'},{text:'Rensa',onPress:()=>void run(key)}]):void run(key)))}
   <Text accessibilityLiveRegion="polite" style={text}>{busy?'Hämtar…':message}</Text>
   {preferences.length>0&&<><Text style={text}>Lokala testaviseringar för denna schemaversion</Text>
