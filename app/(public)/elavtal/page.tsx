@@ -1,3 +1,4 @@
+import BusinessContracts from "@/components/BusinessContracts";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -90,7 +91,7 @@ function ContractCard({ contract, display, signupEnabled, stale }: WebsitePublic
         {canSign ? (
           <Link
             href={display.ctaHref}
-            className="rounded-xl bg-cyan-500 px-5 py-3 text-center font-bold text-black transition hover:bg-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-300/70"
+            className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[var(--gx-accent)] px-5 py-3 text-center font-bold text-[var(--gx-accent-ink)] transition-colors hover:bg-[var(--gx-accent-hover)]"
           >
             Räkna pris och teckna
           </Link>
@@ -101,7 +102,7 @@ function ContractCard({ contract, display, signupEnabled, stale }: WebsitePublic
         )}
         <Link
           href="/kundservice"
-          className="rounded-xl border border-white/10 px-5 py-3 text-center text-sm text-gray-200 transition hover:border-cyan-500/40 hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-cyan-300/50"
+          className="inline-flex min-h-12 items-center justify-center rounded-xl border border-white/40 bg-[var(--gx-surface-raised)] px-5 py-3 text-center font-semibold text-[var(--gx-text)] transition-colors hover:border-[var(--gx-accent)] hover:bg-white/10"
         >
           Frågor om avtalet?
         </Link>
@@ -113,20 +114,7 @@ function ContractCard({ contract, display, signupEnabled, stale }: WebsitePublic
 export default function AvtalPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-14 px-6 py-12 md:py-16">
-      <section aria-labelledby="verksamhet-elavtal" className="space-y-5">
-        <h2 id="verksamhet-elavtal" className="text-2xl font-bold">Elavtal för företag och fastighetsägare</h2>
-        <p>Se över elhandelskostnaden med ett underlag som visar årsförbrukning, påslag och fasta avgifter. Gridex hjälper er att bedöma nästa steg för verksamheten eller hyresfastigheten.</p>
-        <div className="grid gap-5 md:grid-cols-2">
-          <Link href="/elavtal/foretag" className="rounded-2xl border border-white/10 p-6 hover:border-cyan-500/40">
-            <h3 className="text-lg font-semibold">Företag, produktion och industri</h3>
-            <p className="mt-2 text-gray-400">Jämför avtalet utifrån drift, förbrukningsprofil och årskostnad. Läs om elavtal för företag →</p>
-          </Link>
-          <Link href="/elavtal/fastighetsagare" className="rounded-2xl border border-white/10 p-6 hover:border-cyan-500/40">
-            <h3 className="text-lg font-semibold">Privata hyresvärdar och fastighetsägare</h3>
-            <p className="mt-2 text-gray-400">Gå igenom fastighetselen och elhandelsavgifterna per anläggning. Läs om elavtal för fastighetsägare →</p>
-          </Link>
-        </div>
-      </section>
+      <BusinessContracts />
       <Suspense fallback={<p role="status">Hämtar aktuella elavtal…</p>}>
         <ContractCatalogue />
       </Suspense>
@@ -192,14 +180,14 @@ async function ContractCatalogue() {
               {signupEnabled && (
                 <Link
                   href="/teckna-avtal"
-                  className="rounded-xl bg-cyan-500 px-6 py-3 text-center font-bold text-black transition hover:bg-cyan-400"
+                  className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[var(--gx-accent)] px-5 py-3 text-center font-bold text-[var(--gx-accent-ink)] transition-colors hover:bg-[var(--gx-accent-hover)]"
                 >
                   Teckna elavtal
                 </Link>
               )}
               <Link
                 href="/kundservice"
-                className="rounded-xl border border-white/10 px-6 py-3 text-center text-gray-200 transition hover:border-cyan-500/40 hover:bg-white/5"
+                className="inline-flex min-h-12 items-center justify-center rounded-xl border border-white/40 bg-[var(--gx-surface-raised)] px-5 py-3 text-center font-semibold text-[var(--gx-text)] transition-colors hover:border-[var(--gx-accent)] hover:bg-white/10"
               >
                 Få hjälp att välja
               </Link>

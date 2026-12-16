@@ -178,7 +178,7 @@ export default function PublicHeader({
   ) : (
     <Link
       href="/login"
-      className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-[var(--gx-border)] px-3 text-sm font-semibold text-[var(--gx-text)] hover:bg-white/5"
+      className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-white/40 bg-[var(--gx-surface-raised)] px-4 text-sm font-semibold text-[var(--gx-text)] hover:bg-white/5"
       onClick={closeMenu}
     >
       Logga in
@@ -186,7 +186,7 @@ export default function PublicHeader({
   )
 
   return (
-    <header className="sticky top-0 z-50 border-b border-[var(--gx-border)] bg-[var(--gx-canvas)]/95">
+    <header className="sticky top-0 z-50 border-b border-[var(--gx-border)] bg-[var(--gx-canvas)]/95 backdrop-blur-md">
       <div className="mx-auto grid max-w-6xl grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 px-2 pt-1 sm:px-6 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:gap-x-6 lg:py-2">
         <Link href="/" className="flex w-fit shrink-0 items-center" aria-label="Gridex startsida" onClick={closeMenu}>
           <GridexLogo className="h-11 w-auto max-w-none lg:h-[68px]" inverted priority />

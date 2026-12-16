@@ -27,7 +27,7 @@ async function ChargingOfferCatalogue() {
     <div className="grid gap-5 md:grid-cols-2" data-catalog-version={catalog.version.replace(/^flexexa-/, 'gridex-')}>
       {catalog.offers.map((offer) => (
         <article className="flex flex-col rounded-3xl border border-white/10 bg-[var(--gx-surface)] p-6 sm:p-8" key={offer.id}>
-          <h3 className="text-2xl font-semibold">{offer.name}</h3>
+          <h3 className="text-2xl font-semibold [overflow-wrap:anywhere]">{offer.name}</h3>
           <p className="mt-4"><strong className="text-4xl font-semibold tabular-nums">{formatChargingPrice(offer.amountMinor)}</strong> kr/mån</p>
           <p className="mt-1 text-sm text-[var(--gx-text-muted)]">Inklusive moms</p>
           <p className="my-5 leading-7 text-[var(--gx-text-muted)]">
@@ -42,9 +42,9 @@ async function ChargingOfferCatalogue() {
               {offer.id === 'flexexa' && <> Minsta fasta kostnad första perioden är {formatChargingPrice(offer.amountMinor * offer.binding.initial)} kr inklusive moms. Energitillägg kan tillkomma enligt villkoren.</>}
             </p>
           )}
-          <p className="mb-4 text-sm">Avtalspart för laddabonnemanget är Trafexa Nordic AB.</p>
+          <p className="mb-4 text-sm">Du hittar uppgifter om avtalspart i laddvillkoren.</p>
           {offer.availabilityReason && <p className="mb-4 font-medium text-[var(--gx-accent)]">
-            {/\bflexexa\.com\b/i.test(offer.availabilityReason)
+            {/\b(?:flexexa\.com|trafexa)\b/i.test(offer.availabilityReason)
               ? 'Köp är tillfälligt stängt. Kontakta Gridex för mer information.'
               : gridexChargingDisplayText(offer.availabilityReason)}
           </p>}
@@ -54,7 +54,7 @@ async function ChargingOfferCatalogue() {
                 Till laddportalen<span className="sr-only"> för {offer.name}</span>
               </a>
             )}
-            <a className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4" href={offer.termsUrl}>Laddvillkor ({offer.termsVersion})</a>
+            <a className="inline-flex min-h-11 items-center [overflow-wrap:anywhere] text-[var(--gx-accent)] underline underline-offset-4" href={offer.termsUrl}>Laddvillkor ({offer.termsVersion})</a>
           </div>
         </article>
       ))}

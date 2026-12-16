@@ -10,9 +10,9 @@ export const metadata: Metadata = {
 export default function FleetChargingPage() {
   return (
     <section className="mx-auto max-w-6xl px-6 py-16">
-      <h1 className="text-5xl font-semibold tracking-tight">Flottladdning</h1>
+      <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight">Flottladdning</h1>
       <p className="mt-5 max-w-xl text-lg leading-8 text-[var(--gx-text-muted)]">Planera laddning för företagets fordon utifrån var de laddas och hur de används. Kontakta oss om laddplatser, fordonsbehörigheter och uppföljning av energianvändning och kostnader.</p>
-      <a className="mt-7 inline-flex min-h-12 items-center rounded-lg bg-[var(--gx-accent)] px-5 font-semibold text-[var(--gx-accent-ink)] hover:bg-[var(--gx-accent-hover)]" href="mailto:support@gridex.se?subject=Flottladdning">Kontakta Gridex om flottladdning</a>
+      <a className="mt-7 inline-flex min-h-12 items-center justify-center rounded-lg py-3 text-center bg-[var(--gx-accent)] px-5 font-semibold text-[var(--gx-accent-ink)] hover:bg-[var(--gx-accent-hover)]" href="mailto:support@gridex.se?subject=Flottladdning">Kontakta Gridex om flottladdning</a>
 
       <section className="mt-12 max-w-2xl space-y-4 border-t border-white/10 pt-8" aria-labelledby="fleet-capacity-heading">
         <h2 id="fleet-capacity-heading" className="text-2xl font-semibold">Laddning för fordonsflottor och fastigheter</h2>

@@ -1,5 +1,6 @@
 //app/(public)/page.tsx
 import { randomUUID } from "node:crypto";
+import BusinessContracts from "@/components/BusinessContracts";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -92,20 +93,7 @@ export default function HomePage() {
       }>
         <HomeCalculator />
       </Suspense>
-      <section aria-labelledby="verksamhet-elavtal" className="space-y-5">
-        <h2 id="verksamhet-elavtal" className="text-2xl font-bold">Elavtal för företag och fastighetsägare</h2>
-        <p>Se över elhandelskostnaden med ett underlag som visar årsförbrukning, påslag och fasta avgifter. Gridex hjälper er att bedöma nästa steg för verksamheten eller hyresfastigheten.</p>
-        <div className="grid gap-5 md:grid-cols-2">
-          <Link href="/elavtal/foretag" className="rounded-2xl border border-white/10 p-6 hover:border-cyan-500/40">
-            <h3 className="text-lg font-semibold">Företag, produktion och industri</h3>
-            <p className="mt-2 text-gray-400">Jämför avtalet utifrån drift, förbrukningsprofil och årskostnad. Läs om elavtal för företag →</p>
-          </Link>
-          <Link href="/elavtal/fastighetsagare" className="rounded-2xl border border-white/10 p-6 hover:border-cyan-500/40">
-            <h3 className="text-lg font-semibold">Privata hyresvärdar och fastighetsägare</h3>
-            <p className="mt-2 text-gray-400">Gå igenom fastighetselen och elhandelsavgifterna per anläggning. Läs om elavtal för fastighetsägare →</p>
-          </Link>
-        </div>
-      </section>
+      <BusinessContracts />
       <HowItWorks />
       <ValueBlocks />
       <ArticleColumns />
@@ -146,7 +134,7 @@ function HeroBlock() {
 
           <Link
             href="/elavtal"
-            className="group inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--gx-radius-sm)] border border-[var(--gx-border-strong)] px-6 py-3 text-sm font-semibold text-[var(--gx-text)] transition-[background-color,border-color] duration-200 hover:border-white/25 hover:bg-white/[0.04]"
+            className="group inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--gx-radius-sm)] border border-white/40 bg-[var(--gx-surface-raised)] px-6 py-3 text-sm font-semibold text-[var(--gx-text)] transition-[background-color,border-color] duration-200 hover:border-[var(--gx-accent)] hover:bg-white/10"
           >
             Se våra elavtal
             <span aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-1">→</span>
@@ -159,7 +147,7 @@ function HeroBlock() {
               <span className="font-mono text-[11px] font-normal text-[var(--gx-accent)]">01</span>
               Tydliga avgifter
             </dt>
-            <dd className="mt-2 text-sm leading-6 text-[var(--gx-text-subtle)]">
+            <dd className="mt-2 text-sm leading-6 text-[var(--gx-text-muted)]">
               Se vad som ingår innan du tecknar.
             </dd>
           </div>
@@ -168,7 +156,7 @@ function HeroBlock() {
               <span className="font-mono text-[11px] font-normal text-[var(--gx-accent)]">02</span>
               Flera avtalsformer
             </dt>
-            <dd className="mt-2 text-sm leading-6 text-[var(--gx-text-subtle)]">
+            <dd className="mt-2 text-sm leading-6 text-[var(--gx-text-muted)]">
               Spot, portfölj eller fastpris.
             </dd>
           </div>
@@ -177,7 +165,7 @@ function HeroBlock() {
               <span className="font-mono text-[11px] font-normal text-[var(--gx-accent)]">03</span>
               Anpassat efter område
             </dt>
-            <dd className="mt-2 text-sm leading-6 text-[var(--gx-text-subtle)]">
+            <dd className="mt-2 text-sm leading-6 text-[var(--gx-text-muted)]">
               Prisbild för SE1, SE2, SE3 eller SE4.
             </dd>
           </div>
@@ -195,7 +183,7 @@ function HeroBlock() {
 
         <ol className="mt-7 border-y border-[var(--gx-border)]">
           <li className="group grid grid-cols-[2rem_1fr] gap-3 border-b border-[var(--gx-border)] py-5">
-            <span className="font-mono text-xs text-[var(--gx-text-subtle)] transition-colors duration-200 group-hover:text-[var(--gx-accent)]">01</span>
+            <span className="font-mono text-xs text-[var(--gx-text-muted)] transition-colors duration-200 group-hover:text-[var(--gx-accent)]">01</span>
             <div className="transition-transform duration-200 group-hover:translate-x-1">
               <div className="text-sm font-semibold text-[var(--gx-text)]">Prisgrund</div>
               <p className="mt-1 text-sm leading-6 text-[var(--gx-text-muted)]">
@@ -204,7 +192,7 @@ function HeroBlock() {
             </div>
           </li>
           <li className="group grid grid-cols-[2rem_1fr] gap-3 border-b border-[var(--gx-border)] py-5">
-            <span className="font-mono text-xs text-[var(--gx-text-subtle)] transition-colors duration-200 group-hover:text-[var(--gx-accent)]">02</span>
+            <span className="font-mono text-xs text-[var(--gx-text-muted)] transition-colors duration-200 group-hover:text-[var(--gx-accent)]">02</span>
             <div className="transition-transform duration-200 group-hover:translate-x-1">
               <div className="text-sm font-semibold text-[var(--gx-text)]">Påslag och avgifter</div>
               <p className="mt-1 text-sm leading-6 text-[var(--gx-text-muted)]">
@@ -213,7 +201,7 @@ function HeroBlock() {
             </div>
           </li>
           <li className="group grid grid-cols-[2rem_1fr] gap-3 py-5">
-            <span className="font-mono text-xs text-[var(--gx-text-subtle)] transition-colors duration-200 group-hover:text-[var(--gx-accent)]">03</span>
+            <span className="font-mono text-xs text-[var(--gx-text-muted)] transition-colors duration-200 group-hover:text-[var(--gx-accent)]">03</span>
             <div className="transition-transform duration-200 group-hover:translate-x-1">
               <div className="text-sm font-semibold text-[var(--gx-text)]">Månadsavgift och moms</div>
               <p className="mt-1 text-sm leading-6 text-[var(--gx-text-muted)]">
@@ -231,7 +219,7 @@ function HeroBlock() {
           <span aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-1">→</span>
         </a>
 
-        <p className="mt-3 max-w-sm text-xs leading-5 text-[var(--gx-text-subtle)]">
+        <p className="mt-3 max-w-sm text-xs leading-5 text-[var(--gx-text-muted)]">
           Pris påverkas av elområde, förbrukning och vald avtalsform. Full
           specifikation visas innan teckning.
         </p>
@@ -245,7 +233,7 @@ function TrustBar() {
     <section aria-label="Fördelar med Gridex" className="border-y border-[var(--gx-border)]">
       <div className="grid divide-y divide-[var(--gx-border)] md:grid-cols-4 md:divide-x md:divide-y-0">
         <div className="py-5 md:pr-6">
-          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-subtle)]">Pris</div>
+          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-muted)]">Pris</div>
           <div className="mt-2 text-sm font-semibold text-[var(--gx-text)]">Transparent prisbild</div>
           <p className="mt-1 text-sm leading-6 text-[var(--gx-text-muted)]">
             Se avgifter, påslag och avtalsform.
@@ -253,7 +241,7 @@ function TrustBar() {
         </div>
 
         <div className="py-5 md:px-6">
-          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-subtle)]">Område</div>
+          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-muted)]">Område</div>
           <div className="mt-2 text-sm font-semibold text-[var(--gx-text)]">SE1–SE4</div>
           <p className="mt-1 text-sm leading-6 text-[var(--gx-text-muted)]">
             Alternativ anpassade efter ditt elområde.
@@ -261,7 +249,7 @@ function TrustBar() {
         </div>
 
         <div className="py-5 md:px-6">
-          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-subtle)]">Jämför</div>
+          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-muted)]">Jämför</div>
           <div className="mt-2 text-sm font-semibold text-[var(--gx-text)]">Enkel överblick</div>
           <p className="mt-1 text-sm leading-6 text-[var(--gx-text-muted)]">
             Förstå skillnaden mellan avtalen snabbare.
@@ -269,7 +257,7 @@ function TrustBar() {
         </div>
 
         <div className="py-5 md:pl-6">
-          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-subtle)]">Teckna</div>
+          <div className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--gx-text-muted)]">Teckna</div>
           <div className="mt-2 text-sm font-semibold text-[var(--gx-text)]">Tydlig väg vidare</div>
           <p className="mt-1 text-sm leading-6 text-[var(--gx-text-muted)]">
             Från jämförelse till teckning utan onödiga steg.
@@ -555,7 +543,7 @@ function HomeFaq({ items }: { items: Array<{ question: string; answer: string }>
       <div className="mt-6 space-y-4">
         {items.map((item) => (
           <details key={item.question} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-            <summary className="cursor-pointer text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40">
+            <summary className="cursor-pointer text-sm font-semibold text-white focus-visible:outline-offset-4">
               {item.question}
             </summary>
             <p className="mt-3 text-sm leading-6 text-gray-300">{item.answer}</p>

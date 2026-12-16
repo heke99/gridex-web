@@ -45,7 +45,7 @@ export default function SeoLandingPage({
   ].filter(Boolean)
 
   return (
-    <div className="mx-auto max-w-6xl space-y-10 px-6 py-14 md:py-16">
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:space-y-10 sm:px-6 md:py-12">
       <FaqJsonLd items={page.faq} />
       <JsonLd data={jsonLd} />
 
@@ -57,16 +57,16 @@ export default function SeoLandingPage({
         ]}
       />
 
-      <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0F17] p-8 md:p-12">
+      <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0F17] p-5 sm:p-8 md:p-12">
         <div className="pointer-events-none absolute -right-28 -top-28 h-72 w-72 rounded-full bg-cyan-500/10 blur-3xl" />
         <div className="relative max-w-4xl">
           <div className="inline-flex rounded-full border border-cyan-500/20 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
             {page.eyebrow}
           </div>
-          <h1 className="mt-5 text-4xl font-bold tracking-tight text-white md:text-5xl">
+          <h1 className="mt-5 text-balance text-[clamp(1.75rem,8vw,2.25rem)] leading-tight [overflow-wrap:anywhere] font-bold tracking-tight text-white md:text-5xl">
             {page.h1}
           </h1>
-          <p className="mt-4 max-w-3xl text-lg leading-8 text-gray-300">
+          <p className="mt-4 max-w-3xl text-base leading-7 sm:text-lg sm:leading-8 text-gray-300">
             {page.lead}
           </p>
           {schemaType === 'article' ? (
@@ -75,17 +75,17 @@ export default function SeoLandingPage({
               {modified ? <> · Uppdaterad <time dateTime={modified}>{modified}</time></> : null}
             </p>
           ) : null}
-          <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+          <div className="mt-6 flex flex-col flex-wrap gap-3 sm:flex-row">
             <Link
               href={page.primaryCta.href}
-              className="rounded-xl bg-cyan-500 px-6 py-3 text-center font-bold text-black transition hover:bg-cyan-400"
+              className="rounded-xl inline-flex min-h-12 items-center justify-center bg-[var(--gx-accent)] px-4 py-3 text-center font-bold text-[var(--gx-accent-ink)] transition-colors hover:bg-[var(--gx-accent-hover)]"
             >
               {page.primaryCta.label}
             </Link>
             {page.secondaryCta ? (
               <Link
                 href={page.secondaryCta.href}
-                className="rounded-xl border border-white/10 px-6 py-3 text-center font-semibold text-gray-100 transition hover:border-cyan-500/40 hover:bg-white/5"
+                className="rounded-xl border border-white/40 bg-[var(--gx-surface-soft)] px-5 py-3 text-center font-semibold text-gray-100 transition hover:border-cyan-500/40 hover:bg-white/5"
               >
                 {page.secondaryCta.label}
               </Link>
@@ -116,7 +116,7 @@ export default function SeoLandingPage({
           ) : null}
           {page.sections.map((section, index) => (
             <article id={`avsnitt-${index + 1}`} key={section.title} className="scroll-mt-24 rounded-3xl border border-white/10 bg-gray-950 p-7 md:p-8">
-              <h2 className="text-2xl font-bold text-white">{section.title}</h2>
+              <h2 className="text-2xl font-bold text-white [overflow-wrap:anywhere]">{section.title}</h2>
               <div className="mt-4 space-y-4 text-sm leading-7 text-gray-300 md:text-base">
                 {section.body.map((paragraph) => (
                   <p key={paragraph}>{paragraph}</p>
@@ -132,7 +132,7 @@ export default function SeoLandingPage({
             <p className="mt-3 text-sm leading-6 text-cyan-50/80">Se Gridex elavtal, kontrollera villkoren och räkna på din kostnad innan du tecknar.</p>
             <Link
               href={page.primaryCta.href}
-              className="mt-5 block rounded-xl bg-cyan-500 px-4 py-3 text-center text-sm font-bold text-black transition hover:bg-cyan-400"
+              className="mt-5 block rounded-xl min-h-12 bg-[var(--gx-accent)] px-4 py-3 text-center font-bold text-[var(--gx-accent-ink)] transition-colors hover:bg-[var(--gx-accent-hover)]"
             >
               {page.primaryCta.label}
             </Link>
@@ -157,11 +157,11 @@ export default function SeoLandingPage({
       </section>
 
       <section className="rounded-3xl border border-white/10 bg-[#0B0F17] p-7 md:p-8">
-        <h2 className="text-2xl font-bold text-white">Vanliga frågor</h2>
+        <h2 className="text-2xl font-bold text-white [overflow-wrap:anywhere]">Vanliga frågor</h2>
         <div className="mt-5 space-y-3">
           {page.faq.map((item) => (
             <details key={item.question} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-              <summary className="cursor-pointer text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40">
+              <summary className="cursor-pointer text-sm font-semibold text-white focus-visible:outline-offset-4">
                 {item.question}
               </summary>
               <p className="mt-3 text-sm leading-6 text-gray-300">{item.answer}</p>
