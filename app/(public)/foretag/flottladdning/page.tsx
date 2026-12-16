@@ -1,11 +1,12 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 
-export const metadata: Metadata = {
-  title: 'Flottladdning – Gridex',
+export const metadata: Metadata = publicMetadata({
+  title: 'Flottladdning för företag och fastigheter',
   description: 'Prata med Gridex Laddning om laddning och energiplanering för fordonsflottor och fastigheter.',
   alternates: { canonical: 'https://gridex.se/foretag/flottladdning' },
-}
+})
 
 export default function FleetChargingPage() {
   return (

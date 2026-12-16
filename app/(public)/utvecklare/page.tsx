@@ -1,3 +1,4 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import { partnerCatalogueUrl } from '@/lib/charging/partnerCatalogue'
 import { qualifiedPublicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
@@ -15,11 +16,11 @@ const catalogue = await response.json()`
 
 export const dynamic = 'force-dynamic'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Partner-API för ladderbjudanden',
   description: 'Läs om Gridex Laddnings publika erbjudandekatalog, OpenAPI och hur företag begär åtkomst till energiplanering.',
   alternates: { canonical: 'https://gridex.se/utvecklare' },
-}
+})
 
 export default function ChargingDeveloperPage() {
   const companyPortal = qualifiedPublicChargingPortalHref('products')

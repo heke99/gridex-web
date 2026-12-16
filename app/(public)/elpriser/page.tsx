@@ -1,14 +1,15 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import HubPage from '@/components/seo/HubPage'
 import { SITE_URL, elprisPages } from '@/lib/seo/content'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Elpriser – elpris idag, spotpris och SE1–SE4',
   description:
     'Se elpriser hos Gridex: elpris idag, elpris nu, spotpris, historiska elpriser, prognos, SE1, SE2, SE3 och SE4.',
   alternates: { canonical: `${SITE_URL}/elpriser` },
   robots: { index: true, follow: true },
-}
+})
 
 export default function ElpriserHubPage() {
   return (

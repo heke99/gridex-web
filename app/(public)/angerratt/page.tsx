@@ -1,11 +1,12 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Ångerrätt – Gridex elavtal',
   description: 'Information om 14 dagars ångerrätt när du som konsument tecknar elavtal med Gridex på distans.',
   alternates: { canonical: 'https://gridex.se/angerratt' },
-}
+})
 
 const UPDATED_AT = '2026-06-15'
 

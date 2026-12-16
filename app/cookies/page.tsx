@@ -1,11 +1,12 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import CookieSettings from '@/components/legal/CookieSettings'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Cookiepolicy – Gridex',
   description: 'Information om hur Gridex använder nödvändiga cookies och, med ditt samtycke, mätning för Google Ads och Analytics.',
   alternates: { canonical: 'https://gridex.se/cookies' },
-}
+})
 
 const UPDATED_AT = '2026-08-18'
 

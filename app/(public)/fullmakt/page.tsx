@@ -1,12 +1,13 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Fullmakt för anläggningsuppgifter – Gridex',
   description:
     'Fullmakt som gör att Gridex kan begära och hantera anläggningsuppgifter från elnätsföretaget för att behandla en teckning om elavtal.',
   alternates: { canonical: 'https://gridex.se/fullmakt' },
-}
+})
 
 const UPDATED_AT = '2026-06-16'
 

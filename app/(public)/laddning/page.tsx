@@ -1,3 +1,4 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import Image from 'next/image'
 import Link from 'next/link'
 import type { Metadata } from 'next'
@@ -6,11 +7,11 @@ import ChargingOffers from './ChargingOffers'
 
 export const dynamic = 'force-dynamic'
 
-export const metadata: Metadata = {
-  title: 'Gridex Laddning – ladda hemma och på vägen',
+export const metadata: Metadata = publicMetadata({
+  title: 'Gridex Laddning – laddabonnemang för elbil',
   description: 'Läs hur Gridex laddabonnemang, hemmaladdning och publik laddning fungerar.',
   alternates: { canonical: 'https://gridex.se/laddning' },
-}
+})
 
 export default function ChargingPage() {
   const signIn = qualifiedPublicChargingPortalHref('signIn')

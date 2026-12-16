@@ -1,14 +1,15 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import HubPage from '@/components/seo/HubPage'
 import { SITE_URL, guidePages } from '@/lib/seo/content'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Guider om elpris och elavtal – Gridex',
   description:
     'Lär dig om elpris, elområden, spotpris, fast eller rörligt elpris, elfaktura, förbrukning och hur du jämför elavtal.',
   alternates: { canonical: `${SITE_URL}/guider` },
   robots: { index: true, follow: true },
-}
+})
 
 export default function GuiderHubPage() {
   return (

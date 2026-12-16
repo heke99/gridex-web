@@ -1,3 +1,4 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import { CHECKOUT_STREET_TOO_LONG, normalizeCheckoutStreet } from "@/lib/website/checkoutAddress";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -77,12 +78,12 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: "Teckna elavtal – Gridex",
   description:
     "Teckna elavtal hos Gridex. Välj avtal, granska pris och avgifter, godkänn villkor och få bekräftelse på nästa steg.",
   alternates: { canonical: "https://gridex.se/teckna-avtal" },
-};
+});
 
 type PageParams = {
   offer?: string;

@@ -47,7 +47,7 @@ export default function Footer() {
           <Link href="/elpriser/se4" className="block hover:text-white">Elpris SE4</Link>
           <Link href="/guider" className="block hover:text-white">Alla guider</Link>
           <Link href="/ordlista" className="block hover:text-white">Ordlista</Link>
-          <Link href="/sitemap" className="block hover:text-white">Sitemap</Link>
+          <Link href="/sitemap" className="block hover:text-white">Webbplatskarta</Link>
           <Link href="/vanliga-fragor" className="block hover:text-white">Vanliga frågor</Link>
         </div>
 

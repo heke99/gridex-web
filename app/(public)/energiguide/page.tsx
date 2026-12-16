@@ -1,12 +1,13 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import { qualifiedPublicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
 import EnergyGuide from './EnergyGuide'
 
-export const metadata: Metadata = {
-  title: 'Energiguiden',
+export const metadata: Metadata = publicMetadata({
+  title: 'Energiguide för hem, elbil, solceller och batteri',
   description: 'Kartlägg bostad, elförbrukning, elbil, solceller och batteri.',
   alternates: { canonical: 'https://gridex.se/energiguide' },
-}
+})
 
 export default async function EnergyGuidePage({ searchParams }: { searchParams: Promise<{ partner?: string | string[] }> }) {
   const { partner } = await searchParams

@@ -1,3 +1,4 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import BusinessContracts from "@/components/BusinessContracts";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -16,12 +17,12 @@ import { faqByIds } from "@/lib/content/faq";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: "Elavtal – jämför rörligt, portfölj och fastpris",
   description:
     "Jämför Gridex elavtal: rörligt elpris, portföljavtal och fastpris. Se aktuella priser och villkor innan du går vidare.",
   alternates: { canonical: "https://gridex.se/elavtal" },
-};
+});
 
 function ContractCard({ contract, display, signupEnabled, stale }: WebsitePublicContractCard & {
   signupEnabled: boolean;

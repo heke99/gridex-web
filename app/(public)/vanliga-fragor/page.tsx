@@ -1,14 +1,15 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import FaqJsonLd from '@/components/seo/FaqJsonLd'
 import { faqItems } from '@/lib/content/faq'
 import FaqExplorer from './FaqExplorer'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Vanliga frågor om elavtal – Gridex',
   description: 'Svar om pris, teckning, anläggnings-ID, leverantörsbyte, villkor, ångerrätt och Mina sidor hos Gridex.',
   alternates: { canonical: 'https://gridex.se/vanliga-fragor' },
-}
+})
 
 export default function VanligaFragorPage() {
   return (

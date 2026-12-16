@@ -1,3 +1,4 @@
+import { publicTitle } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import Breadcrumbs from '@/components/seo/Breadcrumbs'
@@ -7,7 +8,7 @@ import { SITE_OG_IMAGE, SITE_URL, glossaryPages } from '@/lib/seo/content'
 export const dynamic = 'force-static'
 
 export const metadata: Metadata = {
-  title: 'Ordlista för elavtal och elpris – Gridex',
+  title: publicTitle('Ordlista för elavtal och elpris – Gridex'),
   description:
     'Förstå vanliga begrepp som kWh, spotpris, påslag, elnätsavgift, elområde och bindningstid innan du väljer elavtal.',
   alternates: { canonical: `${SITE_URL}/ordlista` },

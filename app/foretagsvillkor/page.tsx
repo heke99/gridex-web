@@ -1,10 +1,11 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Företagsvillkor – Gridex elavtal',
   description: 'Särskilda villkor för företag och näringsidkare som ingår elhandelsavtal med Gridex.',
   alternates: { canonical: 'https://gridex.se/foretagsvillkor' },
-}
+})
 
 const UPDATED_AT = '2026-06-15'
 

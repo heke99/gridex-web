@@ -1,11 +1,12 @@
+import { publicMetadata } from '@/lib/seo/publicMetadata'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicMetadata({
   title: 'Prisinformation – Gridex elavtal',
   description: 'Prisinformation för Gridex elavtal, inklusive elpris, påslag, månadsavgift, fakturaavgift och vad som inte ingår.',
   alternates: { canonical: 'https://gridex.se/prisvillkor' },
-}
+})
 
 const UPDATED_AT = '2026-06-15'
 

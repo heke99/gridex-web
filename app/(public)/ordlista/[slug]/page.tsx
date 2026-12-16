@@ -1,3 +1,4 @@
+import { publicTitle } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import SeoLandingPage from '@/components/seo/SeoLandingPage'
@@ -15,7 +16,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!page) return {}
 
   return {
-    title: page.title,
+    title: publicTitle(page.title),
     description: page.description,
     alternates: { canonical: `${SITE_URL}${page.path}` },
     openGraph: {
