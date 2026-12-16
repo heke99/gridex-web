@@ -95,6 +95,10 @@ function loadPage(file, liveSignupEnabled, {
     '@/lib/supabase/server': { createSupabaseServerActionClient: async () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) },
     '@/lib/content/faq': { faqByIds: () => [], checkoutFaqItems: [] },
   }
+  modules['@/lib/seo/publicMetadata'] = loadModule('lib/seo/publicMetadata.ts', {
+    './content': { SITE_OG_IMAGE: { url: 'https://gridex.se/brand/gridex-og.png' } },
+  })
+  modules['@/components/BusinessContracts'] = loadModule('components/BusinessContracts.tsx', modules)
   return loadModule(file, modules).default
 }
 
@@ -108,7 +112,11 @@ function flatten(node) {
 async function renderCatalogue(page) {
   const shell = await page()
   const boundary = shell.props.children.find(node => node.type === 'Suspense')
-  assert.ok(shell.props.children.some(node => node.type === 'section'))
+  const intro = flatten(shell.props.children.slice(0, shell.props.children.indexOf(boundary)))
+  assert.ok(intro.some(node => node.type === 'section'))
+  for (const slug of ['foretag', 'fastighetsagare']) {
+    assert.ok(intro.some(node => node.type === 'a' && node.props.href === `/elavtal/${slug}`))
+  }
   assert.equal(boundary.props.fallback.props.role, 'status')
   const catalogue = boundary.props.children
   return flatten(await catalogue.type(catalogue.props))

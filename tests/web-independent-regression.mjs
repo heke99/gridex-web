@@ -251,6 +251,7 @@ test('signup starts catalogue, checkout and Auth reads together and isolates the
     },
     '@/lib/website/checkoutContextStore': { readWebsiteCheckoutContext: () => start('checkout') },
     '@/lib/supabase/server': { createSupabaseServerActionClient: async () => ({ auth: { getUser: () => start('auth') } }) },
+    '@/lib/seo/publicMetadata': { publicMetadata: metadata => metadata },
     '@/lib/content/faq': { checkoutFaqItems: [] },
   })
   const h = harness(file, boundaries, { console: { error() {} } })
