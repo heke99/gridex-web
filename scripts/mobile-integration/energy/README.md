@@ -19,3 +19,14 @@ maestro test "$root/scripts/mobile-integration/energy/journey.yaml"
 Bygg båda plattformarna separat på maskiner med respektive SDK och förinstallerade byggberoenden. Testet nollställer endast provappens data. Det kräver platsval, avvisar för hög effekt för stugan, sparar i villan, delar och återkallar avresetid, byter till en frånkopplad bil och verifierar att tomma batterivärden stoppas. Delning och sparande sker i minne. Testa även skärmläsare, tangentbord och små skärmar på enhet.
 
 `tests/mobile-energy-journey.test.mjs` kör om samma knapptryck och kontrollerar tillstånd i komponenterna vid mobilverifiering. Pekytor, rullning, tangentbord och tillgänglighetsträd kräver fortfarande körning av Maestro. Export från Metro verifierar endast JS-paketen.
+
+## Lokal körning på vald testenhet
+
+Starta en tom emulator eller simulator med SDK och Maestro installerade. Från Webs rot används ett av följande kommandon. Ange emulatorns faktiska serienummer eller den startade iOS-simulatorns UDID.
+
+```bash
+bash scripts/mobile-integration/energy/run-device.sh android emulator-5554
+bash scripts/mobile-integration/energy/run-device.sh ios "$SIMULATOR_UDID"
+```
+
+Skriptet avvisar fysiska enheter, bygger endast provappen och skriver ut sökvägen till JUnit-resultatet vid godkänt prov. Arbetskatalogen finns kvar under temporärkatalogen för granskning. Testet avser den lokala energiresan. En sammanhängande resa mellan flera enheter kräver dessutom en gemensam testserver.
