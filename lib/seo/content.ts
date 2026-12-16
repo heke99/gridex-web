@@ -1,3 +1,4 @@
+import { areas } from './areas'
 import { contractContent } from './contract-content'
 import { priceContent } from './price-content'
 import { locationContent } from './location-content'
@@ -48,7 +49,7 @@ export const elavtalPages: SeoPageContent[] = [
     lead:
       'Ett lågt öre/kWh-pris säger inte allt. När du jämför elavtal behöver du se spotpris, påslag, månadsavgift, moms och vad som inte ingår i elhandelspriset.',
     intent: 'Hjälper kunder som söker jämförelse mellan elavtal och vill förstå totalpriset innan teckning.',
-    lastModified: new Date('2026-10-07T00:00:00.000Z'),
+    lastModified: new Date('2026-12-17T00:00:00.000Z'),
     primaryCta: { label: 'Räkna på ditt elpris', href: '/#rakna-elpris' },
     secondaryCta: { label: 'Teckna elavtal', href: '/teckna-avtal' },
     sections: [
@@ -656,18 +657,20 @@ export const elprisPages: SeoPageContent[] = [
       { label: 'Rörligt elpris', href: '/elavtal/rorligt-elpris', description: 'Avtal som följer marknaden.' },
     ],
   },
-  ...(['SE1', 'SE2', 'SE3', 'SE4'] as const).map((area) => ({
+  ...areas.map(({ code: area, city, slug, lead, heading, example }) => ({
     slug: area.toLowerCase(),
     path: `/elpriser/${area.toLowerCase()}`,
-    title: `Elpris ${area} – elpris idag och tydliga elavtal`,
-    description: `Se elpris i ${area}, jämför avtalsformer och förstå hur spotpris, påslag, moms och avgifter påverkar totalen.`,
+    title: `Elpris ${area} – spotpris idag och elavtal i ${city}`,
+    description: `Följ spotpriset i ${area} för ${city}, jämför avtalsformer och förstå hur spotpris, påslag, moms och avgifter påverkar totalen.`,
     eyebrow: `Elområde ${area}`,
     h1: `Elpris ${area} – följ priset i ditt elområde`,
-    lead: `${area} är ett av Sveriges elområden. Priset påverkas av marknad, efterfrågan, produktion och överföringskapacitet. Gridex visar både prisdata och hur elavtalet byggs upp.`,
+    lead,
+    lastModified: new Date('2026-12-17T00:00:00.000Z'),
     intent: `Rankar för elpris ${area} och kopplar elområdessökningar till tydligt avtalsval.`,
-    primaryCta: { label: `Se livepris och snitt för ${area}`, href: `/elpriser/elpris-idag?area=${area}#dagens-pris` },
+    primaryCta: { label: `Se dagens spotpris för ${area}`, href: `/elpriser/elpris-idag?area=${area}#dagens-pris` },
     secondaryCta: { label: 'Jämför elavtal', href: '/elavtal/jamfor-elavtal' },
     sections: [
+      { title: heading, body: [example, 'Beloppen är räkneexempel på samma momsgrund. Se dagens spotpris för aktuella värden.'] },
       {
         title: `Så påverkas priset i ${area}`,
         body: [
@@ -683,6 +686,7 @@ export const elprisPages: SeoPageContent[] = [
     ],
     bullets: [`Följ aktuellt pris i ${area}.`, 'Jämför rörligt, fast och kvartspris.', 'Se vad som ingår innan du tecknar.'],
     faq: [
+      { question: `Hur vet jag om min adress ligger i ${area}?`, answer: 'Kontrollera elområdet för anläggningen på fakturan eller fråga ditt elnätsföretag. Det är anslutningspunkten som avgör elområdet.' },
       {
         question: `Varför skiljer sig elpris i ${area} från andra områden?`,
         answer:
@@ -695,6 +699,8 @@ export const elprisPages: SeoPageContent[] = [
       },
     ],
     related: [
+      { label: `Elpris i ${city}`, href: `/elpriser/${slug}`, description: `Läs mer om elavtal och förbrukning i ${city}.` },
+      { label: 'Sveriges fyra elområden', href: '/guider/elomraden-se1-se2-se3-se4', description: 'Så uppstår prisskillnaderna mellan områden.' },
       { label: 'Elpris idag', href: '/elpriser/elpris-idag', description: 'Aktuella priser för alla elområden.' },
       { label: 'Spotpris el', href: '/elpriser/spotpris-el', description: 'Förstå marknadspriset.' },
       { label: 'Billigt elavtal', href: '/elavtal/billigt-elavtal', description: 'Jämför tydliga avtal.' },
@@ -1102,16 +1108,21 @@ elavtalPages.push(
     }),
     elavtalCompetitorPage({
       slug: 'fastighetsagare',
-      lastModified: new Date('2026-11-05T00:00:00.000Z'),
+      lastModified: new Date('2026-12-17T00:00:00.000Z'),
       path: '/elavtal/fastighetsagare',
       title: 'Elavtal för fastighetsägare – jämför fastighetselen',
       description: 'Få en genomgång av elhandelskostnaden för ditt hyreshus. Gridex hjälper dig att jämföra elavtal, påslag och fasta avgifter.',
       eyebrow: 'Elhandel för hyresfastigheter',
       h1: 'Elavtal för fastighetsägare och hyresvärdar',
-      lead: 'Vill ni sänka elkostnaden i era hyreshus? Gridex El AB hjälper er att gå igenom elhandeln för de anläggningar ni betalar för och jämföra kostnaden med ett konkret avtalsförslag.',
+      lead: 'Jämför elen till ventilation, tvättstugor och gemensam belysning i era hyreshus. Börja med en fastighet eller gå igenom flera avtal tillsammans.',
       intent: 'För privata hyresvärdar som vill se över sin elhandel.',
-      primaryCta: { label: 'Få en genomgång av er elfaktura', href: '/kundservice' },
+      primaryCta: { label: 'Få en genomgång av er elfaktura', href: '/kundservice?arende=fastighetsagare#kontakt' },
       sections: [
+        { title: 'Så inventerar ni flera anläggningar', body: [
+          'Gör en rad per mätpunkt. Anteckna fastighet, elområde, vad mätaren försörjer och förbrukningen de senaste tolv månaderna. Markera vilka avtal ni själva står för.',
+          'Skriv sedan in påslag, månadsavgift, bindningstid och sista uppsägningsdag. Sortera efter uppsägningsdag så ser ni vilket avtal som behöver ses över först.',
+          'Kontrollera om månadsavgiften gäller per anläggning eller för hela avtalet. För fyra mätpunkter blir 50 kr per månad och mätpunkt 2 400 kr per år, jämfört med 600 kr för en gemensam avgift på 50 kr per månad.',
+        ] },
         { title: 'Jämför kostnaden per fastighet', body: ['För en fastighet med 50 000 kWh i årsförbrukning motsvarar 2 öre/kWh i prisskillnad 1 000 kronor per år. En skillnad på 50 kronor i månadsavgift motsvarar 600 kronor per år. Exemplet använder samma momsgrund och visar hur kostnadsdelarna kan jämföras.', 'Samla anläggningarna i en översikt med årsförbrukning, elhandelsavgifter och avtalets slutdatum. Då går det att se vilka avtal som bör ses över först.'] },
         { title: 'Börja med fastighetselen', body: ['Gå igenom elen till exempelvis ventilation, tvättstuga, belysning och gemensamma utrymmen. Har ni flera fastigheter kan ni jämföra årsförbrukning, påslag och fasta avgifter per anläggning.'] },
         { title: 'Skilj elhandeln från nätavgiften', body: ['Gridex jämför elhandelsdelen. Nätavgiften faktureras av nätägaren. Om hyresgästerna har egna avtal gäller genomgången de anläggningar som ni själva står för.'] },
@@ -1119,20 +1130,27 @@ elavtalPages.push(
       ],
       bullets: ['Elhandel för hyreshus.', 'Jämförelse per anläggning.', 'Genomgång av påslag och avgifter.'],
       faq: [{ question: 'Kan vi börja med en fastighet?', answer: 'Ja. En aktuell elhandelsfaktura och årsförbrukningen för en fastighet är en bra utgångspunkt.' }],
-      related: [{ label: 'Elavtal för företag', href: '/elavtal/foretag', description: 'Se hur Gridex hjälper företag att jämföra elavtal.' }],
+      related: [
+        { label: 'Elavtal för företag', href: '/elavtal/foretag', description: 'Se hur påslaget påverkar årskostnaden.' },
+        { label: 'Laddning vid fastigheten', href: '/foretag/flottladdning', description: 'Planera för flera fordon på samma adress.' },
+      ],
     }),
     elavtalCompetitorPage({
       slug: 'foretag',
-      lastModified: new Date('2026-11-05T00:00:00.000Z'),
+      lastModified: new Date('2026-12-17T00:00:00.000Z'),
       path: '/elavtal/foretag',
       title: 'Elavtal för företag – jämför er elhandelskostnad',
       description: 'Se över företagets elavtal med Gridex. Jämför påslag, fasta avgifter och förbrukningsprofil för produktion, verkstad och industri.',
       eyebrow: 'Företagsavtal',
       h1: 'Elavtal för företag, produktion och industri',
-      primaryCta: { label: 'Få en genomgång av ert elavtal', href: '/kundservice' },
-      lead: 'Få ett elavtalsförslag utifrån företagets årsförbrukning och när verksamheten använder el. Gridex hjälper er att jämföra elhandelskostnaden, inklusive påslag och fasta avgifter.',
+      primaryCta: { label: 'Få en genomgång av ert elavtal', href: '/kundservice?arende=foretag#kontakt' },
+      lead: 'Jämför påslag och fasta avgifter med er egen årsförbrukning. Berätta när verkstaden eller fabriken är i drift så kan vi gå igenom hur avtalet passar er produktion.',
       intent: 'För företag som söker ny elleverantör eller vill få bättre kontroll över elhandelsdelen.',
       sections: [
+        { title: 'När lönar sig ett lägre påslag för verkstaden?', body: [
+          'Anta att två avtal har samma energipris och övriga villkor. Avtal A har 4 öre/kWh i påslag och 50 kr i månadsavgift. Avtal B har 2 öre/kWh och 150 kr i månadsavgift.',
+          'Vid 100 000 kWh per år kostar de två avgifterna tillsammans 4 600 kr med A och 3 800 kr med B. Vid 60 000 kWh blir de lika dyra. Under den gränsen väger den lägre månadsavgiften i A tyngre. Alla belopp är fiktiva och exklusive moms.',
+        ] },
         { title: 'Så får ni ett jämförbart förslag', body: ['Kontakta Gridex med företagets årsförbrukning, elområde och när det befintliga avtalet kan avslutas. Vi går igenom vilka uppgifter från elhandelsfakturan som behövs för att jämföra kostnaden.', 'Vid 100 000 kWh per år motsvarar en skillnad på 1 öre/kWh 1 000 kronor per år. Det är ett räkneexempel på samma momsgrund, inte en prognos för er besparing. Lägg till månadsavgifter och övriga avtalskostnader när ni jämför.'] },
         { title: 'Utgå från när produktionen använder el', body: ['För verkstäder, tillverkare och andra produktionsföretag kan skift, driftstopp och säsonger påverka kostnaden. Ta fram tolv månaders förbrukning och gärna mätvärden per timme eller kvart om ni har dem. Jämför avtalsformer med samma förbrukningsprofil och räkna med både fasta avgifter och påslag.'] },
         { title: 'Företag behöver rätt kostnadsbild', body: ['Elkostnaden påverkas av förbrukningsprofil, elområde, avtalsform och avgifter. Därför ska företagsavtal jämföras på total kostnad, inte bara ett kWh-pris.', 'Gridex kan stödja både rörliga och mer förutsägbara upplägg beroende på vad som är publicerat för kunden.'] },
@@ -1145,6 +1163,7 @@ elavtalPages.push(
       ],
       related: [
         { label: 'Elavtal för fastighetsägare', href: '/elavtal/fastighetsagare', description: 'Jämför fastighetsel per anläggning.' },
+        { label: 'Flottladdning för företag', href: '/foretag/flottladdning', description: 'Räkna på effektbehovet när bilarna står i depån.' },
         { label: 'Jämför elavtal', href: '/elavtal/jamfor-elavtal', description: 'Jämför totalpris och avgifter.' },
         { label: 'Fast elpris', href: '/elavtal/fast-elpris', description: 'För mer förutsägbar kostnad.' },
         { label: 'Rörligt elpris', href: '/elavtal/rorligt-elpris', description: 'För marknadsnära pris.' },

@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import Link from '@/components/navigation/IntentLink'
 import type { SeoPageContent } from '@/lib/seo/content'
 import { SITE_URL } from '@/lib/seo/content'
 import FaqJsonLd from '@/components/seo/FaqJsonLd'
@@ -11,6 +11,7 @@ import JsonLd, {
 import Breadcrumbs from '@/components/seo/Breadcrumbs'
 
 type Props = {
+  children?: React.ReactNode
   page: SeoPageContent
   sectionLabel: string
   sectionHref: string
@@ -19,6 +20,7 @@ type Props = {
 
 export default function SeoLandingPage({
   page,
+  children,
   sectionLabel,
   sectionHref,
   schemaType = 'webpage',
@@ -94,7 +96,9 @@ export default function SeoLandingPage({
         </div>
       </section>
 
-      <section className="grid gap-5 md:grid-cols-3">
+      {children}
+
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {page.bullets.map((item) => (
           <div key={item} className="rounded-2xl border border-white/10 bg-gray-950 p-5">
             <div className="text-sm font-semibold text-white">{item}</div>
@@ -102,22 +106,22 @@ export default function SeoLandingPage({
         ))}
       </section>
 
-      <section className="grid gap-6 lg:grid-cols-[1fr_340px]">
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-6">
           {page.sections.length > 2 ? (
-            <nav aria-label="På den här sidan" className="rounded-3xl border border-white/10 bg-gray-950 p-7">
+            <nav aria-label="På den här sidan" className="rounded-3xl border border-white/10 bg-gray-950 p-5 sm:p-7">
               <h2 className="text-lg font-semibold text-white">På den här sidan</h2>
               <ul className="mt-3 space-y-2">
                 {page.sections.map((section, index) => (
-                  <li key={section.title}><a href={`#avsnitt-${index + 1}`} className="text-sm text-cyan-200 underline underline-offset-4">{section.title}</a></li>
+                  <li key={section.title}><a href={`#avsnitt-${index + 1}`} className="inline-flex min-h-11 items-center text-base text-cyan-200 underline underline-offset-4">{section.title}</a></li>
                 ))}
               </ul>
             </nav>
           ) : null}
           {page.sections.map((section, index) => (
-            <article id={`avsnitt-${index + 1}`} key={section.title} className="scroll-mt-24 rounded-3xl border border-white/10 bg-gray-950 p-7 md:p-8">
+            <article id={`avsnitt-${index + 1}`} key={section.title} className="scroll-mt-24 rounded-3xl border border-white/10 bg-gray-950 p-5 sm:p-7 md:p-8">
               <h2 className="text-2xl font-bold text-white [overflow-wrap:anywhere]">{section.title}</h2>
-              <div className="mt-4 space-y-4 text-sm leading-7 text-gray-300 md:text-base">
+              <div className="mt-4 space-y-4 text-base leading-7 text-gray-300">
                 {section.body.map((paragraph) => (
                   <p key={paragraph}>{paragraph}</p>
                 ))}
@@ -129,7 +133,11 @@ export default function SeoLandingPage({
         <aside className="space-y-5">
           <div className="rounded-3xl border border-cyan-500/20 bg-cyan-500/10 p-6">
             <h2 className="text-lg font-bold text-white">Rätt nästa steg</h2>
-            <p className="mt-3 text-sm leading-6 text-cyan-50/80">Se Gridex elavtal, kontrollera villkoren och räkna på din kostnad innan du tecknar.</p>
+            <p className="mt-3 text-sm leading-6 text-cyan-50/80">
+              {page.primaryCta.href.startsWith('/kundservice?')
+                ? 'Berätta kort om er förbrukning i formuläret. Vi svarar via e-post.'
+                : 'Se Gridex elavtal, kontrollera villkoren och räkna på din kostnad innan du tecknar.'}
+            </p>
             <Link
               href={page.primaryCta.href}
               className="mt-5 block rounded-xl min-h-12 bg-[var(--gx-accent)] px-4 py-3 text-center font-bold text-[var(--gx-accent-ink)] transition-colors hover:bg-[var(--gx-accent-hover)]"
@@ -156,12 +164,12 @@ export default function SeoLandingPage({
         </aside>
       </section>
 
-      <section className="rounded-3xl border border-white/10 bg-[#0B0F17] p-7 md:p-8">
+      <section className="rounded-3xl border border-white/10 bg-[#0B0F17] p-5 sm:p-7 md:p-8">
         <h2 className="text-2xl font-bold text-white [overflow-wrap:anywhere]">Vanliga frågor</h2>
         <div className="mt-5 space-y-3">
           {page.faq.map((item) => (
             <details key={item.question} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-              <summary className="cursor-pointer text-sm font-semibold text-white focus-visible:outline-offset-4">
+              <summary className="min-h-11 cursor-pointer py-2 text-base font-semibold text-white focus-visible:outline-offset-4">
                 {item.question}
               </summary>
               <p className="mt-3 text-sm leading-6 text-gray-300">{item.answer}</p>

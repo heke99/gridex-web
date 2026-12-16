@@ -11,11 +11,33 @@ export const metadata: Metadata = publicMetadata({
   alternates: { canonical: 'https://gridex.se/kundservice' },
 })
 
-export default function KundservicePage() {
+const enquiries = new Map<string, { subject: string; category: 'contract' | 'charging'; hint: string }>([
+  ['foretag', {
+    subject: 'Elavtal för företag',
+    category: 'contract',
+    hint: 'Ange gärna årsförbrukning, elområde och när nuvarande avtal löper ut.',
+  }],
+  ['fastighetsagare', {
+    subject: 'Elavtal för fastighetsägare',
+    category: 'contract',
+    hint: 'Hur många fastigheter gäller det? Uppskatta gärna årsförbrukningen per anläggning.',
+  }],
+  ['flottladdning', {
+    subject: 'Flottladdning för företag',
+    category: 'charging',
+    hint: 'Beskriv antal fordon, laddplatser och när bilarna behöver vara redo.',
+  }],
+])
+
+export default async function KundservicePage({ searchParams }: {
+  searchParams: Promise<{ arende?: string | string[] }>
+}) {
+  const { arende } = await searchParams
+  const enquiry = typeof arende === 'string' ? enquiries.get(arende) : undefined
   return (
     <>
       <FaqJsonLd items={customerServiceFaqItems} />
-      <KundserviceClient faqItems={customerServiceFaqItems} />
+      <KundserviceClient key={enquiry?.subject} enquiry={enquiry} faqItems={customerServiceFaqItems} />
     </>
   )
 }

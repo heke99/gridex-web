@@ -1,3 +1,4 @@
+import FeeComparison from '@/components/seo/FeeComparison'
 import { publicTitle } from '@/lib/seo/publicMetadata'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
@@ -43,6 +44,10 @@ export default async function ElavtalSeoPage({ params }: { params: Promise<{ slu
       sectionLabel="Elavtal"
       sectionHref="/elavtal"
       schemaType="service"
-    />
+    >
+      {slug === 'foretag' || slug === 'jamfor-elavtal' ? (
+        <FeeComparison business={slug === 'foretag'} />
+      ) : null}
+    </SeoLandingPage>
   )
 }

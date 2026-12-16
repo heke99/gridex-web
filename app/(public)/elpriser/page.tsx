@@ -15,8 +15,8 @@ export default function ElpriserHubPage() {
   return (
     <HubPage
       title="Elpriser, spotpris och elområde"
-      description="Här samlar Gridex sidorna som hjälper dig förstå elpris idag, spotpris, historik, prognos och skillnader mellan SE1, SE2, SE3 och SE4. Börja med prisdata och gå sedan vidare till rätt elavtal."
-      eyebrow="Elpris-hub"
+      description="Välj elområde för att följa spotpriset och se vad det betyder för ditt elavtal. Städerna är exempel. På elnätsfakturan hittar du ofta området för din adress."
+      eyebrow="Elpriser i Sverige"
       path="/elpriser"
       pages={elprisPages}
       groups={[
