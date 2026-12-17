@@ -88,7 +88,9 @@ test('only an eligible native charging order offers a protected first invoice li
   globalThis.__customerAppLinkFixture = {open: async url => opened.push(url)};
   const panel = (status,initialInvoiceAvailable) => React.createElement(ChargingDetailPanel,{
     key:status, theme:gridexBrand.theme, target:{section:'laddorder',reference:orderId}, back() {},
-    read:async () => ({data:{accountId,id:orderId,status,createdAt:'2026-12-10',energyWh:null,initialInvoiceAvailable}}),
+    read:async () => ({data:{accountId,id:orderId,status,createdAt:'2026-12-10',energyWh:null,initialInvoiceAvailable,
+      ...(status==='paid'?{withdrawalDeadline:'2026-12-24'}:{}),
+      ...(status==='refunded'?{agreement:{termsVersion:'privat-2026-11-13-v5',name:'Prov',amountMinor:'37500',acceptedAt:'2026-12-10T12:00:00Z'}}:{})}}),
   });
   let view;
   const caption = 'Kontrollera abonnemangets första faktura på webben';
@@ -98,10 +100,56 @@ test('only an eligible native charging order offers a protected first invoice li
     await act(async () => view.update(panel('paid',true)));
     await press(view,caption);
     assert.deepEqual(opened,[`https://customer-web.test/mina-sidor/laddning/ordrar/${orderId}/faktura?account=${accountId}`]);
+    await press(view,'Visa beställningen på Mina sidor');
+    assert.equal(opened[1],`https://customer-web.test/mina-sidor/laddning/ordrar/${orderId}`);
+    assert.match(text(view),/support@gridex.se/);
     await act(async () => view.update(panel('refunded',false)));
+    assert.match(text(view),/Ångerfristen kan inte bekräftas här.*support@gridex.se/);
+    assert.ok(!text(view).includes('Visa beställningen på Mina sidor'));
     assert.ok(!text(view).includes(caption));
   } finally {
     if (view) await act(async () => view.unmount());
     delete globalThis.__customerAppLinkFixture;
+  }
+});
+
+test('an empty charging page with a continuation cannot claim all invoices are absent',async()=>{
+ const read=async q=>q.cursor?page(invoice('OLDER','2026-09')):{data:{accountId,items:[],nextCursor:cursor}}
+ let view
+ try{
+  await act(async()=>{view=Renderer.create(React.createElement(CustomerInvoiceList,{electricity:[],read,busy:false,theme:gridexBrand.theme}))})
+  assert.doesNotMatch(text(view),/Inga fakturor finns att visa/)
+  await press(view,'Visa äldre laddfakturor')
+  assert.match(text(view),/OLDER/)
+ }finally{if(view)await act(async()=>view.unmount())}
+})
+test('an active invoice status remains selected and visible on pages with no matches',async()=>{
+ const read=async q=>q.cursor?page({...invoice('OLDER','2026-09'),status:'paid'}):page(invoice('OPEN'),cursor)
+ let view
+ try{
+  await act(async()=>{view=Renderer.create(React.createElement(CustomerInvoiceList,{electricity,read,busy:false,theme:gridexBrand.theme}))})
+  await press(view,'Öppen')
+  await press(view,'Visa äldre laddfakturor')
+  assert.ok(view.root.findAllByType('Pressable').some(node=>node.props.accessibilityState?.selected&&label(node.findByType('Text'))==='Öppen (0)'))
+  await press(view,'Rensa sökning och filter')
+  assert.match(text(view),/OLDER/)
+ }finally{if(view)await act(async()=>view.unmount())}
+})
+
+test('paid invoice lines show only their confirmed service period and allocated discount', async () => {
+  const {parseChargingInvoiceDetails,chargingServicePeriodLabel} = await import('../packages/mobile-foundation/src/chargingInvoices.ts');
+  const source = {...invoice('TEST'),status:'paid'};
+  assert.match(chargingServicePeriodLabel(parseChargingInvoiceDetails(source)),/Aktuell rabatt är okänd/);
+  const servicePeriod = {startsAt:'2026-03-31T22:00:00.000Z',endsAt:'2026-04-30T22:00:00.000Z',amountMinor:'166000',discountMinor:'9000'};
+  for (const [discountMinor,expected] of [['0','1660,00kr'],['9000','1570,00kr'],['0','1660,00kr']]) {
+    const row = parseChargingInvoiceDetails({...source,servicePeriod:{...servicePeriod,discountMinor}});
+    const label = chargingServicePeriodLabel(row).replace(/\s/g,'');
+    assert.ok(label.includes(expected),label);
+    assert.ok(label.includes('2026-04-01') && label.includes('2026-05-01'),label);
+    assert.equal(label.includes('90,00krirabatt'),discountMinor === '9000');
+  }
+  assert.throws(()=>parseChargingInvoiceDetails({...source,status:'open',servicePeriod}));
+  for (const change of [{startsAt:servicePeriod.endsAt},{endsAt:'bad'},{discountMinor:'166001'},{discountMinor:'-1'}]) {
+    assert.throws(()=>parseChargingInvoiceDetails({...source,servicePeriod:{...servicePeriod,...change}}));
   }
 });

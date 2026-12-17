@@ -6,7 +6,7 @@ import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { ChargingServiceError, chargingHttpsOrigin, chargingLinkEnabled, chargingOptions, loadChargingOverview } from '@/lib/charging/accountLink'
 import { publicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
-import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
+import { chargingSessionTime, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 const path = '/mina-sidor/laddning'
 const date = new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'})
@@ -49,7 +49,7 @@ function ChargingSessionLink({id, createdAt, plate, prefetch}: {
   plate?: string | null
   prefetch?: false
 }) {
-  const dateTime = formatCustomerDateTime(createdAt)
+  const dateTime = chargingSessionTime(createdAt,id)
   return (
     <Link
       href={`${path}/sessioner/${id}`}
@@ -97,6 +97,9 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
   }
 
   const plate = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]))
+  for(const sub of overview.subscriptions)if(sub.plate)plate.set(sub.vehicleId,sub.plate)
+  const pageLink=(label:string,cursor?:string)=><Link prefetch={false} className="inline-flex min-h-11 items-center underline"
+    href={path+'?'+new URLSearchParams({account:overview.accountId,...(cursor?{cursor}:{})}).toString()}>{label}</Link>
   const activeSessions = overview.activeSessions
   const activeIds = new Set(activeSessions?.items.map(session => session.id))
   const history = activeSessions
@@ -123,7 +126,12 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         <button type="submit" className="min-h-11 rounded-lg border border-white/20 px-4">Visa konto</button>
       </form>}
       {process.env.GRIDEX_BATTERY_PREVIEW==='true' && (!selectedAccount?.energyAccess||selectedAccount.energyAccess==='plan') && <Battery key={'battery'+overview.accountId} account={overview.accountId}/>}
-      {process.env.GRIDEX_PLAN_PILOT==='true' && selectedAccount?.energyAccess!=='none' && <Plan family={selectedAccount?.kind==='personal'&&process.env.GRIDEX_FAMILY_DEPARTURES==='true'} nextOnly={selectedAccount?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} cars={overview.vehicles}/>}
+      {options.cursor && pageLink('Tillbaka till första sidan')}
+      {overview.vehicleCursor && pageLink('Visa nästa sida med bilar',overview.vehicleCursor)}
+      <section id="laddplan" className="scroll-mt-24">
+      {process.env.GRIDEX_PLAN_PILOT==='true' && selectedAccount?.energyAccess!=='none' ? <Plan family={selectedAccount?.kind==='personal'&&process.env.GRIDEX_FAMILY_DEPARTURES==='true'} nextOnly={selectedAccount?.energyAccess==='next'} key={overview.accountId+':'+overview.vehicles[0]?.id} account={overview.accountId} cars={overview.vehicles}/>
+        : <p>Laddplanering är inte aktiverad för detta konto. Kontakta support@gridex.se om du behöver hjälp med åtkomsten.</p>}
+      </section>
       <div className="grid gap-5 md:grid-cols-2">
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Bilar</h2>
@@ -143,11 +151,14 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         </section>
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Abonnemang</h2>
+          {overview.subscriptions.length>0 && overview.accounts.find(a=>a.id===overview.accountId)?.kind==='personal' &&
+            <p className="mb-3">För uppsägning, öppna <a href="https://ladda.flexexa.com/" className="underline">Mina abonnemang i laddportalen</a> eller kontakta <a href="mailto:support@gridex.se" className="underline">support@gridex.se</a>.</p>}
+          {overview.subscriptionCursor && pageLink('Visa fler abonnemang',overview.subscriptionCursor)}
           {overview.subscriptions.length ? <ul className="space-y-2">{overview.subscriptions.map(subscription => {
             const cancellation = subscription.cancellation
             return <li key={subscription.id}>
-              {plate.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)}
-              {!cancellation?.confirmedEndAt && <> · till {date.format(new Date(subscription.endsAt))}</>}
+              {plate.get(subscription.vehicleId) ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing, subscription.withdrawalState)}
+              {!subscription.withdrawalState && !cancellation?.confirmedEndAt && <> · betalperiod till {date.format(new Date(subscription.endsAt))}</>}
               {cancellation && (
                 <div className="mt-2 border-l border-white/20 pl-3">
                   <h3 className="text-sm font-semibold">Uppsägning</h3>
@@ -159,11 +170,11 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
                     </div>}
                     {cancellation.requestedEndAt && <div>
                       <dt className="text-[var(--gx-text-muted)]">Begärt slutdatum</dt>
-                      <dd><time dateTime={cancellation.requestedEndAt}>{formatCustomerDate(cancellation.requestedEndAt)}</time></dd>
+                      <dd><time dateTime={cancellation.requestedEndAt}>{formatCustomerDateTime(cancellation.requestedEndAt)}</time></dd>
                     </div>}
                     {cancellation.confirmedEndAt && <div>
                       <dt className="text-[var(--gx-text-muted)]">Bekräftat slutdatum</dt>
-                      <dd><time dateTime={cancellation.confirmedEndAt}>{formatCustomerDate(cancellation.confirmedEndAt)}</time></dd>
+                      <dd><time dateTime={cancellation.confirmedEndAt}>{formatCustomerDateTime(cancellation.confirmedEndAt)}</time></dd>
                     </div>}
                   </dl>
                 </div>
@@ -189,6 +200,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
             <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
           </li>
         ))}</ul>
+        {overview.activeCursor && pageLink('Visa fler aktuella laddningar',overview.activeCursor)}
         {activeSessions.hasMore && <p>Fler aktuella laddningar finns på kontot.</p>}
         <form action={path} method="get">
           <input type="hidden" name="account" value={overview.accountId} />

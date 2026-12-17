@@ -15,6 +15,16 @@ export async function call(input:object,signal:AbortSignal){
   }
   return {account,vehicle,shares:shared?[{id:code,until:Date.now()+3600000}]:[]}
  }
+ if(action==='preview'){
+   if(siteId!==villa.id||siteRevision!==villa.revision)throw Error('site')
+   const q=900000,from=Math.floor(Date.now()/q)*q
+   return {account,vehicle,execution:'not_dispatched',complete:true,required:4.5,delivered:4.5,missing:0,
+     ready:from+36*q,deadline:from+36*q,earliest:from+3*q,cost:5.04,projected:null,
+     slots:Array.from({length:36},(_,i)=>{
+       const kwh=i>=33?1.5:0
+       return {from:from+i*q,to:from+(i+1)*q,kwh,ore:112,cost:kwh*1.12}
+     })}
+ }
  if(action==='rules'){
    if(version!==1||saved||siteId!==villa.id||siteRevision!==villa.revision)throw Error('site')
    saved=true

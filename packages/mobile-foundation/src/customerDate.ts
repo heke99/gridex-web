@@ -17,3 +17,13 @@ export function formatCustomerDateTime(value: string): string {
     timeZone: 'Europe/Stockholm', dateStyle: 'short', timeStyle: 'short',
   }).format(date)
 }
+
+const sessionClock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Stockholm', hour:'2-digit', minute:'2-digit', timeZoneName:'shortOffset',
+})
+
+export function chargingSessionTime(value:string, id:string):string {
+  const instant = new Date(value)
+  if (!Number.isFinite(instant.getTime())) return '—'
+  return formatCustomerDate(value)+' '+sessionClock.format(instant)+' · '+id.slice(-8)
+}

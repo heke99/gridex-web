@@ -103,6 +103,11 @@ export async function callChargingService(subject: string, op: Operation, target
       const body = await response.json().catch(() => null)
       if (body?.error === 'INVALID_CURSOR') throw new ChargingServiceError(400, 'charging_cursor_invalid')
     }
+    if (response.status === 409 && op === 'energy.plan') {
+      const problem = await response.json().catch(() => null)
+      if (problem?.error === 'SCHEDULE_SITE_REQUIRED') throw new ChargingServiceError(409, 'schedule_site_required')
+      throw new ChargingServiceError(409, 'plan_conflict')
+    }
     if (response.status === 409) {
       const code = op === 'charging.read' ? 'charging_link_required' : 'charging_link_attempt_unavailable'
       throw new ChargingServiceError(409, code)
@@ -249,7 +254,8 @@ export async function loadChargingInitialInvoice(subject: string, requested: {ac
   const pdfUrl = chargingInvoicePdfUrl(invoice.pdfUrl)
   const {periodStartsAt,periodEndsAt} = invoice
   if (invoice.accountId !== account.toLowerCase() || invoice.orderId !== order.toLowerCase() || details.status !== 'paid' ||
-    !pdfUrl || !isInvoicePeriodDate(periodStartsAt) || !isInvoicePeriodDate(periodEndsAt) || periodStartsAt >= periodEndsAt) {
+    !pdfUrl || !isInvoicePeriodDate(periodStartsAt) || !isInvoicePeriodDate(periodEndsAt) || periodStartsAt >= periodEndsAt ||
+    (details.servicePeriod && (details.servicePeriod.startsAt !== periodStartsAt || details.servicePeriod.endsAt !== periodEndsAt))) {
     throw new ChargingServiceError(503,'charging_unavailable')
   }
   return {...details,pdfUrl,periodStartsAt,periodEndsAt}

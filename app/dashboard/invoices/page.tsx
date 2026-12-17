@@ -1,3 +1,4 @@
+import { chargingServicePeriodLabel } from '@/packages/mobile-foundation/src/chargingInvoices'
 import { readInvoiceCursor } from '@/lib/customerPortal/invoicePagination'
 import { notFound } from 'next/navigation'
 import { customerInvoiceStatusLabel, formatCustomerCurrency as formatCurrency } from '@/lib/customerPortal/display'
@@ -168,6 +169,7 @@ function ChargingInvoiceCard({invoice,account}: {invoice: ChargingInvoice; accou
           {chargingInvoiceStatusLabels[invoice.status]}
         </span>
       </div>
+      <p className="my-2 text-sm">{chargingServicePeriodLabel(invoice)}</p>
       <Link href={chargingHomeInvoiceHref(account,invoice.subscriptionId,invoice.month)} prefetch={false} className={invoiceLink}>
         Visa laddfaktura
       </Link>

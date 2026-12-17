@@ -10,6 +10,7 @@ test('the private web order renders verified terms evidence with only the publis
   const accountId = '55555555-5555-4555-8555-555555555555';
   const api = 'https://charging.fixture.invalid';
   const environment = {
+    GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN:'https://ladda.gridex.se', GRIDEX_CHARGING_CUSTOMER_PORTAL_ENABLED:'false',
     GRIDEX_CHARGING_LINK_ENABLED:'true',GRIDEX_CHARGING_API_ORIGIN:api,
     NEXT_PUBLIC_SUPABASE_URL:'https://auth.fixture.invalid',
     GRIDEX_CHARGING_SERVICE_KEY:Buffer.alloc(32,7).toString('base64url'),GRIDEX_CHARGING_SERVICE_KEY_ID:'fixture-key',
@@ -29,11 +30,11 @@ test('the private web order renders verified terms evidence with only the publis
     headers:{cookie:fixtureSessionCookie+'=verified'},
   });
   const {default:Page} = await import('../app/mina-sidor/laddning/[kind]/[reference]/page.tsx');
-  const render = async (termsVersion,termsDocument) => {
+  const render = async (termsVersion,termsDocument,withdrawalDeadline='2026-12-24') => {
     globalThis.fetch = async (url,options) => {
       assert.equal(url,`${api}/v1/gridex/charging/orders/${reference}`);
       assert.equal(options.cache,'no-store');
-      return Response.json({id:reference,accountId,vehicleId:null,plate:null,status:'paid',createdAt:at,
+      return Response.json({id:reference,accountId,vehicleId:null,plate:null,status:'paid',createdAt:at,withdrawalDeadline,
         agreement:{name:'Laddabonnemang',termsVersion,amountMinor:'37500',currency:'SEK',acceptedAt:at,termsDocument},
       });
     };
@@ -45,7 +46,17 @@ test('the private web order renders verified terms evidence with only the publis
   const production = await render(productionVersion,productionTermsEvidence);
   assert.ok(production.includes(productionTermsEvidence.sha256));
   assert.ok(production.includes('href="'+productionUrl+'"'));
+  assert.match(production,/mailto:support@gridex.se/);
+  assert.doesNotMatch(production,/bestallningar[?]order=/);
+  process.env.GRIDEX_CHARGING_CUSTOMER_PORTAL_ENABLED='true';
+  const enabled = await render(productionVersion,productionTermsEvidence);
+  assert.ok(enabled.includes('https://ladda.gridex.se/bestallningar?order='+reference));
+  const unknown = await render(productionVersion,productionTermsEvidence,null);
+  assert.match(unknown,/Ångerfristen kan inte bekräftas här.*mailto:support@gridex.se/);
+  assert.doesNotMatch(unknown,/bestallningar[?]order=/);
   const sandbox = await render(sandboxVersion,sandboxTermsEvidence);
+  assert.doesNotMatch(sandbox,/bestallningar[?]order=/);
+  process.env.GRIDEX_CHARGING_CUSTOMER_PORTAL_ENABLED='false';
   assert.ok(sandbox.includes(sandboxTermsEvidence.sha256));
   assert.match(sandbox,/Trafexa Nordic AB \(556855-4884\)/);
   assert.doesNotMatch(sandbox,/Läs godkända villkor|href="https:\/\/ladda\.flexexa\.com/);

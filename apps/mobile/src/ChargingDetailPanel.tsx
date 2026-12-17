@@ -77,12 +77,25 @@ export function ChargingDetailPanel({target, theme, read, back}: {
         </Pressable>
         {invoiceError && <Text accessibilityRole="alert" style={text}>Fakturasidan kunde inte öppnas.</Text>}
       </>}
+      {order && (order.withdrawalDeadline || withdrawal) && <View style={{gap:6}}>
+        <Text accessibilityRole="header" style={text}>Ångerrätt</Text>
+        {!withdrawal && <Text style={text}>Ordinarie ångerfrist till och med {order.withdrawalDeadline}.</Text>}
+        <Pressable accessibilityRole="link" style={action} onPress={()=>void openWeb()}>
+          <Text style={{color:theme.accent}}>Visa beställningen på Mina sidor</Text>
+        </Pressable>
+        {webError && <Text accessibilityRole="alert" style={text}>Beställningen kunde inte öppnas.</Text>}
+        <Text selectable style={text}>{withdrawal ? 'För hjälp med ärendet eller mottagningsbeviset, kontakta ' : 'För att ångra avtalet kan du skriva till '}support@gridex.se. Ange namn och registreringsnummer.</Text>
+      </View>}
+      {agreement?.termsVersion.startsWith('privat-') && !order?.withdrawalDeadline && !withdrawal && (
+        <Text selectable style={text}>Ångerfristen kan inte bekräftas här. För att meddela att du ångrar avtalet, skriv till support@gridex.se. Ange namn och registreringsnummer.</Text>
+      )}
       {agreement && <View style={{gap:10}}>
         <Text accessibilityRole="header" style={[text,{fontSize:18}]}>Avtalsuppgifter</Text>
         <Text style={text}>{agreement.name}</Text>
         <View>
           <Text style={text}>Ursprungligt månadspris</Text>
           <Text style={text}>{formatChargingFleetAmount(agreement.amountMinor)}</Text>
+          <Text selectable style={text}>Aktuell månadsavgift och eventuell rabatt kan inte verifieras här. Kontrollera perioden på din senaste faktura eller kontakta support@gridex.se.</Text>
         </View>
         <View>
           <Text style={text}>Villkorsversion</Text>
@@ -130,6 +143,7 @@ export function ChargingDetailPanel({target, theme, read, back}: {
           <Text style={text}>Ärendet avslutat</Text>
           <Text style={text}>{formatCustomerDateTime(withdrawal.closedAt)}</Text>
         </View>}
+        {withdrawal.noRefund && <Text style={text}>Beslut om ingen återbetalning, 0 kr</Text>}
         {withdrawal.status === 'closed' && withdrawal.closedAt && withdrawal.refundedAmountMinor && <View>
           <Text style={text}>Återbetalt belopp</Text>
           <Text style={text}>{formatChargingFleetAmount(withdrawal.refundedAmountMinor)}</Text>

@@ -49,6 +49,7 @@ type ChargingWithdrawal = {
   decidedAt?: string
   closedAt?: string
   cancellationConfirmedAt?: string
+  noRefund?: true
   refundedAmountMinor?: string
 }
 
@@ -64,10 +65,11 @@ export type ChargingOverview = {
   accounts: {id:string; kind:string; name:string; canReadRoamingCostPeriods?:boolean; canManageFleetVehicles?:boolean; energyAccess?:'plan'|'next'|'none'}[]
   accountId: string
   vehicles: ChargingVehicle[]
+  vehicleCursor?:string; subscriptionCursor?:string; activeCursor?:string
   vehiclesHasMore?: boolean
   subscriptions: {
     id:string; vehicleId:string; contract:string; billing:string; endsAt:string
-    cancellation?:ChargingCancellation; homeSettlementAvailable?:boolean
+    plate?:string; withdrawalState?:'paused'|'ended'; cancellation?:ChargingCancellation; homeSettlementAvailable?:boolean
   }[]
   sessions: {id:string; vehicleId:string; status:string; createdAt:string; energyWh:number|null}[]
   activeSessions?: {items:ActiveChargingSession[]; hasMore:boolean}
@@ -133,8 +135,14 @@ type ChargingHomeSettlementPeriod = {
   month: string
   currency: 'SEK'
   reimbursement: {status:'calculated'; amountIncludingVatMinor:string; energyWh?:string}
-  surcharge: {status:'calculated'; amountExcludingVatMinor:string; amountIncludingVatMinor:string}
+  surcharge: {status:'calculated'; amountExcludingVatMinor:string; amountIncludingVatMinor:string; area?:string; referenceMicroSekPerKwh?:string}
     | {status:'pending'|'not_applicable'}
+}
+
+export function homeSurchargeBasis(item:ChargingHomeSettlementPeriod['surcharge']){
+  if(item.status!=='calculated'||!item.area||!item.referenceMicroSekPerKwh)return null
+  const price=(Number(item.referenceMicroSekPerKwh)/1_000_000).toLocaleString('sv-SE',{maximumFractionDigits:6})
+  return item.area+' · Tidsvägt månadspris cirka '+price+' kr/kWh exkl. moms. Endast delen över 1,35 kr/kWh multipliceras med verifierad hemmaladdning. Moms tillkommer med 25 %. Elhandelspåslag ingår i ersättningen, inte i spotreferensen.'
 }
 
 export type ChargingHomeSettlements = {
@@ -201,6 +209,7 @@ function parseChargingWithdrawal(value: unknown): ChargingWithdrawal {
   }
   return {
     status,receivedAt:date(row.receivedAt),
+    ...(row.noRefund===true&&status==='closed'&&closedAt&&row.decidedAt&&!refundedAmountMinor ? {noRefund:true} : {}),
     ...(row.decidedAt === undefined ? {} : {decidedAt:date(row.decidedAt)}),
     ...(closedAt ? {closedAt} : {}),
     ...(row.cancellationConfirmedAt === undefined ? {} : {cancellationConfirmedAt:date(row.cancellationConfirmedAt)}),
@@ -287,10 +296,15 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
   }
   return {
     accounts,accountId,
+    ...(isChargingCursor(result.vehicleCursor)?{vehicleCursor:result.vehicleCursor}:{}),
+    ...(isChargingCursor(result.subscriptionCursor)?{subscriptionCursor:result.subscriptionCursor}:{}),
+    ...(isChargingCursor(result.activeCursor)?{activeCursor:result.activeCursor}:{}),
     vehicles: rows(result.vehicles,parseVehicle),
     ...(result.vehiclesHasMore === undefined ? {} : {vehiclesHasMore:boolean(result.vehiclesHasMore)}),
     subscriptions: rows(result.subscriptions,row => ({
+      ...(row.plate===undefined?{}:{plate:string(row.plate)}),
       id:id(row.id),vehicleId:id(row.vehicleId),contract:member(row.contract,['pending','active','ended']),billing:member(row.billing,['pending','paid','past_due','blocked']),endsAt:date(row.endsAt),
+      ...(row.withdrawalState === undefined ? {} : {withdrawalState:member(row.withdrawalState,['paused','ended']) as 'paused'|'ended'}),
       ...(row.cancellation === undefined ? {} : {cancellation:parseChargingCancellation(row.cancellation)}),
       ...(row.homeSettlementAvailable === undefined ? {} : {homeSettlementAvailable:boolean(row.homeSettlementAvailable)}),
     })),
@@ -311,6 +325,8 @@ export type ChargingDetail = {
   status: string
   createdAt: string
   energyWh: number | null
+  withdrawalDeadline?: string
+  paymentHeldForElectricity?: true
   checkoutFailure?: ChargingCheckoutFailure
   initialInvoiceAvailable?: true
   agreement?: ChargingOrderAgreement
@@ -336,7 +352,8 @@ type ChargingTermsDocumentEvidence = {
   issuerOrganizationNumber: string
 }
 
-export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement' | 'initialInvoiceAvailable' | 'withdrawal'>
+const refundLabels={partial:'Delvis återbetald',pending:'Återbetalning behandlas',review:'Ärendet stäms av'}
+export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement' | 'initialInvoiceAvailable' | 'withdrawal' | 'withdrawalDeadline'> & {refundStatus?:keyof typeof refundLabels}
 
 export type ChargingOrders = {
   accountId: string
@@ -387,6 +404,13 @@ function parseHomeSettlementPeriod(row: Record<string,unknown>): ChargingHomeSet
     throw new Error('Invalid calculated home settlement')
   }
   const surchargeStatus = member(surcharge.status,['calculated','pending','not_applicable'])
+  let basis={}
+  if(surcharge.area!==undefined||surcharge.referenceMicroSekPerKwh!==undefined){
+    const area=member(surcharge.area,['SE1','SE2','SE3','SE4'])
+    const referenceMicroSekPerKwh=decimalInteger(surcharge.referenceMicroSekPerKwh,true)
+    if(surchargeStatus!=='calculated'||!Number.isSafeInteger(Number(referenceMicroSekPerKwh)))throw Error('Invalid price evidence')
+    basis={area,referenceMicroSekPerKwh}
+  }
   return {
     month:row.month,currency:row.currency,
     reimbursement:{
@@ -395,7 +419,7 @@ function parseHomeSettlementPeriod(row: Record<string,unknown>): ChargingHomeSet
     },
     surcharge:surchargeStatus === 'calculated' ? {
       status:'calculated',
-      amountExcludingVatMinor:decimalInteger(surcharge.amountExcludingVatMinor),
+      ...basis,amountExcludingVatMinor:decimalInteger(surcharge.amountExcludingVatMinor),
       amountIncludingVatMinor:decimalInteger(surcharge.amountIncludingVatMinor),
     } : {status:surchargeStatus as 'pending'|'not_applicable'},
   }
@@ -483,7 +507,8 @@ export function parseChargingFleetUnassignedCosts(payload: unknown, requestedAcc
   return {accountId,month,items,nextCursor}
 }
 
-function parseChargingCheckoutFailure(row: Record<string,unknown>): Pick<ChargingOrder,'checkoutFailure'> {
+function parseChargingCheckoutFailure(row: Record<string,unknown>): Pick<ChargingOrder,'checkoutFailure'|'paymentHeldForElectricity'> {
+  if (row.status==='pending' && row.paymentHeldForElectricity===true) return {paymentHeldForElectricity:true}
   const {status,checkoutFailure} = row
   return status === 'pending' && (checkoutFailure === 'expired' || checkoutFailure === 'async_payment_failed')
     ? {checkoutFailure} : {}
@@ -502,6 +527,7 @@ export function parseChargingOrders(payload: unknown, requestedAccount: string):
       plate:row.plate === null ? null : string(row.plate),
       status:member(row.status,chargingOrderStatuses), createdAt:date(row.createdAt),
       ...parseChargingCheckoutFailure(row),
+      ...(row.status==='paid'&&row.refundStatus!==undefined?{refundStatus:member(row.refundStatus,Object.keys(refundLabels)) as keyof typeof refundLabels}:{}),
     }
   })
   if (new Set(orders.map(order => order.id)).size !== orders.length) {
@@ -510,11 +536,13 @@ export function parseChargingOrders(payload: unknown, requestedAccount: string):
   return {accountId,orders,page:parsePage(result.page)}
 }
 
+const productionV6Terms = 'privat-2026-12-11-v6'
 const productionV5Terms = 'privat-2026-11-13-v5'
 const sandboxV5Terms = 'sandbox-private-2026-11-13-v5'
 const chargingTermsIssuer = 'Trafexa Nordic AB'
 const chargingTermsOrganizationNumber = '556855-4884'
 const sealedChargingTermsDigests = new Map([
+  [productionV6Terms, '36081b67a859e95a848806ec276a6d15111da32e103278b8b46ca0c02981106d'],
   [productionV5Terms, '1e0bc599341136f264ce5accd590253e48309e6f1365807f4111f5f0b4fa8f39'],
   [sandboxV5Terms, '53b07e7a2a4c0e62455149bebd3b6755210da62f59faf5fc8d46810aa087e6df'],
 ])
@@ -565,6 +593,9 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     energyWh,
     ...(!session ? parseChargingCheckoutFailure(row) : {}),
     ...(acceptedOrder && row.agreement !== undefined ? {agreement:parseChargingOrderAgreement(row.agreement)} : {}),
+    ...(acceptedOrder && typeof row.withdrawalDeadline==='string' && /^\d{4}-\d{2}-\d{2}$/.test(row.withdrawalDeadline) &&
+      Number.isFinite(Date.parse(row.withdrawalDeadline)) && new Date(row.withdrawalDeadline).toISOString().slice(0,10)===row.withdrawalDeadline
+      ? {withdrawalDeadline:row.withdrawalDeadline} : {}),
     ...(acceptedOrder && row.initialInvoiceAvailable === true ? {initialInvoiceAvailable:true} : {}),
     ...(!session && row.withdrawal !== undefined ? {withdrawal:parseChargingWithdrawal(row.withdrawal)} : {}),
   }
@@ -579,6 +610,7 @@ const publishedPrivateChargingTerms = new Set([
 export function chargingOrderTermsDocument(termsVersion: string, evidence?: ChargingTermsDocumentEvidence) {
   const hasPublicPdf = publishedPrivateChargingTerms.has(termsVersion)
   const verified = parseChargingTermsDocument(evidence,termsVersion)
+  if (termsVersion===productionV6Terms && verified) return {url:`https://ladda.gridex.se${verified.path}`,issuerName:verified.issuerName,registrationNumber:verified.issuerOrganizationNumber,sha256:verified.sha256}
   if (!hasPublicPdf && !verified) return null
   return {
     ...(hasPublicPdf ? {url:`https://ladda.flexexa.com/terms/${termsVersion}.pdf`} : {}),
@@ -591,8 +623,10 @@ export function chargingOrderTermsDocument(termsVersion: string, evidence?: Char
 const chargingOrderLabels = {pending:'Betalning behandlas',paid:'Betald',blocked:'Beställningen är spärrad',refunded:'Återbetald'}
 const chargingOrderStatuses = Object.keys(chargingOrderLabels)
 
-export function chargingOrderLabel(status: string, checkoutFailure?: ChargingCheckoutFailure) {
+export function chargingOrderLabel(status: string, checkoutFailure?: ChargingCheckoutFailure, paymentHeldForElectricity?:boolean, refundStatus?:ChargingOrder['refundStatus']) {
+  if(status==='paid'&&refundStatus) return 'Betald · '+refundLabels[refundStatus]
   if (status === 'pending') {
+    if (paymentHeldForElectricity) return 'Betalningen är pausad i väntan på bekräftad elleverans'
     if (checkoutFailure === 'expired') return 'Betalningslänken har gått ut'
     if (checkoutFailure === 'async_payment_failed') return 'Betalningen misslyckades'
   }
@@ -600,7 +634,7 @@ export function chargingOrderLabel(status: string, checkoutFailure?: ChargingChe
 }
 
 export function chargingDetailLabel(target: ChargingAppTarget, detail: ChargingDetail) {
-  return target.section === 'laddsession' ? chargingSessionLabels[detail.status] ?? 'Status saknas' : chargingOrderLabel(detail.status,detail.checkoutFailure)
+  return target.section === 'laddsession' ? chargingSessionLabels[detail.status] ?? 'Status saknas' : chargingOrderLabel(detail.status,detail.checkoutFailure,detail.paymentHeldForElectricity)
 }
 
 export function chargingDetailResource(target: ChargingAppTarget) {
@@ -613,6 +647,8 @@ export const chargingSessionLabels: Record<string,string> = {
   pending:'Start begärd',uncertain:'Status kontrolleras',charging:'Pågår',stopping:'Stopp begärt',completed:'Slutförd',failed:'Avbruten',
 }
 
-export function chargingSubscriptionLabel(contract: string, billing: string) {
+export function chargingSubscriptionLabel(contract: string, billing: string, withdrawalState?:'paused'|'ended') {
+  if (withdrawalState==='ended') return 'Avslutat efter ånger'
+  if (withdrawalState==='paused') return 'Nya laddningar pausade under ångerärendet'
   return contract === 'active' && billing !== 'paid' ? billingLabels[billing] ?? 'Status saknas' : subscriptionLabels[contract] ?? 'Status saknas'
 }

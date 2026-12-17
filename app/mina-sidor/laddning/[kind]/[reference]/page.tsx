@@ -1,3 +1,4 @@
+import { qualifiedPublicChargingPortalHref } from '@/lib/charging/publicPortal.mjs'
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
@@ -40,6 +41,7 @@ export default async function ChargingDetailPage(props: ChargingDetailProps) {
   const order = target.section === 'laddorder' && detail && !(detail instanceof ChargingServiceError) ? detail : null
   const agreement = order?.agreement
   const withdrawal = order?.withdrawal
+  const ordersUrl = agreement?.termsVersion.startsWith('privat-') ? qualifiedPublicChargingPortalHref('orders') : undefined
   const termsDocument = agreement ? chargingOrderTermsDocument(agreement.termsVersion,agreement.termsDocument) : null
 
   return (
@@ -60,6 +62,18 @@ export default async function ChargingDetailPage(props: ChargingDetailProps) {
       ) : (
         <p role="status">{subject ? 'Öppna laddportalen för att läsa dina uppgifter.' : 'Inloggningen kan inte verifieras just nu.'}</p>
       )}
+      {order && (order.withdrawalDeadline || withdrawal) && <section className="mt-5 space-y-3">
+        <h2 className="text-xl font-semibold">Ångerrätt</h2>
+        {!withdrawal && <p>Ordinarie ångerfrist till och med {order.withdrawalDeadline}.</p>}
+        {ordersUrl && <a className="inline-flex min-h-11 items-center underline" referrerPolicy="no-referrer"
+          href={`${ordersUrl}?order=${encodeURIComponent(order.id)}`}>
+          {withdrawal ? 'Öppna ärendet och spara mottagningsbevis' : 'Öppna beställningen för att ångra avtalet'}
+        </a>}
+        <p>{withdrawal ? 'För hjälp med ärendet eller mottagningsbeviset, kontakta ' : 'För att ångra avtalet kan du skriva till '}<a className="underline" href="mailto:support@gridex.se">support@gridex.se</a>. Ange namn och registreringsnummer.</p>
+      </section>}
+      {agreement?.termsVersion.startsWith('privat-') && !order?.withdrawalDeadline && !withdrawal && (
+        <p className="mt-5">Ångerfristen kan inte bekräftas här. För att meddela att du ångrar avtalet, skriv till <a className="underline" href="mailto:support@gridex.se">support@gridex.se</a>. Ange namn och registreringsnummer.</p>
+      )}
       {order?.initialInvoiceAvailable && <Link
         href={`${customerAppWebPath(target)}/faktura?${new URLSearchParams({account:order.accountId})}`}
         prefetch={false}
@@ -70,7 +84,7 @@ export default async function ChargingDetailPage(props: ChargingDetailProps) {
           <h2 id="charging-agreement-title" className="text-xl font-semibold">Avtalsuppgifter</h2>
           <p className="font-medium [overflow-wrap:anywhere]">{agreement.name}</p>
           <dl className="grid gap-3 [overflow-wrap:anywhere]">
-            <div><dt className="text-[var(--gx-text-muted)]">Ursprungligt månadspris</dt><dd>{formatChargingFleetAmount(agreement.amountMinor)}</dd></div>
+            <div><dt className="text-[var(--gx-text-muted)]">Ursprungligt månadspris</dt><dd>{formatChargingFleetAmount(agreement.amountMinor)}</dd><dd>Aktuell månadsavgift och eventuell rabatt kan inte verifieras här. Kontrollera perioden på din senaste faktura eller kontakta support@gridex.se.</dd></div>
             <div><dt className="text-[var(--gx-text-muted)]">Villkorsversion</dt><dd>{agreement.termsVersion}</dd></div>
             <div>
               <dt className="text-[var(--gx-text-muted)]">Accepterat av kunden</dt>
@@ -115,6 +129,7 @@ export default async function ChargingDetailPage(props: ChargingDetailProps) {
               <dt className="text-[var(--gx-text-muted)]">Ärendet avslutat</dt>
               <dd><time dateTime={withdrawal.closedAt}>{formatCustomerDateTime(withdrawal.closedAt)}</time></dd>
             </div>}
+            {withdrawal.noRefund && <div><dt>Beslut</dt><dd>Ingen återbetalning, 0 kr</dd></div>}
             {withdrawal.refundedAmountMinor !== undefined && <div>
               <dt className="text-[var(--gx-text-muted)]">Återbetalt belopp</dt>
               <dd>{formatChargingFleetAmount(withdrawal.refundedAmountMinor)}</dd>

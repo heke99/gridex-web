@@ -169,7 +169,8 @@ export async function verifyFleetBrowserFixture(fleet, { connect, browserRequest
     const [latest, previous] = breakdowns;
     for (const expected of breakdowns) {
       assert.deepEqual(await readBoth(browser, vehicleCosts(expected.month), { account }),
-        fleetExportEnabled ? { ...expected, portalExportAvailable:true } : expected);
+        fleetExportEnabled ? { ...expected, portalExportAvailable:true,
+          ...(expected.unassigned.documentCount === '0' ? {} : {unassignedItemsAvailable:true}) } : expected);
     }
     await visit(page, `${periodsPath}?account=${account}`);
     const entry = page.getByRole('link', { name:`Visa fordonskostnader för ${latest.month}` });

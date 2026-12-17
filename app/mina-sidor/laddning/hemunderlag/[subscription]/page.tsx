@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { chargingHomeInvoiceHref,loadChargingHomeSettlements } from '@/lib/charging/accountLink'
-import { formatChargingFleetAmount, formatChargingFleetEnergy, isChargingMonth, isChargingOverviewId } from '@/packages/mobile-foundation/src/chargingOverview'
+import { homeSurchargeBasis, formatChargingFleetAmount, formatChargingFleetEnergy, isChargingMonth, isChargingOverviewId } from '@/packages/mobile-foundation/src/chargingOverview'
 import { ChargingAccountList, type ChargingListSearchParams } from '../../ChargingAccountList'
 
 export const dynamic = 'force-dynamic'
@@ -51,6 +51,7 @@ export default async function ChargingHomeSettlementsPage({ params, searchParams
                 </dd> : <dd>{surcharge.status === 'pending' ? 'Inväntar underlag' : 'Ej tillämpligt'}</dd>}
               </div>
             </dl>
+            {homeSurchargeBasis(surcharge) && <p>{homeSurchargeBasis(surcharge)}</p>}
             <Link
               href={chargingHomeInvoiceHref(result.accountId,subscription,month)}
               prefetch={false}

@@ -40,7 +40,7 @@ export default function ForetagsVillkorPage() {
 
       <section className="rounded-3xl border border-white/10 bg-white/5 p-6 text-sm leading-7 text-gray-300">
         <h2 className="text-lg font-semibold text-white">Kontakt</h2>
-        <p className="mt-3">Gridex AB, org.nr 559416-7149.</p>
+        <p className="mt-3">Gridex El AB, org.nr 559416-7149.</p>
         <p>E-post: <a href="mailto:support@gridex.se" className="text-cyan-300 underline underline-offset-4">support@gridex.se</a></p>
       </section>
     </div>

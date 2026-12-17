@@ -20,5 +20,11 @@ export async function planFor(subject:string,input:unknown,signal?:AbortSignal){
  }
  const extended=apiVersion===2&&process.env.GRIDEX_PLAN_EXCEPTIONS==='true'&&['nextDeparture','load','preview','exception','notices','rules'].includes(String(action))
  if((action==='nextDeparture'||action==='exception'||action==='notices'||action==='rules')&&!extended)throw new ChargingServiceError(404,'charging_item_not_found')
- return callChargingService(subject,'energy.plan',extended?'/v1/gridex/charging/plan/v2':'/v1/gridex/charging/plan',payload,signal)
+ try{
+   return await callChargingService(subject,'energy.plan',extended?'/v1/gridex/charging/plan/v2':'/v1/gridex/charging/plan',payload,signal)
+ }catch(error){
+   if(error instanceof ChargingServiceError&&error.code==='schedule_site_required')
+     return {account:payload.account,vehicle:payload.vehicle,siteConflict:true}
+   throw error
+ }
 }

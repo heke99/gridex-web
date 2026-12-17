@@ -16,7 +16,7 @@ export default function Footer() {
               support@gridex.se
             </a>
           </div>
-          <div className="pt-2 text-xs text-gray-600">
+          <div className="pt-2 text-xs text-gray-300">
             Elhandelspris visas separat från elnätsavgifter som hanteras av kundens nätägare.
           </div>
         </div>
@@ -61,13 +61,13 @@ export default function Footer() {
           <Link href="/angerblankett" className="block hover:text-white">Ångerblankett</Link>
           <Link href="/foretagsvillkor" className="block hover:text-white">Företagsvillkor</Link>
           <Link href="/elbolag/gridex-el-ab" className="block hover:text-white">Om Gridex El AB</Link>
-          <div className="pt-3 text-xs leading-5 text-gray-600">
+          <div className="pt-3 text-xs leading-5 text-gray-300">
             Tillsyn: Energimarknadsinspektionen, ARN och IMY.
           </div>
         </div>
       </div>
 
-      <div className="pb-6 text-center text-xs text-gray-600">
+      <div className="pb-6 text-center text-xs text-gray-300">
         © {new Date().getFullYear()} Gridex El AB. Alla rättigheter förbehållna.
       </div>
     </footer>

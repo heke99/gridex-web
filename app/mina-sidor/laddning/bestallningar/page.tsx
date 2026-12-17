@@ -5,7 +5,7 @@ import { ChargingServiceError, chargingLinkEnabled, chargingOptions, loadChargin
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { chargingOrderLabel } from '@/packages/mobile-foundation/src/chargingOverview'
 import { customerAppWebPath } from '@/packages/mobile-foundation/src/customerAppLink'
-import { formatCustomerDate } from '@/packages/mobile-foundation/src/customerDate'
+import { formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 const overviewPath = '/mina-sidor/laddning'
 const ordersPath = `${overviewPath}/bestallningar`
@@ -90,8 +90,8 @@ async function OrderHistory({ searchParams }: { searchParams: SearchParams }) {
       {result.orders.length ? (
         <ul className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-[var(--gx-surface)] px-5">
           {result.orders.map(order => {
-            const date = formatCustomerDate(order.createdAt)
-            const status = chargingOrderLabel(order.status,order.checkoutFailure)
+            const date = formatCustomerDateTime(order.createdAt)+' · '+order.id.slice(0,8)
+            const status = chargingOrderLabel(order.status,order.checkoutFailure,order.paymentHeldForElectricity,order.refundStatus)
             return (
               <li key={order.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
                 <Link

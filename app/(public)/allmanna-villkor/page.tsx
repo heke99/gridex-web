@@ -11,7 +11,7 @@ export const metadata: Metadata = publicMetadata({
 const UPDATED_AT = '2026-06-15'
 
 const sections = [
-  ['1. Parter', 'Dessa villkor gäller mellan Gridex AB, org.nr 559416-7149, och dig som tecknar eller ingår elhandelsavtal med Gridex som privatperson eller företag.'],
+  ['1. Parter', 'Dessa villkor gäller mellan Gridex El AB, org.nr 559416-7149, och dig som tecknar eller ingår elhandelsavtal med Gridex som privatperson eller företag.'],
   ['2. Teckning och avtal', 'När du skickar in en teckning behandlar Gridex dina uppgifter och kontrollerar att valt avtal, prisuppgifter, kunduppgifter och anläggningsuppgifter är tillräckliga. Avtalsstart sker först när uppgifterna är verifierade och Gridex har bekräftat nästa steg.'],
   ['3. Pris och avgifter', 'Elhandelspriset kan bestå av elpris, påslag, månadsavgift, fakturaavgift, skatter, moms och andra avgifter som visas innan du tecknar. Elnätsavgiften faktureras normalt av elnätsföretaget och ingår inte i Gridex elhandelspris.'],
   ['4. Avtalsstart och leverantörsbyte', 'Start sker enligt önskat datum eller så snart som möjligt när marknadsregler, ångerrätt, befintligt avtal och verifierade anläggningsuppgifter tillåter det. Gridex kan behöva kontakta nätägare eller andra marknadsaktörer för att slutföra processen.'],
@@ -47,7 +47,7 @@ export default function AllmannaVillkorPage() {
 
       <section className="mt-8 rounded-3xl border border-white/10 bg-white/5 p-6 text-sm leading-7 text-gray-300">
         <h2 className="text-lg font-semibold text-white">Kontakt</h2>
-        <p className="mt-3">Gridex AB, org.nr 559416-7149.</p>
+        <p className="mt-3">Gridex El AB, org.nr 559416-7149.</p>
         <p>E-post: <a href="mailto:support@gridex.se" className="text-cyan-300 underline underline-offset-4">support@gridex.se</a></p>
         <p className="mt-3">Se även <Link href="/integritetspolicy" className="text-cyan-300 underline underline-offset-4">integritetspolicy</Link>, <Link href="/angerratt" className="text-cyan-300 underline underline-offset-4">ångerrätt</Link> och <Link href="/prisvillkor" className="text-cyan-300 underline underline-offset-4">prisinformation</Link>.</p>
       </section>

@@ -20,7 +20,7 @@ export function SupportComposer({ theme: t, busy, reply = false, invoice = false
   {!reply && !invoice && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
     {supportCategories.map(item => <Pressable key={item.value} accessibilityRole="button" accessibilityState={{ selected: item.value === category }} disabled={busy}
       onPress={() => changeDraft({ ...current, category: item.value })} style={{ minHeight: 48, justifyContent: 'center' }}>
-      <Text style={{ color: item.value === category ? t.accent : t.muted }}>{item.label}</Text>
+      <Text style={{ textDecorationLine: item.value === category ? 'underline' : 'none', color: item.value === category ? t.accent : t.muted }}>{item.label}</Text>
     </Pressable>)}
   </View>}
   <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel="Meddelande till kundservice" placeholder="Ditt meddelande" placeholderTextColor={t.muted} multiline maxLength={maxLength} value={message} onChangeText={value => { changeDraft({ ...current, message: value }); setSent(false); }} editable={!busy} style={[input, { minHeight: 100 }]} />

@@ -1,3 +1,4 @@
+import { formatCustomerDateTime } from './customerDate'
 import { isChargingMonth, isChargingOverviewId } from './chargingOverview'
 
 export const chargingInvoiceStatusLabels = {open:'Öppen',paid:'Betald',uncollectible:'Bedömd som ej indrivningsbar'}
@@ -5,6 +6,7 @@ export const chargingInvoiceStatusLabels = {open:'Öppen',paid:'Betald',uncollec
 type ChargingInvoiceDetails = {
   issuer: 'Trafexa Nordic AB'
   invoiceNumber: string
+  servicePeriod?: { startsAt: string; endsAt: string; amountMinor: string; discountMinor: string }
   status: keyof typeof chargingInvoiceStatusLabels
 }
 
@@ -24,7 +26,32 @@ export function parseChargingInvoiceDetails(invoice: Record<string, unknown>): C
   if (issuer !== 'Trafexa Nordic AB' || (status !== 'open' && status !== 'paid' && status !== 'uncollectible') ||
     typeof invoiceNumber !== 'string' || invoiceNumber !== invoiceNumber.trim() || !invoiceNumber || invoiceNumber.length > 100 ||
     /[\u0000-\u001f\u007f]/.test(invoiceNumber)) throw new Error('Invalid charging invoice details')
-  return {issuer,invoiceNumber,status}
+  if (invoice.servicePeriod === undefined) return {issuer,invoiceNumber,status}
+  const {startsAt,endsAt,amountMinor,discountMinor} = record(invoice.servicePeriod)
+  if (status !== 'paid' || !isInvoiceInstant(startsAt) || !isInvoiceInstant(endsAt) || startsAt >= endsAt ||
+    !minorUnits(amountMinor) || !minorUnits(discountMinor) || Number(amountMinor) <= 0 ||
+    Number(discountMinor) > Number(amountMinor)) throw new Error('Invalid invoice service period')
+  return {issuer,invoiceNumber,status,servicePeriod:{startsAt,endsAt,amountMinor,discountMinor}}
+}
+
+function isInvoiceInstant(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 24 && Date.parse(value) > 0 &&
+    new Date(value).toISOString() === value
+}
+
+function minorUnits(value: unknown): value is string {
+  return typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value) && Number.isSafeInteger(Number(value))
+}
+
+export function chargingServicePeriodLabel({servicePeriod}: ChargingInvoiceDetails, includeDates = true) {
+  if (!servicePeriod) return 'Aktuell rabatt är okänd.'
+  const {startsAt,endsAt,amountMinor,discountMinor} = servicePeriod
+  const currency = new Intl.NumberFormat('sv-SE',{style:'currency',currency:'SEK'})
+  const dates = includeDates ? ' ' + formatCustomerDateTime(startsAt) + ' – ' + formatCustomerDateTime(endsAt) : ''
+  const discount = Number(discountMinor)
+  const amount = currency.format((Number(amountMinor) - discount) / 100)
+  const rebate = discount ? ' efter ' + currency.format(discount / 100) + ' i rabatt' : ' utan radrabatt'
+  return 'Abonnemangsrad' + dates + ': ' + amount + rebate + '. Uppgiften gäller bara fakturaperioden.'
 }
 
 export function isChargingInvoiceCursor(value: unknown): value is string {

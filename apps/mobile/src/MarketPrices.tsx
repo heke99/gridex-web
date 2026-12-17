@@ -26,6 +26,12 @@ export function MarketPrices({origin,theme:t,initialArea='SE3',onAreaChange}:{or
  const url = origin ? marketPriceUrl(origin, area, date, process.env.EXPO_PUBLIC_PRICES_PATH) : null;
  const cached = url ? marketDays.get(url) : undefined;
  const refreshAt = cached?.refreshAt;
+ const quarter = Math.floor(now / 900_000);
+ useEffect(() => {
+  if (!active) return;
+  const boundary = setTimeout(() => setNow(Date.now()), Math.max(0, (quarter + 1) * 900_000 - Date.now()));
+  return () => clearTimeout(boundary);
+ }, [active, quarter]);
  const retryWindow = refreshAt !== undefined && now >= refreshAt ? Math.floor(now / (5 * 60_000)) : 0;
 
  useEffect(() => {
@@ -72,7 +78,7 @@ export function MarketPrices({origin,theme:t,initialArea='SE3',onAreaChange}:{or
     if (current) {
      const checkedAt = Date.now();
      const historical = date < relativeMarketDate(0, new Date(checkedAt));
-     const ttl = parsed.complete || (historical && parsed.entries.length) ? 3 * 60 * 60_000 : parsed.entries.length ? 15 * 60_000 : 5 * 60_000;
+     const ttl = historical && parsed.entries.length ? 3 * 60 * 60_000 : parsed.entries.length ? 15 * 60_000 : 5 * 60_000;
      const entry = { day: parsed, checkedAt, refreshAt: checkedAt + ttl };
      marketDays.delete(url);
      marketDays.set(url, entry);
@@ -115,7 +121,7 @@ export function MarketPrices({origin,theme:t,initialArea='SE3',onAreaChange}:{or
    {next&&<Text style={{color:t.text}}>Nästa publicerade intervall från {time(next.timeStart)}: {ore(next.sekPerKwh)}</Text>}
    <Text style={{color:t.text}}>{shownDay.complete ? 'Dygnsmedel' : 'Medelpris för publicerade intervall'}: {shownDay.average===null?'Uppgift saknas':ore(shownDay.average)}</Text>
    {!shownDay.complete && shownDay.entries.length > 0 && <Text style={{color:t.muted}}>Priserna täcker bara delar av dygnet.</Text>}
-   {cached && (error || now >= cached.refreshAt) && <Text style={{color:t.muted}}>Senast hämtat {time(new Date(cached.checkedAt).toISOString())}</Text>}
+   {cached && <Text style={{color:t.muted}}>Senast hämtat {relativeMarketDate(0, new Date(cached.checkedAt))} {time(new Date(cached.checkedAt).toISOString())}</Text>}
    {range&&<Text style={{color:t.text}}>Lägsta: {ore(range[0])} · Högsta: {ore(range[1])}</Text>}
    <Text style={{color:t.muted}}>Källa: {shownDay.source}</Text><Text style={{color:t.muted}}>{shownDay.disclaimer}</Text>
    {shownDay.entries.length===0&&<Text style={{color:t.muted}}>Inga priser har publicerats för det valda dygnet.</Text>}
@@ -125,6 +131,6 @@ export function MarketPrices({origin,theme:t,initialArea='SE3',onAreaChange}:{or
    {showIntervals&&shownDay.entries.map(entry=><View key={entry.timeStart} style={{flexDirection:'row',justifyContent:'space-between',gap:10}}><Text style={{color:t.muted}}>{time(entry.timeStart)}–{time(entry.timeEnd)}</Text><Text style={{color:t.text}}>{ore(entry.sekPerKwh)}{Date.parse(entry.timeStart)<=now&&now<Date.parse(entry.timeEnd)?' · Pågår':''}</Text></View>)}
   </>}
   {error!==''&&<Text accessibilityRole="alert" style={{color:t.text}}>{error}</Text>}
-  <Pressable accessibilityRole="button" disabled={busy} onPress={()=>setRefreshCount(value=>value+1)} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:t.accent}}>Uppdatera elpriser</Text></Pressable>
+  <Pressable accessibilityRole="button" disabled={busy} onPress={()=>{setNow(Date.now());setRefreshCount(value=>value+1);}} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:t.accent}}>Uppdatera elpriser</Text></Pressable>
  </View>;
 }

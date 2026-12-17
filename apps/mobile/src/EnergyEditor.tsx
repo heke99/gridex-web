@@ -1,11 +1,19 @@
 import * as React from 'react'
 import {Alert,Text,TextInput,View,Pressable,ScrollView} from 'react-native'
-import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,num,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
+import {fieldError,series,forecastView,type Period,type Metric,areas,fields,weekdays,labels,summary,local,type Form,type PlanCall,type Car} from '../../../packages/mobile-foundation/src/energyPlan'
 import {useFamilySharing,useVehicleChoice,useDeparture,phaseOptions,inverterOptions,batteryTrials,useBatterySites,useBatteryPreview,useEnergyPlan} from '../../../packages/mobile-foundation/src/useEnergyPlan'
 import type {MobileBrand} from '../../../packages/mobile-foundation/src/brand'
 
 type Props={theme:MobileBrand['theme'];call:PlanCall;account:string}
-export function EnergyEditor({cars,nextOnly,family,...props}:Props&{family?:boolean;cars:Car[];nextOnly?:boolean}){
+export function confirmDraftLoss(dirty:boolean,proceed:()=>void){
+ if(!dirty){proceed();return}
+ Alert.alert('Lämna osparade ändringar?','Ändringarna i laddschemat försvinner om du fortsätter.',[
+   {text:'Stanna kvar',style:'cancel'},{text:'Fortsätt',style:'destructive',onPress:proceed}
+ ])
+}
+export function EnergyEditor({cars,nextOnly,family,onDirty,...props}:Props&{onDirty?:(value:boolean)=>void;family?:boolean;cars:Car[];nextOnly?:boolean}){
+ const [dirty,setDirty]=React.useState(false)
+ React.useEffect(()=>{onDirty?.(dirty);return ()=>onDirty?.(false)},[dirty,onDirty])
  const {vehicle,choose}=useVehicleChoice(React,props.account,cars,!!nextOnly)
  if(nextOnly)return <View style={{gap:8}}>
   <Text accessibilityRole="header" style={{color:props.theme.text}}>Nästa avresa för tilldelad bil</Text>
@@ -15,15 +23,16 @@ export function EnergyEditor({cars,nextOnly,family,...props}:Props&{family?:bool
  return <View style={{gap:8}}>
   <Text accessibilityRole="header" style={{color:props.theme.text}}>Smartladdning · Välj bil</Text>
   {!cars.length&&<Text style={{color:props.theme.text}}>Lägg till en bil för att planera laddning manuellt.</Text>}
-  <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" accessibilityState={{selected:car.id===vehicle}} key={car.id} onPress={()=>choose(car.id===vehicle?'':car.id)}>
-   <Text style={{padding:14,color:car.id===vehicle?props.theme.accent:props.theme.text}}>{car.plate}</Text></Pressable>)}</ScrollView>
-  {cars.some(c=>c.id===vehicle)&&<Editor {...props} vehicle={vehicle} key={props.account+vehicle}/>}
+  <ScrollView horizontal>{cars.map(car=><Pressable accessibilityRole="button" accessibilityState={{selected:car.id===vehicle}} key={car.id} onPress={()=>confirmDraftLoss(dirty,()=>choose(car.id===vehicle?'':car.id))}>
+   <Text style={{padding:14,textDecorationLine:car.id===vehicle?'underline':'none',color:car.id===vehicle?props.theme.accent:props.theme.text}}>{car.plate}</Text></Pressable>)}</ScrollView>
+  {cars.some(c=>c.id===vehicle)&&<Editor {...props} onDirty={setDirty} vehicle={vehicle} key={props.account+vehicle}/>}
   {family&&vehicle&&<FamilySharing owner={{account:props.account,vehicle}} call={props.call} theme={props.theme} key={'family'+props.account+vehicle}/>}
  </View>
 }
-function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
+function Editor({account,vehicle,call,theme,onDirty}:Props&{vehicle:string;onDirty:(value:boolean)=>void}){
  const [metric,setMetric]=React.useState<Metric>("kwh")
- const {planningSites,unavailableSite,location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ const {dirty,planningSites,unavailableSite,location,locations,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form:f,change,toggle,run,busy,plan,message,actions,validate}=useEnergyPlan(React,account,vehicle,call)
+ React.useEffect(()=>{onDirty(dirty);return ()=>onDirty(false)},[dirty,onDirty])
  const text={color:theme.text}
  const [measuredMetric,setMeasuredMetric]=React.useState<Metric>('kwh')
  const [quarter,setQuarter]=React.useState<number|null>(null)
@@ -34,9 +43,11 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
  const [focus,setFocus]=React.useState<number|null>(null)
  const periods={all:'Hela förslaget',day:'Dygn',month:'Månad'}
  const graph=plan?forecastView(plan,period,selected,metric,focus,f):null
+ const selectedIndex=graph?.slots.findIndex(slot=>slot.from===focus)??-1
+ const offset=Math.floor(Math.max(0,selectedIndex)/4)*4
  const button=(label:string,active:boolean,fn:()=>void)=><Pressable key={label} disabled={busy} accessibilityRole="button"
   accessibilityState={{selected:active,disabled:busy}} onPress={fn} style={{padding:12,minHeight:44,borderRadius:8,borderWidth:1,borderColor:active?theme.accent:theme.muted}}>
-  <Text style={{color:active?theme.accent:theme.text}}>{label}</Text></Pressable>
+  <Text style={{color:active?theme.accent:theme.text,textDecorationLine:active?'underline':'none'}}>{label}</Text></Pressable>
  const inputs=(keys:(keyof Form)[])=>fields(f).filter(([k])=>keys.includes(k)).map(([k,label])=><View key={k}><Text style={text}>{label}</Text>
    <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k]??'')} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/>{validate&&<Text style={text}>{fieldError(f,k)}</Text>}</View>)
  return <View style={{gap:10}}>
@@ -48,7 +59,7 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
   <View style={{flexDirection:'row',gap:4}}>{button('Vardagar',false,()=>change({days:[1,2,3,4,5]}))}{button('Helg',false,()=>change({days:[6,7]}))}</View>
   {!f.days.length&&<Text style={text}>Välj minst en veckodag.</Text>}
   {inputs(['departure','once'])}
-  <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{(['kWh','%'] as const).map(unit=>button(unit,f.unit===unit,()=>change({unit,amount:'',extraAmount:'',minSoc:''})))}</View>
+  <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{(['kWh','%'] as const).map(unit=>button(unit,f.unit===unit,()=>{if(unit!==f.unit)change({unit,amount:'',extraAmount:'',minSoc:''})}))}</View>
   {inputs(['amount','capacity','efficiency','soc','kw'])}
   <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(labels).map(([k,label])=>button(label,f.kind===k,()=>change({kind:k as Form['kind']})))}</View>
   {f.kind==='spot'&&<View style={{flexDirection:'row',flexWrap:'wrap'}}>{areas.map(area=>button(area,f.area===area,()=>change({area})))}</View>}
@@ -60,7 +71,7 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
   </>}
   {groups&&(f.extraDays?<View style={{gap:8}}>
    <Text accessibilityRole="header" style={text}>Andra daggruppen</Text>
-   <Text style={text}>Effekt, pris och måltyp är gemensamma. Bara nästa gång använder första gruppens mål vid manuell förhandsvisning.</Text>
+   <Text style={text}>Effekt, pris och måltyp är gemensamma. Bara nästa gång gäller nästa schemalagda dag och den daggruppens mål.</Text>
    <View style={{flexDirection:'row',flexWrap:'wrap'}}>{weekdays.map((day,i)=>button('Andra gruppen '+day,!!f.extraDays?.includes(i+1),()=>toggleExtra(i+1)))}</View>
    {!!groupError&&<Text style={text}>{groupError}</Text>}
    {inputs(['extraDeparture','extraAmount'])}
@@ -89,7 +100,7 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
      <View style={{position:'absolute',height:1,width:110,bottom:measured.baseline,backgroundColor:theme.muted}}/>
      <View style={{position:'absolute',bottom:pt.missing?0:pt.bottom,height:pt.missing?100:pt.height,width:90,backgroundColor:pt.missing?theme.muted:pt.negative?'#fbbf24':theme.accent}}/>
     </View>
-    <Text style={text}>{pt.label}</Text>
+    <Text style={{...text,textDecorationLine:quarter===pt.key?'underline':'none'}}>{pt.label}</Text>
    </Pressable>)}</ScrollView>
    <Text accessibilityLiveRegion="polite" style={text}>{selectedQuarter<0?'Välj en uppmätt kvart.':periodReport.rows[selectedQuarter]}</Text>
    {periodReport.rows.map((row,i)=><Text key={i} style={text}>{row}</Text>)}</>}
@@ -98,15 +109,28 @@ function Editor({account,vehicle,call,theme}:Props&{vehicle:string}){
    {period!=='all'&&<ScrollView horizontal>{graph.keys.map(k=>button(k,k===graph.active,()=>{setSelected(k);setFocus(null)}))}</ScrollView>}
    <Text style={text}>{graph.caption}</Text>
    <Text accessibilityLiveRegion="polite" style={text}>{graph.selected??'Välj en kvart för pris och energimängd.'}</Text>
-   <Text style={text}>Per kvart · konstant effekt · streck anger saknat värde</Text>
+   <Text style={text}>Per kvart · {plan.shared?'delad effekt kan variera':'konstant effekt under laddning'} · grått anger saknat värde</Text>
    <View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>{Object.entries(series).map(([k,label])=>button(label,metric===k,()=>setMetric(k as Metric)))}</View>
-   <ScrollView horizontal>{graph.slots.map((s,i)=><Pressable accessibilityRole="button" accessibilityLabel={graph.detail(s)} accessibilityState={{selected:focus===s.from}} onPress={()=>setFocus(s.from)} key={s.from} style={{width:110}}>
-    <View style={{height:102}}>
-     <View style={{position:'absolute',height:1,width:110,bottom:graph.baseline,backgroundColor:theme.muted}}/>
-     <View style={{position:'absolute',bottom:graph.points[i].bottom,height:graph.points[i].height,width:90,backgroundColor:graph.points[i].negative?'#fbbf24':theme.accent}}/>
-    </View>
-    <Text style={text}>{local(s.from)} – {local(s.to)}{'\n'}{num(s.kwh)} kWh{'\n'}{s.ore===null?'—':num(s.ore)} öre/kWh{'\n'}{s.cost===null?s.kwh?'—':'0':num(s.cost)} kr</Text>
-   </Pressable>)}</ScrollView></>}
+   {graph.slots.length>4&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:4}}>
+    {offset>0&&button('Föregående intervall',false,()=>setFocus(graph.slots[offset-4].from))}
+    {offset+4<graph.slots.length&&button('Nästa intervall',false,()=>setFocus(graph.slots[offset+4].from))}
+    {graph.slots.findIndex((slot,i)=>i>=offset+4&&slot.kwh>0)>-1&&button('Nästa laddkvart',false,()=>{
+     const slot=graph.slots.find((s,i)=>i>=offset+4&&s.kwh>0)
+     if(slot)setFocus(slot.from)
+    })}
+   </View>}
+   <Text style={text}>Kvart {offset+1}–{Math.min(offset+4,graph.slots.length)} av {graph.slots.length} · {local(graph.slots[offset].from)}</Text>
+   <View style={{flexDirection:'row',flexWrap:'wrap'}}>{graph.slots.slice(offset,offset+4).map((s,i)=>{
+    const point=graph.points[offset+i]
+    return <Pressable accessibilityRole="button" accessibilityLabel={graph.detail(s)} accessibilityState={{selected:focus===s.from}} onPress={()=>setFocus(s.from)} key={s.from} style={{flexGrow:1,flexBasis:'25%',minWidth:44,paddingHorizontal:2}}>
+     <View style={{height:102}}>
+      <View style={{position:'absolute',height:1,width:'100%',bottom:graph.baseline,backgroundColor:theme.muted}}/>
+      <View style={{position:'absolute',bottom:point.missing?0:point.bottom,height:point.missing?100:point.height,width:'100%',backgroundColor:point.missing?theme.muted:point.negative?'#fbbf24':theme.accent}}/>
+     </View>
+     <Text style={{...text,textAlign:'center',textDecorationLine:focus===s.from?'underline':'none'}}>{offset+i+1}</Text>
+    </Pressable>
+   })}</View>
+   {graph.slots.slice(offset,offset+4).map((s,i)=><Text key={s.from} style={text}>{offset+i+1}. {graph.detail(s)}</Text>)}</>}
  </View>
 }
 
@@ -116,7 +140,7 @@ export function IndependentBatteryEditor({theme,call}:Omit<Props,'account'>){
    <Pressable accessibilityRole="button" onPress={()=>void load()}><Text style={{color:theme.accent,padding:14}}>Hämta batteriplatser utan laddabonnemang</Text></Pressable>
    <Text accessibilityLiveRegion="polite" style={{color:theme.text}}>{status}</Text>
    {sites.map(s=><Pressable key={s.account} accessibilityRole="button" accessibilityState={{selected:s.account===selected}}
-     onPress={()=>select(s.account===selected?'':s.account)}><Text style={{color:theme.accent,padding:14}}>{s.label}</Text></Pressable>)}
+     onPress={()=>select(s.account===selected?'':s.account)}><Text style={{color:theme.accent,padding:14,textDecorationLine:s.account===selected?'underline':'none'}}>{s.label}</Text></Pressable>)}
    {!!selected&&<BatteryEditor key={selected} account={selected} call={call} theme={theme} independent/>}
  </View>
 }
@@ -133,15 +157,15 @@ export function BatteryEditor({account,theme,call,independent=false}:Props&{inde
    <Text style={text}>Batteriets anslutning</Text>
    <View style={{flexDirection:'row',flexWrap:'wrap'}}>{phaseOptions.map(option=>
     <Pressable key={option} accessibilityRole="button" accessibilityState={{selected:option===phase}}
-      onPress={()=>change('phase',option)}><Text style={{color:option===phase?theme.accent:theme.text,padding:14}}>
+      onPress={()=>change('phase',option)}><Text style={{color:option===phase?theme.accent:theme.text,padding:14,textDecorationLine:option===phase?'underline':'none'}}>
       {option}</Text></Pressable>)}</View>
    {detailed&&<><Text style={text}>Växelriktare</Text>
     {inverterOptions.map(([id,label])=><Pressable key={id} accessibilityRole="button"
      accessibilityState={{selected:id===values.inverter}} onPress={()=>change('inverter',id)}>
-     <Text style={{color:id===values.inverter?theme.accent:theme.text,padding:14}}>{label}</Text>
+     <Text style={{color:id===values.inverter?theme.accent:theme.text,padding:14,textDecorationLine:id===values.inverter?'underline':'none'}}>{label}</Text>
     </Pressable>)}</>}
    {inputs.map(([key,label])=><View key={key}><Text style={text}>{label}</Text>
-    <TextInput accessibilityLabel={label} keyboardType="decimal-pad" value={values[key]??''} onChangeText={v=>change(key,v)}
+    <TextInput testID={`battery-value-${key}`} inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel={label} keyboardType="decimal-pad" value={values[key]??''} onChangeText={v=>change(key,v)}
       style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/></View>)}
    {(['off','self'] as const).map(mode=><Pressable accessibilityRole="button" key={mode} onPress={()=>void calculate(mode)}>
     <Text style={{color:theme.accent,padding:14}}>{mode==='off'?'Beräkna avstängt läge':'Beräkna egenanvändning'}</Text></Pressable>)}

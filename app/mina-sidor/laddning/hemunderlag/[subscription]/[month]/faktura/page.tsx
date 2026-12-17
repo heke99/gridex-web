@@ -1,3 +1,4 @@
+import { chargingServicePeriodLabel } from '@/packages/mobile-foundation/src/chargingInvoices'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
@@ -50,6 +51,7 @@ export default async function ChargingHomeInvoicePage({ params, searchParams }: 
             <div><dt>Fakturanummer</dt><dd>{invoice.invoiceNumber}</dd></div>
             <div><dt>Status</dt><dd>{chargingInvoiceStatusLabels[invoice.status]}</dd></div>
           </dl>
+          <p>{chargingServicePeriodLabel(invoice)}</p>
           <a href={invoice.pdfUrl} referrerPolicy="no-referrer"
             className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline"
           >Öppna laddfakturan som PDF</a>

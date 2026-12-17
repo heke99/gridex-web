@@ -1,14 +1,19 @@
 import React from 'react'
-import {ScrollView,Text} from 'react-native'
+import {Text} from 'react-native'
+import {SafeAreaProvider} from 'react-native-safe-area-context'
+import {EnergyAppShell} from './src/EnergyAppShell'
 import {EnergyEditor,BatteryEditor} from './src/EnergyEditor'
 import {gridexBrand} from './brands/gridex.mjs'
 import {call,cars} from './source'
 
 const theme=gridexBrand.theme
 export default function App(){
- return <ScrollView style={{backgroundColor:theme.canvas}} contentContainerStyle={{paddingHorizontal:16,paddingVertical:80,gap:20}} keyboardShouldPersistTaps="handled">
-   <Text style={{color:theme.text}}>Isolerat energiprov</Text>
-   <EnergyEditor account="trial" cars={cars} theme={theme} family call={call}/>
-   <BatteryEditor account="trial" theme={theme} call={call}/>
- </ScrollView>
+ return <SafeAreaProvider>
+   <EnergyAppShell brand={gridexBrand} chargingEnabled webSupportEnabled={false} customerLinkSequence={1} customerLinkTab="Laddning"
+    customerPanel={tab=>tab==='Laddning'?<>
+      <Text style={{color:theme.text}}>Isolerat energiprov</Text>
+      <EnergyEditor account="trial" cars={cars} theme={theme} family call={call}/>
+      <BatteryEditor account="trial" theme={theme} call={call}/>
+    </>:<Text style={{color:theme.text}}>Provflik · {tab}</Text>}/>
+ </SafeAreaProvider>
 }

@@ -514,6 +514,10 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
     const response = await read(scoped);
     assert.equal(traces.at(-1).requestId,response.headers.get('x-request-id'));
     assert.deepEqual((await reply(response,200,'ChargingInvoicesResponse')).data.charging,page);
+    const servicePeriod = {startsAt:'2026-10-31T23:00:00.000Z',endsAt:'2026-11-30T23:00:00.000Z',amountMinor:'166000',discountMinor:'9000'};
+    const paid = {...page,items:[{...invoice,status:'paid',servicePeriod}]};
+    signedResponse = () => Response.json(paid);
+    assert.deepEqual((await reply(await read(endpoint),200,'ChargingInvoicesResponse')).data.charging,paid);
 
     const before = calls.length;
     for (const invalid of [

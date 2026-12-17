@@ -60,6 +60,7 @@ export function decode(data:unknown,account:string,vehicle:string,preview:boolea
  if(!data||typeof data!=='object')throw Error()
  const x=data as Record<string,unknown>
  if(x.account!==account||x.vehicle!==vehicle)throw Error()
+ if(x.siteConflict===true)throw Error('siteChanged')
  if(x.conflict===true)throw Error('version')
  if(preview){
   if(x.needsSoc===true)throw Error('soc')
@@ -75,7 +76,7 @@ export function decode(data:unknown,account:string,vehicle:string,preview:boolea
  if(x.rule===undefined||x.rule!==null&&typeof x.rule!=='object')throw Error()
  const r=x.rule as ReturnType<typeof body>['schedule']|null
  const form:Form=r?{...initial,departure:r.departure,days:r.days,kw:String(r.kw),unit:r.goal.unit,amount:String(r.goal.amount),
-  capacity:String(r.goal.capacity??''),efficiency:String(Math.round((r.goal.efficiency??.9)*10000)/100),kind:r.tariff.kind,
+  capacity:String(r.goal.capacity??''),efficiency:String(Number(((r.goal.efficiency??.9)*100).toPrecision(15))),kind:r.tariff.kind,
   area:r.tariff.area??'SE3',ore:String(r.tariff.ore??'')}:initial
  if(r){
   if(!Array.isArray(r.days)||!r.days.every(d=>Number.isInteger(d)&&d>=1&&d<=7)||!Object.prototype.hasOwnProperty.call(labels,form.kind)||
@@ -95,22 +96,32 @@ export function decode(data:unknown,account:string,vehicle:string,preview:boolea
   body(form,false)
  }
  return {form,groups:Object.hasOwn(x,'extra'),nextExtra:x.ruleId==='extra',version:x.version as number,extended:Object.hasOwn(x,'exception'),
-  exception:!!x.exception,deadline:typeof x.deadline==='number'?x.deadline:null}
+  exception:!!x.exception,skipped:(x.exception as {skip?:boolean}|null)?.skip===true,deadline:typeof x.deadline==='number'?x.deadline:null}
 }
 export function summary(plan:Preview,form:Form){
  const min=plan.minimum
  const minimum=min&&plan.createdAt&&Number.isFinite(min.percent)&&min.percent===Number(form.minSoc?.replace(',','.'))?
    'Lägsta nivå '+num(min.percent)+' % · '+(min.state==='shortfall'?'hinns inte med vid angiven effekt':min.state==='reachable'?'beräknas nås':'kan inte bedömas'):''
  const first=plan.slots?.find(s=>s.kwh>0)
+ const windows:{from:number;to:number}[]=[]
+ for(const slot of plan.slots??[]){
+   if(slot.kwh<=0)continue
+   const previous=windows.at(-1)
+   if(previous?.to===slot.from)previous.to=slot.to
+   else windows.push({from:slot.from,to:slot.to})
+ }
  return ['Laddförslag – bilen styrs inte',minimum,plan.ruleId==='extra'?'Andra daggruppen · mål '+form.extraAmount+' '+form.unit:'',plan.createdAt?'Serverprognos från '+local(plan.createdAt):'',plan.level&&Number.isFinite(plan.level.value)&&plan.level.value>=0&&plan.level.value<=100&&plan.createdAt&&
    Number.isSafeInteger(plan.level.measuredAt)&&plan.level.measuredAt<=plan.createdAt&&plan.createdAt-plan.level.measuredAt<300000?
    'Uppmätt batterinivå '+num(plan.level.value)+' % · '+local(plan.level.measuredAt):'',
    plan.shared&&plan.existingOverload?'Platsens övriga last överskrider redan en gräns.':'',
-   plan.ready===null?(plan.earliest===null?'Målet hinns inte med vid delad effekt. Ny klartid är okänd.':'Målet hinns inte med. Tidigast klar '+local(plan.earliest)):'Beräknas klar '+local(plan.ready),
+   plan.ready===null?(plan.earliest===null?'Målet hinns inte med vid delad effekt. Ny klartid är okänd.':'Målet hinns inte med. Tidigast klar '+local(Math.ceil(plan.earliest/60000)*60000)):'Beräknas klar '+local(plan.ready),
  Number.isFinite(plan.required)?'Behövs '+num(plan.required)+' kWh vid boxen · '+(plan.shared?'delad platseffekt efter prioritet och avresa':'planerad energi med konstant effekt'):'',
  first?'Första laddkvart '+local(first.from)+' – '+local(first.to):'',
+ ...windows.map((w,i)=>'Laddpass '+(i+1)+' · '+local(w.from)+' – '+local(w.to)),
+ plan.shared?'Platsen fördelar effekt efter prioritet och avresa. Lägsta pris kan inte garanteras.':'',
+ !plan.complete&&form.kind==='spot'?'Pris saknas för delar av tiden. Förslaget kan inte prisoptimeras för hela perioden.':'',
  'Avresa '+local(plan.deadline)+' · '+num(plan.delivered)+' kWh'+(plan.projected===null?'':' · cirka '+num(plan.projected)+' %'),
- plan.missing>0?'Saknas '+num(plan.missing)+' kWh vid avresa. Välj senare avresa eller lägre mål.':'',
+ plan.missing>0?'Saknas '+(plan.missing<0.01?'mindre än 0,01':num(plan.missing))+' kWh vid avresa. Välj senare avresa eller lägre mål.':'',
  plan.cost===null?'Kostnad saknas. Pris saknas för hela eller delar av perioden.':num(plan.cost)+' kr · '+(form.kind==='spot'?'Spotreferens exkl. moms, påslag och nät':'eget pris inkl. moms')].filter(Boolean)
 }
 
@@ -140,7 +151,8 @@ export function fieldError(f:Form,k:keyof Form){
  if(k==='departure'||k==='extraDeparture'||k==='once')return (k==='once'&&!v)||time.test(v)?'':'Ange TT:MM.'
  if(k==='minSoc'){
    if(!v)return ''
-   try{groupOptions(f);return ''}catch{return 'Ange 0–100 %, högst gruppens lägsta mål.'}
+   const targets=[f.amount,...(f.extraDays?[f.extraAmount??'']:[])].map(s=>Number(s.replace(',','.'))).filter(n=>n>0&&n<=100)
+   try{value(v,0,Math.min(100,...targets));return ''}catch{return 'Ange 0–100 %, högst gruppens lägsta mål.'}
  }
  if(k==='soc'&&!v)return ''
  const min=k==='ore'?-10000:k==='soc'?0:k==='efficiency'?50:Number.MIN_VALUE
@@ -179,7 +191,7 @@ export function forecastView(plan:Preview,period:Period,selected:string,metric:M
  const slots=groups.get(active)!
  const total=period==='all'?{kwh:plan.delivered,cost:plan.cost}:plan.totals?.[active]
  const source=form.kind==='spot'?'Spotreferens exkl. moms och avgifter':form.kind==='unknown'?'Pris saknas':'Eget pris inkl. moms'
- const detail=(s:Slot)=>[local(s.from)+' – '+local(s.to),'Prognos '+num(s.kwh)+' kWh',
+ const detail=(s:Slot)=>[local(s.from)+' – '+local(s.to),'Prognos '+num(s.kwh)+' kWh', 'Medeleffekt '+num(s.kwh*3600000/(s.to-s.from))+' kW',
   s.ore===null?'Pris saknas':num(s.ore)+' öre/kWh',
   s.cost===null&&s.kwh>0?'Kostnad saknas':num(s.cost??0)+' kr',source].join(' · ')
  const chosen=slots.find(s=>s.from===focus)
@@ -190,11 +202,21 @@ export function forecastView(plan:Preview,period:Period,selected:string,metric:M
 }
 
 const priceLabels={final:'Fastställt',corrected:'Korrigerat',preliminary:'Preliminärt',missing:'Pris saknas'}
-type MeasuredQuarter={from:number;measuredWh:number|null;measurementQuality:string;ore:number|null;
+type MeasuredQuarter={measurementReason?:string|null;from:number;measuredWh:number|null;measurementQuality:string;ore:number|null;
  priceStatus:keyof typeof priceLabels;measuredEnergyCost:number|null}
 export type HistorySelection={day:string}|{sessionStart:number}
-type HistoryIndex={days:string[];sessions:{from:number;to:number}[];
- monthly:{month:string;from:number;to:number;invoiceAmount:null;measuredWh:number;gaps:number;measuredEnergyCost:number|null}[]}
+type HistoryIndex={days:string[];sessions:{from:number;to:number;part?:number;parts?:number}[];
+ monthly:{measuredIntervals?:number;preliminary?:boolean;corrected?:boolean;month:string;from:number;to:number;invoiceAmount:null;measuredWh:number;gaps:number;measuredEnergyCost:number|null}[]}
+function measuredTotal(wh:number,coverage:number|undefined,count:number){
+ if(coverage===0)return 'Mätvärden saknas'
+ const amount=(wh/1000).toLocaleString('sv-SE')+' kWh'
+ if(coverage===undefined)return amount+' · mättäckning okänd'
+ return coverage===count?amount:'Delsumma '+amount+' · mätt i '+coverage+' av '+count+' kvartar'
+}
+function priceNote(preliminary?:boolean,corrected?:boolean){
+ if(preliminary===undefined||corrected===undefined)return ' · prisstatus okänd'
+ return (preliminary?' · preliminärt pris ingår':'')+(corrected?' · korrigerat pris ingår':'')
+}
 export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
  const p=(raw as {closedPeriod?:{history?:HistoryIndex;account:string;vehicle:string;synthetic:boolean;from:number;to:number;
   measuredWh:number;measuredEnergyCost:number|null;intervals:MeasuredQuarter[];invoiceAmount:null}}|null)?.closedPeriod
@@ -216,7 +238,7 @@ export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
    const columns=[local(r.from)+' – '+local(r.from+900000),r.measuredWh===null?'Mätvärde saknas':r.measuredWh+' Wh',
      priceLabels[r.priceStatus]+(r.ore===null?'':' '+num(r.ore)+' öre/kWh'),
      r.measuredEnergyCost===null?'Kostnad saknas':num(r.measuredEnergyCost)+' kr',
-     r.measuredWh===null?'Okänd mätkvalitet':'Validerat boxvärde · '+(r.measuredWh/1000).toLocaleString('sv-SE')+' kWh']
+     r.measuredWh===null?(r.measurementReason==='reset'?'Mätaren återställd':'Okänd mätkvalitet'):'Validerat boxvärde · '+(r.measuredWh/1000).toLocaleString('sv-SE')+' kWh']
    rows.push(columns.join(' · '))
    cells.push(columns)
  }
@@ -239,19 +261,27 @@ export function closedPeriodSummary(raw:unknown,account:string,vehicle:string){
    }
    for(const run of sessions){
      if(run.to-run.from>90000000)return null
-     choices.push({label:'Laddpass '+local(run.from)+' – '+local(run.to),selection:{sessionStart:run.from}})
+     const {part,parts}=run
+     if((part!==undefined||parts!==undefined)&&(!part||!parts||!Number.isInteger(part)||!Number.isInteger(parts)||part<1||part>parts||parts>30))return null
+     choices.push({label:'Laddpass '+(part?'del '+part+' av '+parts+' · ':'')+local(run.from)+' – '+local(run.to),selection:{sessionStart:run.from}})
    }
    for(const m of monthly){
      if(m.invoiceAmount!==null||m.month!==calendar.format(m.from).slice(0,7)||m.month!==calendar.format(m.to-1).slice(0,7)||
         !Number.isSafeInteger(m.measuredWh)||m.measuredWh<0||!Number.isSafeInteger(m.gaps)||m.gaps<0||
         (m.gaps?m.measuredEnergyCost!==null:!Number.isFinite(m.measuredEnergyCost)))return null
-     months.push('Månad '+m.month+' · '+(m.measuredWh/1000).toLocaleString('sv-SE')+' kWh, '+
+     const count=(m.to-m.from)/900000
+     if(m.measuredIntervals!==undefined&&(!Number.isSafeInteger(m.measuredIntervals)||m.measuredIntervals<0||
+       m.measuredIntervals>count||(!m.measuredIntervals&&m.measuredWh!==0)))return null
+     if([m.preliminary,m.corrected].some(v=>v!==undefined&&typeof v!=='boolean'))return null
+     months.push('Månad '+m.month+' · '+measuredTotal(m.measuredWh,m.measuredIntervals,count)+', '+
        (m.measuredEnergyCost===null?'ofullständigt underlag':num(m.measuredEnergyCost)+' kr')+
-       ' · endast '+local(m.from)+' – '+local(m.to))
+       priceNote(m.preliminary,m.corrected)+' · endast '+local(m.from)+' – '+local(m.to))
    }
  }
  return {choices,months,from:p.from,to:p.to,cells,graph,title:'Syntetiskt prov · avslutad period '+local(p.from)+' – '+local(p.to),
-   total:'Uppmätt i provet '+(p.measuredWh/1000).toLocaleString('sv-SE')+' kWh · '+(p.measuredEnergyCost===null?'Ofullständigt underlag':num(p.measuredEnergyCost)+' kr')+' · ingen debitering',rows}
+   total:measuredTotal(p.measuredWh,p.intervals.filter(r=>r.measuredWh!==null).length,p.intervals.length)+' · '+
+     (p.measuredEnergyCost===null?'Ofullständigt underlag':num(p.measuredEnergyCost)+' kr')+
+     priceNote(p.intervals.some(r=>r.priceStatus==='preliminary'),p.intervals.some(r=>r.priceStatus==='corrected'))+' · ingen debitering',rows}
 }
 
 export type HistorySource={id:string;label:string}

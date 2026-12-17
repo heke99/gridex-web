@@ -4,7 +4,7 @@ import type { Metadata } from 'next'
 
 export const metadata: Metadata = publicMetadata({
   title: 'Integritetspolicy – Gridex',
-  description: 'Så behandlar Gridex AB personuppgifter när du besöker hemsidan, tecknar elavtal eller använder Mina sidor.',
+  description: 'Så behandlar Gridex El AB personuppgifter när du besöker hemsidan, tecknar elavtal eller använder Mina sidor.',
   alternates: { canonical: 'https://gridex.se/integritetspolicy' },
 })
 
@@ -13,7 +13,7 @@ const UPDATED_AT = '2026-06-15'
 const sections = [
   {
     title: '1. Personuppgiftsansvarig',
-    body: ['Gridex AB, org.nr 559416-7149, är personuppgiftsansvarig för behandling av personuppgifter som sker när du besöker webbplatsen, tecknar elavtal eller använder Mina sidor.'],
+    body: ['Gridex El AB, org.nr 559416-7149, är personuppgiftsansvarig för behandling av personuppgifter som sker när du besöker webbplatsen, tecknar elavtal eller använder Mina sidor.'],
   },
   {
     title: '2. Vilka uppgifter vi behandlar',
@@ -107,7 +107,7 @@ export default function IntegritetspolicyPage() {
 
       <section className="mt-8 rounded-3xl border border-white/10 bg-white/5 p-6 text-sm leading-7 text-gray-300">
         <h2 className="text-lg font-semibold text-white">Kontakt och rättigheter</h2>
-        <p className="mt-3">Gridex AB, org.nr 559416-7149.</p>
+        <p className="mt-3">Gridex El AB, org.nr 559416-7149.</p>
         <p>E-post: <a href="mailto:support@gridex.se" className="text-cyan-300 underline underline-offset-4">support@gridex.se</a></p>
         <p className="mt-3">På Mina sidor kan du också se kunduppgifter och begära hjälp med datautdrag, rättelse eller avslut.</p>
         <p className="mt-3">Läs även våra <Link href="/allmanna-villkor" className="text-cyan-300 underline underline-offset-4">allmänna villkor</Link>, <Link href="/angerratt" className="text-cyan-300 underline underline-offset-4">ångerrätt</Link> och <Link href="/cookies" className="text-cyan-300 underline underline-offset-4">cookiepolicy</Link>.</p>

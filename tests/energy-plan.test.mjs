@@ -15,6 +15,7 @@ test('the weekly rule never stores a sample or one-time departure',()=>{
 test('input, stale version and mismatched resource',()=>{
  for(const bad of [{days:[]},{departure:'26:10'},{kw:'-1'},{capacity:'NaN'},{soc:'101'},{amount:'0'}])
    assert.throws(()=>body({...form,...bad},true))
+ assert.throws(()=>decode({account:'a',vehicle:'v',siteConflict:true},'a','v',false),/siteChanged/)
  assert.throws(()=>decode({account:'a',vehicle:'v',conflict:true},'a','v',false),/version/)
  assert.throws(()=>decode({account:'a',vehicle:'v',rule:null,version:0},'a','z',false))
 })
@@ -83,6 +84,14 @@ test('closed synthetic report requires a complete binding and separates missing 
  assert.match(view({}).rows[0],/0 Wh · Preliminärt 0 öre/)
  for(const patch of [{account:'b'},{vehicle:'z'},{to:1800000},{synthetic:false},{invoiceAmount:0},
   {intervals:[{...interval,priceStatus:'other'}]},{intervals:[{...interval,measuredWh:null}]}])assert.equal(view(patch),null)
+ assert.match(view({}).total,/0 kWh .*preliminärt pris/)
+ const reset={...interval,measuredWh:null,measurementQuality:'missing',measurementReason:'reset',measuredEnergyCost:null}
+ const missing=view({intervals:[reset],measuredEnergyCost:null})
+ assert.match(missing.total,/Mätvärden saknas/)
+ assert.doesNotMatch(missing.total,/0 kWh/)
+ assert.match(missing.rows[0],/Mätaren återställd/)
+ const partial=view({intervals:[reset,{...interval,from:900000}],to:1800000,measuredEnergyCost:null})
+ assert.match(partial.total,/Delsumma 0 kWh · mätt i 1 av 2 kvartar/)
  const gap={...interval,ore:null,priceStatus:'missing',measuredEnergyCost:null}
  assert.equal(view({intervals:[gap]}),null)
  assert.match(view({intervals:[gap],measuredEnergyCost:null}).total,/Ofullständigt/)
@@ -131,6 +140,8 @@ test('measured period index keeps month coverage explicit and rejects invoice or
    history:{monthly:[{...monthly,...patch}],days:['2025-10-26'],sessions:[{from,to}]},
    intervals:[{from,measuredWh:1000,measuredEnergyCost:1,measurementQuality:'validated',ore:100,priceStatus:'final'}]}},'a','v')
  assert.match(page({}).months[0],/2025-10.*endast/)
+ assert.match(page({preliminary:true,corrected:true,measuredIntervals:1}).months[0],/preliminärt pris ingår · korrigerat pris ingår/)
+ assert.equal(page({measuredIntervals:2}),null)
  assert.deepEqual(page({}).choices.map(x=>x.selection),[{day:'2025-10-26'},{sessionStart:from}])
  for(const bad of [{invoiceAmount:1},{gaps:1},{month:'2025-11'}])assert.equal(page(bad),null)
 })
@@ -149,4 +160,31 @@ test('T09 T12 history source needs the requested account, car, alias and label',
   {historySources:[source,source]},{historySources:[source,{...second,label:source.label}]},
   {historySources:[{...source,label:'Annan'}]},{historySources:undefined}])
   assert.throws(()=>historySources({...selected,...patch},'a','v',source))
+})
+
+test('efficiency and minimum charge survive editing independent of overlapping days',async()=>{
+ const {fieldError}=await import('../packages/mobile-foundation/src/energyPlan.ts')
+ const saved=body({...form,efficiency:'90,123'},false)
+ assert.deepEqual(body(decode({account:'a',vehicle:'v',rule:saved.schedule,version:1},'a','v',false).form,false),saved)
+ const clash={...form,extraDays:[1],extraAmount:'70',extraEnabled:true,extraDeparture:'09:00',minSoc:'50'}
+ assert.equal(fieldError(clash,'minSoc'),'')
+ assert.notEqual(fieldError({...clash,minSoc:'71'},'minSoc'),'')
+})
+test('minute rounding is conservative and a small shortfall is never zero',()=>{
+ const deadline=Date.parse('2026-12-14T05:15Z')
+ const lines=summary({slots:[],ready:null,earliest:deadline+45000,deadline,missing:0.001,projected:null,delivered:2,cost:null},form)
+ assert.match(lines.join(' '),/Tidigast klar .*06:16/)
+ assert.match(lines.join(' '),/mindre än 0,01 kWh/)
+})
+
+test('summary joins adjacent charging quarters, lists all runs and explains a gap in spot prices',()=>{
+ const quarter=900000
+ const slots=[1,1,0,1].map((kwh,i)=>({from:i*quarter,to:(i+1)*quarter,kwh,ore:i===2?null:30}))
+ const lines=summary({deadline:4*quarter,ready:4*quarter,required:3,delivered:3,projected:null,missing:0,
+   complete:false,cost:null,slots},{...form,kind:'spot'})
+ const runs=lines.filter(line=>line.startsWith('Laddpass '))
+ assert.equal(runs.length,2)
+ assert.match(runs[0],/01:00 .*01:30 /)
+ assert.match(runs[1],/01:45 .*02:00 /)
+ assert.match(lines.join(' '),/kan inte prisoptimeras/)
 })

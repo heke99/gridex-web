@@ -23,7 +23,7 @@ export default function ChargingPage() {
         <div>
           <p className="mb-4 font-medium text-[var(--gx-accent)]">Gridex Laddning</p>
           <h1 className="max-w-[13ch] text-5xl font-semibold tracking-tight sm:text-6xl">Ladda hemma och på vägen</h1>
-          <p className="mt-5 max-w-lg text-lg leading-8 text-[var(--gx-text-muted)]">Ett laddabonnemang för din bil, med ersättning för verifierad hemmaladdning och publik laddning inom det avtalade nätverket.</p>
+          <p className="mt-5 max-w-lg text-lg leading-8 text-[var(--gx-text-muted)]">Vi förbereder ett laddabonnemang för din bil. Nya köp är stängda. Inga publika stationer eller hemmaladdare är ännu godkända för tjänsten.</p>
           <a className="mt-7 inline-flex min-h-12 items-center rounded-lg bg-[var(--gx-accent)] px-5 font-semibold text-[var(--gx-accent-ink)] hover:bg-[var(--gx-accent-hover)]" href={signIn ? '#abonnemang' : '#sa-fungerar-laddningen'}>{signIn ? 'Jämför laddabonnemangen' : 'Så fungerar laddningen'}</a>
           <div className="mt-1">
             <Link href="/laddning/inbjudan" className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4">Jag har en laddinbjudan</Link>
@@ -48,7 +48,7 @@ export default function ChargingPage() {
       <section id="sa-fungerar-laddningen" className="scroll-mt-28 py-10 lg:scroll-mt-24" aria-labelledby="charging-details-heading">
         <h2 id="charging-details-heading" className="mb-6 text-3xl font-semibold tracking-tight">Så fungerar laddningen</h2>
         <div className="grid gap-7 border-y border-white/10 py-6 md:grid-cols-3">
-          <div><h3 className="mb-2 text-lg font-semibold">Hemmaladdning</h3><p className="leading-7 text-[var(--gx-text-muted)]">En kompatibel laddbox behöver kunna mäta energin för rätt bil. Ersättning för verifierad laddning visas på laddfakturan enligt abonnemangsvillkoren.</p></div>
+          <div><h3 className="mb-2 text-lg font-semibold">Hemmaladdning</h3><p className="leading-7 text-[var(--gx-text-muted)]">En kompatibel laddbox behöver kunna mäta energin för rätt bil. Ersättning för verifierad laddning visas på laddfakturan enligt abonnemangsvillkoren. Ersättning enligt tidigare villkor bygger på verifierat kvartspris, rörligt månadspris eller portföljpris inklusive rörliga påslag. Fastpris saknar verifierad ersättningsmodell. Negativa totalpriser behöver granskas separat.</p></div>
           <div>
             <h3 className="mb-2 text-lg font-semibold">Publik laddning</h3>
             <p className="leading-7 text-[var(--gx-text-muted)]">Stationer och kontakter behöver ingå i det avtalade partnernätverket. Kontrollera täckningen och att din hemmaladdare är kompatibel före beställning.</p>
@@ -63,7 +63,7 @@ export default function ChargingPage() {
             <h3 className="mb-2 text-lg font-semibold">Smartladdning</h3>
             <p className="leading-7 text-[var(--gx-text-muted)]">
               Planera när bilen behöver vara klar och hur mycket energi den behöver.{' '}
-              <Link className="text-[var(--gx-accent)] underline underline-offset-4" href="/energiguide">Öppna Energiguiden</Link>.
+              <Link className="text-[var(--gx-accent)] underline underline-offset-4" href="/mina-sidor/laddning#laddplan">Logga in på Mina sidor för att se om du har tillgång till laddplanering</Link>.
             </p>
           </div>
         </div>

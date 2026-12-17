@@ -340,6 +340,11 @@ test('home invoice SSR shows a PDF only from the verified signed account and per
   assert.match(valid,/Trafexa Nordic AB/);
   assert.match(valid,/2026-10/);
   assert.match(valid,/TEST-01/);
+  assert.match(valid,/Aktuell rabatt är okänd/);
+  const servicePeriod = {startsAt:'2026-10-31T23:00:00.000Z',endsAt:'2026-11-30T23:00:00.000Z',amountMinor:'166000',discountMinor:'9000'};
+  const priced = await render({...document,servicePeriod});
+  assert.match(priced,/2026-11-01.*2026-12-01.*1\s570,00\skr efter 90,00\skr i rabatt/);
+  assert.match(await render({...document,servicePeriod:{...servicePeriod,discountMinor:'-1'}}),/Laddfakturan kan inte hämtas just nu/);
   for (const patch of [
     {accountId:randomUUID()}, {subscriptionId:randomUUID()}, {month:'2026-09'},
     {issuer:'Annan Utställare AB'}, {status:'draft'}, {pdfUrl:'https://pay.stripe.com.evil.example/invoice/id/pdf'},

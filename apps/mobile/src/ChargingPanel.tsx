@@ -1,13 +1,13 @@
-import {EnergyEditor,BatteryEditor} from './EnergyEditor';
+import {EnergyEditor,BatteryEditor,confirmDraftLoss} from './EnergyEditor';
 import type {PlanCall} from '../../../packages/mobile-foundation/src/energyPlan';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
-  chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, formatChargingFleetAmount, formatChargingFleetEnergy,
+  chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, homeSurchargeBasis, formatChargingFleetAmount, formatChargingFleetEnergy,
   isActiveChargingSession, type ChargingHomeSettlements, type ChargingOverview,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
-import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
+import { chargingSessionTime, formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
 import { ChargingOrdersPanel, type ChargingOrdersRead } from './ChargingOrdersPanel';
 import { ChargingFleetCostsPanel, ChargingVehiclesPanel, type ChargingFleetCostsRead, type ChargingFleetVehicleCostsRead,
@@ -53,6 +53,7 @@ function HomeSettlementPanel({account,subscription,theme,read,back}: {
         <Text accessibilityRole="header" style={[text,{fontWeight:'600'}]}>{month}</Text>
         <Text style={text}>Beräknad hemmaersättning {formatChargingFleetAmount(reimbursement.amountIncludingVatMinor)} inkl. moms</Text>
         {reimbursement.energyWh !== undefined && <Text style={text}>Energi {formatChargingFleetEnergy(reimbursement.energyWh)}</Text>}
+        {homeSurchargeBasis(surcharge) && <Text style={text}>{homeSurchargeBasis(surcharge)}</Text>}
         {surcharge.status === 'calculated' ? <Text style={text}>
           Beräknat energitillägg {formatChargingFleetAmount(surcharge.amountExcludingVatMinor)} exkl. moms · {formatChargingFleetAmount(surcharge.amountIncludingVatMinor)} inkl. moms
         </Text> : <Text style={text}>{surcharge.status === 'pending' ? 'Energitillägget beräknas.' : 'Energitillägg är inte tillämpligt.'}</Text>}
@@ -76,16 +77,18 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
   openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
+  const [draftDirty,setDraftDirty]=useState(false);
   const [unassignedRecheck,setUnassignedRecheck] = useState<typeof selection | null>(null);
   const [revision,setRevision] = useState(0);
   const [result,setResult] = useState<{key:string; value:Awaited<ReturnType<ChargingRead>>} | null>(null);
   const [webError,setWebError] = useState(false);
   const [homeSettlement,setHomeSettlement] = useState<string | null>(null);
   const key = JSON.stringify([selection,revision]);
-  const selectOverview = (next: typeof selection) => {
+  const selectOverview = (next: typeof selection) => confirmDraftLoss(draftDirty,()=>{
     setHomeSettlement(null);
     setSelection(next);
-  };
+    setRevision(previous=>previous+1);
+  });
   const readScopedUnassignedCosts = useCallback<ChargingFleetUnassignedCostsRead>(async (query,signal) => {
     const result = await readFleetUnassignedCosts(query,signal);
     if (!signal.aborted && 'error' in result && (result.error === 'denied' || result.error === 'link')) {
@@ -130,7 +133,7 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
       {(value.error === 'link' || value.error === 'denied') && <Pressable accessibilityRole="link" style={action} onPress={() => void openWeb()}>
         <Text style={{color:theme.accent}}>{value.error === 'link' ? 'Koppla ditt laddkonto' : 'Öppna Laddning på webben'}</Text>
       </Pressable>}
-      <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview(retrySelection);setRevision(previous => previous+1);}}>
+      <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview(retrySelection);}}>
         <Text style={{color:theme.accent}}>{otherAccounts ? 'Visa andra laddkonton' : invalidHistory ? 'Visa första sidan av laddhistoriken' : 'Försök igen'}</Text>
       </Pressable>
       {webError && <Text accessibilityRole="alert" style={text}>Mina sidor kunde inte öppnas.</Text>}
@@ -140,13 +143,15 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
   const overview = value.data;
   const plates = new Map(overview.vehicles.map(vehicle => [vehicle.id,vehicle.plate]));
   const account = overview.accounts.find(item => item.id === overview.accountId);
+  const pageButton=(label:string,cursor?:string)=><Pressable accessibilityRole="button" style={action}
+    onPress={()=>selectOverview({account:overview.accountId,cursor})}><Text style={{color:theme.accent}}>{label}</Text></Pressable>;
   const active = overview.activeSessions;
   const activeIds = new Set(active?.items.map(session => session.id));
   const history = active ? overview.sessions.filter(session => !isActiveChargingSession(session.status) && !activeIds.has(session.id)) : overview.sessions;
   const historyEmpty = active && (selection.cursor || overview.page.hasMore) ? 'Inga avslutade laddningar på den här sidan.'
     : active && (active.items.length || overview.sessions.length) ? 'Inga avslutade laddningar ännu.' : 'Inga laddningar ännu.';
   const sessionRow = (session: {id:string; createdAt:string; status:string}, plate?:string|null, energyWh:number|null = null) => {
-    const label = [formatCustomerDate(session.createdAt),plate,chargingSessionLabels[session.status] ?? 'Status saknas',
+    const label = [chargingSessionTime(session.createdAt,session.id),plate,chargingSessionLabels[session.status] ?? 'Status saknas',
       energyWh === null ? null : energy.format(energyWh / 1000) + ' kWh'
     ].filter(Boolean).join(' · ');
     return openSession ? <Pressable key={session.id} accessibilityRole="button" style={action} onPress={() => openSession(session.id)}>
@@ -164,25 +169,30 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
     </View>}
     {process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true' && (!account?.energyAccess||account.energyAccess==='plan') && planEnergy &&
       <BatteryEditor key={'battery'+overview.accountId} account={overview.accountId} theme={theme} call={planEnergy}/>}
+    {selection.cursor && pageButton('Tillbaka till första sidan')}
+    {overview.vehicleCursor && pageButton('Visa nästa sida med bilar',overview.vehicleCursor)}
     {process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true' && planEnergy && account?.energyAccess!=='none' && overview.vehicles.length>0 &&
-      <EnergyEditor family={account?.kind==='personal'&&process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true'} nextOnly={account?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
+      <EnergyEditor onDirty={setDraftDirty} family={account?.kind==='personal'&&process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true'} nextOnly={account?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
       hasMore={overview.vehiclesHasMore} read={readVehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>
+    {overview.subscriptions.length>0 && account?.kind==='personal' &&
+      <Text selectable style={text}>För uppsägning, öppna Mina abonnemang i laddportalen eller kontakta support@gridex.se.</Text>}
+    {overview.subscriptionCursor && pageButton('Visa fler abonnemang',overview.subscriptionCursor)}
     {overview.subscriptions.length ? overview.subscriptions.map(subscription => {
       const { cancellation } = subscription;
-      const plate = plates.get(subscription.vehicleId);
+      const plate = subscription.plate ?? plates.get(subscription.vehicleId);
       return <View style={{gap:6}} key={subscription.id}>
         <Text style={text}>
-          {plate ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing)}
-          {!cancellation?.confirmedEndAt && ` · till ${formatCustomerDate(subscription.endsAt)}`}
+          {plate ?? 'Laddabonnemang'} · {chargingSubscriptionLabel(subscription.contract, subscription.billing, subscription.withdrawalState)}
+          {!subscription.withdrawalState && !cancellation?.confirmedEndAt && ` · betalperiod till ${formatCustomerDate(subscription.endsAt)}`}
         </Text>
         {cancellation && <View style={{gap:4}}>
           <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Uppsägning</Text>
           <Text style={text}>{chargingCancellationLabel(cancellation.status)}</Text>
           {cancellation.requestedAt && <Text style={text}>Begäran registrerad {formatCustomerDateTime(cancellation.requestedAt)}</Text>}
-          {cancellation.requestedEndAt && <Text style={text}>Begärt slutdatum {formatCustomerDate(cancellation.requestedEndAt)}</Text>}
-          {cancellation.confirmedEndAt && <Text style={text}>Bekräftat slutdatum {formatCustomerDate(cancellation.confirmedEndAt)}</Text>}
+          {cancellation.requestedEndAt && <Text style={text}>Begärt slutdatum {formatCustomerDateTime(cancellation.requestedEndAt)}</Text>}
+          {cancellation.confirmedEndAt && <Text style={text}>Bekräftat slutdatum {formatCustomerDateTime(cancellation.confirmedEndAt)}</Text>}
         </View>}
         {subscription.homeSettlementAvailable === true && (homeSettlement === subscription.id ?
           <HomeSettlementPanel key={`${overview.accountId}:${subscription.id}`} account={overview.accountId}
@@ -196,10 +206,11 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
     {active && active.items.length > 0 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Aktuell laddning</Text>
       {active.items.map(session => sessionRow(session, session.plate))}
+      {overview.activeCursor && pageButton('Visa fler aktuella laddningar',overview.activeCursor)}
       {active.hasMore && <Text style={text}>Fler aktuella laddningar finns.</Text>}
       <Pressable accessibilityRole="button" style={action} onPress={() => {
         selectOverview({account:overview.accountId,cursor:selection.cursor});
-        setRevision(previous => previous + 1);
+
       }}>
         <Text style={{color:theme.accent}}>Uppdatera laddning</Text>
       </Pressable>
@@ -210,7 +221,7 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
       onPress={() => selectOverview({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>
     </Pressable>}
-    <ChargingOrdersPanel key={overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />
+    <ChargingOrdersPanel key={'orders:'+overview.accountId} account={overview.accountId} theme={theme} read={readOrders} openOrder={openOrder} />
     {account?.canReadRoamingCostPeriods === true && <ChargingFleetCostsPanel key={`costs:${overview.accountId}`}
       account={overview.accountId} theme={theme} read={readFleetCosts}
       readVehicleCosts={readFleetVehicleCosts} readUnassignedCosts={readScopedUnassignedCosts} />}

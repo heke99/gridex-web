@@ -39,10 +39,13 @@ async function ChargingOfferCatalogue() {
             <p className="mb-4 text-sm text-[var(--gx-text-muted)]">
               Första bindningstid {offer.binding.initial} mån. Förlängning {offer.binding.renewal} mån åt gången.{' '}
               Uppsägningstid {offer.binding.notice} kalendermån.
-              {offer.id === 'flexexa' && <> Minsta fasta kostnad första perioden är {formatChargingPrice(offer.amountMinor * offer.binding.initial)} kr inklusive moms. Energitillägg kan tillkomma enligt villkoren.</>}
+              {offer.id === 'flexexa'
+                ? <> Minsta fasta kostnad första perioden är {formatChargingPrice(offer.amountMinor * offer.binding.initial)} kr inklusive moms.</>
+                : <> Första perioden kostar {formatChargingPrice(offer.amountMinor * offer.binding.initial)} kr med obruten rabatt eller {formatChargingPrice(catalog.offers[0].amountMinor * offer.binding.initial)} kr utan rabatt, inklusive moms.</>}
+              {' '}Energitillägg kan tillkomma för verifierad hemmaladdning enligt villkoren.
             </p>
           )}
-          <p className="mb-4 text-sm">Du hittar uppgifter om avtalspart i laddvillkoren.</p>
+          <p className="mb-4 text-sm">Nya laddavtal planeras med Gridex El AB, 559416-7149. För tidigare avtal gäller den version du godkände.</p>
           {offer.availabilityReason && <p className="mb-4 font-medium text-[var(--gx-accent)]">
             {/\b(?:flexexa\.com|trafexa)\b/i.test(offer.availabilityReason)
               ? 'Köp är tillfälligt stängt. Kontakta Gridex för mer information.'
@@ -54,7 +57,7 @@ async function ChargingOfferCatalogue() {
                 Till laddportalen<span className="sr-only"> för {offer.name}</span>
               </a>
             )}
-            <a className="inline-flex min-h-11 items-center [overflow-wrap:anywhere] text-[var(--gx-accent)] underline underline-offset-4" href={offer.termsUrl}>Laddvillkor ({offer.termsVersion})</a>
+            <a className="inline-flex min-h-11 items-center [overflow-wrap:anywhere] text-[var(--gx-accent)] underline underline-offset-4" href={offer.termsUrl}>Tidigare laddvillkor ({offer.termsVersion})</a>
           </div>
         </article>
       ))}

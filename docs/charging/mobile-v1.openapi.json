@@ -310,7 +310,7 @@
       },
       "Subscription": {
         "type": "object", "required": ["id", "vehicleId", "contract", "billing", "endsAt"], "additionalProperties": false,
-        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "contract": { "enum": ["pending", "active", "ended"] }, "billing": { "enum": ["pending", "paid", "past_due", "blocked"] }, "endsAt": { "$ref": "#/components/schemas/Date" }, "cancellation": { "$ref": "#/components/schemas/ChargingCancellation" }, "homeSettlementAvailable": { "type": "boolean", "description": "The current owner can open the home figures for this subscription when true." } }
+        "properties": { "plate": { "$ref": "#/components/schemas/Label" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/Id" }, "contract": { "enum": ["pending", "active", "ended"] }, "billing": { "enum": ["pending", "paid", "past_due", "blocked"] }, "endsAt": { "$ref": "#/components/schemas/Date" }, "cancellation": { "$ref": "#/components/schemas/ChargingCancellation" }, "withdrawalState": { "enum": ["paused", "ended"] }, "homeSettlementAvailable": { "type": "boolean", "description": "The current owner can open the home figures for this subscription when true." } }
       },
       "ChargingCancellation": {
         "type": "object", "required": ["status"], "additionalProperties": false,
@@ -342,14 +342,14 @@
       },
       "Order": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt"], "additionalProperties": false,
-        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" } },
-        "dependentSchemas": { "checkoutFailure": { "properties": { "status": { "const": "pending" } } } }
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "paymentHeldForElectricity": { "const": true }, "refundStatus": { "enum": ["partial","pending","review"] }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" } },
+        "dependentSchemas": { "paymentHeldForElectricity": { "properties": { "status": { "const": "pending" } } }, "checkoutFailure": { "properties": { "status": { "const": "pending" } } } }
       },
       "OrderDetail": {
         "type": "object", "required": ["accountId", "id", "vehicleId", "plate", "status", "createdAt", "energyWh"], "additionalProperties": false,
-        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" }, "agreement": { "$ref": "#/components/schemas/ChargingOrderAgreement" }, "withdrawal": { "$ref": "#/components/schemas/ChargingWithdrawal" }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" }, "initialInvoiceAvailable": { "const": true, "description": "The personal subscription order can be checked for its first invoice in the customer web portal." } },
+        "properties": { "accountId": { "$ref": "#/components/schemas/Id" }, "id": { "$ref": "#/components/schemas/Id" }, "vehicleId": { "$ref": "#/components/schemas/NullableId" }, "plate": { "$ref": "#/components/schemas/NullableLabel" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "createdAt": { "$ref": "#/components/schemas/Date" }, "energyWh": { "type": "null" }, "agreement": { "$ref": "#/components/schemas/ChargingOrderAgreement" }, "withdrawal": { "$ref": "#/components/schemas/ChargingWithdrawal" }, "paymentHeldForElectricity": { "const": true }, "checkoutFailure": { "$ref": "#/components/schemas/CheckoutFailure" }, "withdrawalDeadline": { "type": "string", "format": "date" }, "initialInvoiceAvailable": { "const": true, "description": "The personal subscription order can be checked for its first invoice in the customer web portal." } },
         "dependentSchemas": {
-          "checkoutFailure": { "properties": { "status": { "const": "pending" } } },
+          "paymentHeldForElectricity": { "properties": { "status": { "const": "pending" } } }, "checkoutFailure": { "properties": { "status": { "const": "pending" } } },
           "initialInvoiceAvailable": { "properties": { "status": { "enum": ["paid", "refunded"] } } }
         }
       },
@@ -362,9 +362,11 @@
           "decidedAt": { "$ref": "#/components/schemas/Date" },
           "closedAt": { "$ref": "#/components/schemas/Date" },
           "cancellationConfirmedAt": { "$ref": "#/components/schemas/Date" },
+          "noRefund": { "const": true },
           "refundedAmountMinor": { "type": "string", "pattern": "^[1-9][0-9]*$" }
         },
         "dependentSchemas": {
+          "noRefund": { "required": ["closedAt","decidedAt"], "not": { "required": ["refundedAmountMinor"] }, "properties": { "status": { "const": "closed" } } },
           "refundedAmountMinor": { "required": ["closedAt"], "properties": { "status": { "const": "closed" } } }
         }
       },
@@ -391,6 +393,7 @@
           "issuerOrganizationNumber": { "const": "556855-4884" }
         },
         "oneOf": [
+          { "properties": { "path": { "const": "/terms/privat-2026-12-11-v6.pdf" }, "sha256": { "const": "36081b67a859e95a848806ec276a6d15111da32e103278b8b46ca0c02981106d" } } },
           { "properties": { "path": { "const": "/terms/privat-2026-11-13-v5.pdf" }, "sha256": { "const": "1e0bc599341136f264ce5accd590253e48309e6f1365807f4111f5f0b4fa8f39" } } },
           { "properties": { "path": { "const": "/terms/sandbox-private-2026-11-13-v5.pdf" }, "sha256": { "const": "53b07e7a2a4c0e62455149bebd3b6755210da62f59faf5fc8d46810aa087e6df" } } }
         ]
@@ -405,6 +408,9 @@
           "accounts": { "type": "array", "items": { "$ref": "#/components/schemas/Account" } },
           "accountId": { "$ref": "#/components/schemas/Id" },
           "vehicles": { "type": "array", "items": { "$ref": "#/components/schemas/Vehicle" } },
+          "vehicleCursor": { "$ref": "#/components/schemas/Cursor" },
+          "subscriptionCursor": { "$ref": "#/components/schemas/Cursor" },
+          "activeCursor": { "$ref": "#/components/schemas/Cursor" },
           "vehiclesHasMore": { "type": "boolean", "description": "The authorized vehicle collection continues beyond the overview preview." },
           "subscriptions": { "type": "array", "items": { "$ref": "#/components/schemas/Subscription" } },
           "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Session" } },
@@ -491,7 +497,17 @@
           "month": { "$ref": "#/components/schemas/FleetMonth" },
           "issuer": { "const": "Trafexa Nordic AB" },
           "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 100 },
-          "status": { "enum": ["open", "paid", "uncollectible"] }
+          "status": { "enum": ["open", "paid", "uncollectible"] },
+          "servicePeriod": {
+            "description": "Paid subscription line only. SEK minor units before allocated discounts, independent of the settlement month.",
+            "type": "object", "required": ["startsAt", "endsAt", "amountMinor", "discountMinor"], "additionalProperties": false,
+            "properties": {
+              "startsAt": { "type": "string", "format": "date-time" },
+              "endsAt": { "type": "string", "format": "date-time" },
+              "amountMinor": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+              "discountMinor": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" }
+            }
+          }
         }
       },
       "ChargingInvoices": {
@@ -523,6 +539,8 @@
                 "type": "object", "required": ["status", "amountExcludingVatMinor", "amountIncludingVatMinor"], "additionalProperties": false,
                 "properties": {
                   "status": { "const": "calculated" },
+                  "area": { "enum": ["SE1", "SE2", "SE3", "SE4"] },
+                  "referenceMicroSekPerKwh": { "type": "string", "pattern": "^(?:0|-?[1-9][0-9]*)$" },
                   "amountExcludingVatMinor": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" },
                   "amountIncludingVatMinor": { "$ref": "#/components/schemas/NonnegativeDecimalInteger" }
                 }

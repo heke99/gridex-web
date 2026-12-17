@@ -1848,11 +1848,11 @@ test('native subscriptions label requested and confirmed cancellation dates sepa
       readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,
     })); });
     const text = view.root.findAllByType('Text').map(node => React.Children.toArray(node.props.children).join('')).join(' ');
-    assert.match(text, /Uppsägningen är mottagen.*Begäran registrerad 2026-12-11 00:15.*Begärt slutdatum 2027-02-01/);
-    assert.match(text, /Uppsägningen är bekräftad.*Bekräftat slutdatum 2027-02-02/);
+    assert.match(text, /Uppsägningen är mottagen.*Begäran registrerad 2026-12-11 00:15.*Begärt slutdatum 2027-02-01 00:00/);
+    assert.match(text, /Uppsägningen är bekräftad.*Bekräftat slutdatum 2027-02-02 01:00/);
     assert.doesNotMatch(text, /till 2027-01-21/);
     assert.match(text, /Uppsägningen stäms av.*Begäran registrerad 2026-12-12/);
-    assert.match(text, /Aktivt · till 2027-01-23/);
+    assert.match(text, /Aktivt · betalperiod till 2027-01-23/);
     assert.equal(text.match(/Bekräftat slutdatum/g)?.length, 1);
   } finally {
     if (view) await act(async () => view.unmount());
@@ -1893,3 +1893,67 @@ test('native withdrawal shows recorded progress and a closed refund only in the 
     if (view) await act(async () => view.unmount());
   }
 });
+
+test('repeated Swedish autumn hour and identical session minutes open distinct sessions', async () => {
+  const opened = []
+  const items = ['00:05','01:05','01:05'].map((hour,i)=>({
+    id:activeChargeId(i),plate:'TEST123',vehicleId:activeChargeVehicle,status:'charging',createdAt:'2026-10-25T'+hour+':00Z',
+  }))
+  const read = async () => ({data:{...activeChargeOverview,activeSessions:{items,hasMore:false},sessions:[]}})
+  let view
+  await act(async () => { view = Renderer.create(React.createElement(ChargingPanel, {
+    theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+    readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,openSession:id=>opened.push(id),
+  })) })
+  try {
+    const buttons=view.root.findAllByType('Pressable').filter(b=>b.findAllByType('Text').some(t=>String(t.props.children).includes('TEST123')))
+    const labels=buttons.map(b=>b.findByType('Text').children.join(''))
+    assert.equal(new Set(labels).size,3)
+    assert.match(labels[0],/02:05 GMT\+2/)
+    assert.match(labels[1],/02:05 GMT\+1/)
+    for(const button of buttons)await act(async()=>button.props.onPress())
+    assert.deepEqual(opened,items.map(i=>i.id))
+  }finally{await act(async()=>view.unmount())}
+})
+
+test('plan and order panels stay separate during refresh, history paging and account switch',async t=>{
+  const before=process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT
+  process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT='true'
+  t.after(()=>{if(before===undefined)delete process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT;else process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT=before})
+  const warnings=[]
+  const report=console.error
+  t.mock.method(console,'error',(...args)=>{warnings.push(args.join(' '));report(...args)})
+  const accounts=[...activeChargeOverview.accounts,{id:otherChargingOrderAccount,name:'Annat konto',kind:'personal'}]
+  const read=async({account=activeChargeAccount})=>({data:{...activeChargeOverview,accounts,accountId:account,
+    vehicles:account===activeChargeAccount?activeChargeOverview.vehicles:[{id:activeChargeId(9),plate:'NYBIL',verified:true}],
+    activeSessions:{items:[{id:activeChargeId(10),status:'charging',createdAt:activeChargeDate,plate:null}],hasMore:false},page:{hasMore:true,nextCursor:'next_page'}}})
+  let view
+  const tap=label=>act(async()=>view.root.findAllByType('Pressable').find(b=>b.findAllByType('Text').some(t=>t.children.join('')===label)).props.onPress())
+  const text=()=>JSON.stringify(view.toJSON())
+  try{
+    await act(async()=>{view=Renderer.create(React.createElement(ChargingPanel,{
+      theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+      readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,planEnergy:noFleetRead,
+    }))})
+    await tap('HIST123')
+    assert.match(text(),/Hämta schema/)
+    await tap('Visa äldre laddningar')
+    await tap('Uppdatera laddning')
+    await tap('Annat konto')
+    assert.doesNotMatch(text(),/HIST123|Hämta schema/)
+    await tap('NYBIL')
+    assert.match(text(),/Hämta schema/)
+    assert.doesNotMatch(warnings.join(' '),/same key|unique ["']?key/i)
+  }finally{if(view)await act(async()=>view.unmount())}
+})
+
+test('zero reimbursement retains home energy, area and monthly reference independently of the credit',async()=>{
+  const {homeSurchargeBasis,parseChargingHomeSettlements}=await import('../packages/mobile-foundation/src/chargingOverview.ts')
+  const accountId=crypto.randomUUID(),subscriptionId=crypto.randomUUID()
+  const surcharge={status:'calculated',amountExcludingVatMinor:'7500',amountIncludingVatMinor:'9375',area:'SE3',referenceMicroSekPerKwh:'1600000'}
+  const read=patch=>parseChargingHomeSettlements({accountId,subscriptionId,nextCursor:null,items:[{month:'2026-10',currency:'SEK',
+    reimbursement:{status:'calculated',amountIncludingVatMinor:'0',energyWh:'300000'},surcharge:{...surcharge,...patch}}]},accountId,subscriptionId).items[0]
+  assert.equal(read({}).reimbursement.energyWh,'300000')
+  assert.match(homeSurchargeBasis(read({}).surcharge),/SE3.*1,6 kr.*1,35 kr.*25 %/)
+  for(const patch of [{area:'SE5'},{area:undefined},{referenceMicroSekPerKwh:'NaN'},{status:'pending'}])assert.throws(()=>read(patch))
+})

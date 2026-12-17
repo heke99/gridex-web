@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileTheme } from '../../../packages/mobile-foundation/src/brand';
-import { chargingInvoiceStatusLabels, type ChargingInvoices } from '../../../packages/mobile-foundation/src/chargingInvoices';
+import { chargingServicePeriodLabel, chargingInvoiceStatusLabels, type ChargingInvoices } from '../../../packages/mobile-foundation/src/chargingInvoices';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerInvoiceStatusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
 import type { CustomerRow } from './customerData';
@@ -82,7 +82,7 @@ export function CustomerInvoiceList({ electricity, electricityHasMore, busy, the
   };
 
   return <View style={{gap:12}}>
-    {(electricity || rows.length > 0) && <CustomerList resource="invoices" rows={rows} theme={theme}>{row => {
+    {(electricity || rows.length > 0) && <CustomerList partial={Boolean(electricityHasMore || read && (!page || page.nextCursor))} resource="invoices" rows={rows} theme={theme}>{row => {
       const charging = chargingRows.get(row.reference);
       if (charging && chargingAccount) {
         return <View style={{gap:6,paddingVertical:10}}>
@@ -90,6 +90,7 @@ export function CustomerInvoiceList({ electricity, electricityHasMore, busy, the
           <Text style={muted}>Laddfaktura · {charging.issuer}</Text>
           <Text style={muted}>Avräkningsperiod {invoiceMonth.format(new Date(charging.month+'-01T00:00:00Z'))}</Text>
           <Text style={muted}>Status: {chargingInvoiceStatusLabels[charging.status]}</Text>
+          <Text style={muted}>{chargingServicePeriodLabel(charging)}</Text>
           {webOrigin && <Pressable accessibilityRole="link" style={linkStyle}
             accessibilityLabel={`Öppna laddfaktura ${charging.invoiceNumber} på webben`}
             onPress={() => void openWeb(() => chargingInvoiceWebUrl(webOrigin,chargingAccount,charging.subscriptionId,charging.month))}>
@@ -123,6 +124,7 @@ export function CustomerInvoiceList({ electricity, electricityHasMore, busy, the
       onPress={() => void openWeb(() => chargingWebUrl(webOrigin))}>
       <Text style={accent}>Koppla laddkontot på webben</Text>
     </Pressable>}
+    {page?.nextCursor && !page.items.length && <Text style={muted}>Den här sidan saknar verifierade laddfakturor. Du kan söka vidare bland äldre fakturor.</Text>}
     {page?.nextCursor && chargingAccount && <Pressable accessibilityRole="button" style={linkStyle}
       onPress={() => load({account:chargingAccount,cursor:page.nextCursor ?? undefined})}>
       <Text style={accent}>Visa äldre laddfakturor</Text>

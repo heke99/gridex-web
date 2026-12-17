@@ -2,7 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import { chargingOrderLabel, type ChargingOrders } from '../../../packages/mobile-foundation/src/chargingOverview';
-import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
+import { formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import type { ChargingReadError } from './ChargingPanel';
 import { useChargingPage, type ChargingPageRead } from './useChargingPage';
 
@@ -44,7 +44,7 @@ export function ChargingOrdersPanel({ account, theme, read, openOrder }: {
   return <View style={{ gap: 8 }}>
     <Text accessibilityRole="header" style={[text, { fontWeight: '700' }]}>Beställningar</Text>
     {orders.length ? orders.map(order => {
-      const label = [formatCustomerDate(order.createdAt), order.plate, chargingOrderLabel(order.status, order.checkoutFailure)].filter(Boolean).join(' · ');
+      const label = [formatCustomerDateTime(order.createdAt), order.id.slice(0,8), order.plate, chargingOrderLabel(order.status, order.checkoutFailure,order.paymentHeldForElectricity,order.refundStatus)].filter(Boolean).join(' · ');
       return openOrder ? <Pressable key={order.id} accessibilityRole="button" style={action} onPress={() => openOrder(order.id)}>
         <Text style={accent}>{label}</Text>
       </Pressable> : <Text key={order.id} style={text}>{label}</Text>;

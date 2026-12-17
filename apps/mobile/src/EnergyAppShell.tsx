@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { InputAccessoryView, Keyboard, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { InputAccessoryView, Keyboard, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 
@@ -15,7 +15,7 @@ const copy: Record<Tab, { title: string; body: string }> = {
 };
 
 /** Presentation-only shell. Never treats a chosen brand as authorization. */
-export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel, notice, customerLinkSequence, customerLinkTab = 'Mer', chargingEnabled = false }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode; notice?: React.ReactNode; customerLinkSequence?: number; customerLinkTab?: 'Mer' | 'Laddning'; chargingEnabled?: boolean }) {
+export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel, notice, customerLinkSequence, customerLinkTab = 'Mer', chargingEnabled = false, webSupportEnabled = true }: { brand: MobileBrand; customerPanel?: React.ReactNode | ((tab: Tab) => React.ReactNode); contractPanel?: React.ReactNode; pricePanel?: React.ReactNode; notice?: React.ReactNode; customerLinkSequence?: number; customerLinkTab?: 'Mer' | 'Laddning'; chargingEnabled?: boolean; webSupportEnabled?: boolean }) {
   const [navigation, setNavigation] = useState<{ tab: Tab; link?: number }>(() => ({ tab: customerLinkSequence !== undefined ? customerLinkTab : 'Hem', link: customerLinkSequence }));
   const followLink = customerLinkSequence !== undefined && navigation.link !== customerLinkSequence;
   const active = followLink ? customerLinkTab : navigation.tab === 'Laddning' && !chargingEnabled ? 'Hem' : navigation.tab;
@@ -26,6 +26,12 @@ export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   useEffect(() => { if (customerLinkSequence !== undefined) scroll.current?.scrollTo({ y: 0, animated: false }); }, [customerLinkSequence]);
+  const [supportError,setSupportError] = useState(false);
+  const openSupport = async () => {
+    setSupportError(false);
+    try { await Linking.openURL(brand.supportUrl); }
+    catch { setSupportError(true); }
+  };
   const t = brand.theme;
   const insets = useSafeAreaInsets();
   return <View testID="energy-app-shell" style={[styles.root, { backgroundColor: t.canvas, paddingTop: insets.top + 12, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
@@ -41,6 +47,12 @@ export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel
         <Text style={[styles.cardTitle, { color: t.text }]}>Mobilappen tar form</Text>
         <Text style={[styles.body, { color: t.muted }]}>Kundinloggning och anslutning till dina uppgifter är inte aktiverade i denna testversion.</Text>
       </View>}
+      {webSupportEnabled && active === 'Mer' && <View>
+        <Pressable accessibilityRole="link" onPress={openSupport} style={{minHeight:48,justifyContent:'center'}}>
+          <Text style={{color:t.accent,textDecorationLine:'underline'}}>Kundservice på webben</Text>
+        </Pressable>
+        {supportError && <Text selectable accessibilityRole="alert" style={{color:t.text}}>Kopiera länken och öppna i din webbläsare. {brand.supportUrl}</Text>}
+      </View>}
       {active === 'Hem' && <View style={styles.tiles}>
         {(['Elpriser', 'Förbrukning', 'Avtal'] as const).map(tab => <Pressable key={tab} accessibilityRole="button" onPress={() => openTab(tab)} style={[styles.tile, { borderColor: t.muted }]}>
           <Text style={[styles.cardTitle, { color: t.text }]}>{tab}</Text>
@@ -49,8 +61,8 @@ export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel
       </View>}
     </ScrollView>
     <View accessibilityRole="tablist" style={[styles.tabs, { backgroundColor: t.surface }]}>
-      {tabs.filter(tab => tab !== 'Laddning' || chargingEnabled).map(tab => <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: tab === active }} onPress={() => openTab(tab)} style={styles.tab}>
-        <Text style={{ color: tab === active ? t.accent : t.muted, fontSize: 12, fontWeight: tab === active ? '700' : '400' }}>{tab}</Text>
+      {tabs.filter(tab => tab !== 'Laddning' || chargingEnabled).map(tab => <Pressable key={tab} testID={`gridex-tab-${tabs.indexOf(tab)}`} accessibilityRole="tab" accessibilityState={{ selected: tab === active }} onPress={() => openTab(tab)} style={styles.tab}>
+        <Text style={{ color: tab === active ? t.accent : t.muted, fontSize: 12, textDecorationLine: tab === active ? 'underline' : 'none', textAlign:'center', flexShrink:1, fontWeight: tab === active ? '700' : '400' }}>{tab}</Text>
       </Pressable>)}
     </View>
     {Platform.OS === 'ios' && <InputAccessoryView nativeID="gridex-keyboard-tools">
@@ -73,6 +85,6 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 18, fontWeight: '600' },
   tiles: { gap: 12 },
   tile: { borderWidth: 1, borderRadius: 16, padding: 20, gap: 10 },
-  tabs: { flexDirection: 'row', paddingVertical: 8 },
-  tab: { flex: 1, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 8 },
+  tab: { flexGrow: 1, minWidth: 96, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
 });

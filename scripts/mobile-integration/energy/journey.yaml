@@ -3,6 +3,10 @@ appId: se.gridex.energytrial
 - launchApp:
     clearState: true
 - assertVisible: "Isolerat energiprov"
+- scrollUntilVisible:
+    element: "BIL111"
+    direction: DOWN
+    centerElement: true
 - tapOn: "BIL111"
 - scrollUntilVisible:
     element: "Hämta schema"
@@ -36,8 +40,31 @@ appId: se.gridex.energytrial
     centerElement: true
 - tapOn: "Villa · högst 8 kW"
 - scrollUntilVisible:
-    element: "Spara veckoschema"
+    element: "Visa förslag"
     direction: DOWN
+    centerElement: true
+- tapOn: "Visa förslag"
+- scrollUntilVisible:
+    element: "Nästa laddkvart"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Nästa laddkvart"
+- scrollUntilVisible:
+    element: "Kvart 33–36 av 36.*"
+    direction: DOWN
+    centerElement: true
+- scrollUntilVisible:
+    element: "Föregående intervall"
+    direction: UP
+    centerElement: true
+- tapOn: "Föregående intervall"
+- scrollUntilVisible:
+    element: "Kvart 29–32 av 36.*"
+    direction: DOWN
+    centerElement: true
+- scrollUntilVisible:
+    element: "Spara veckoschema"
+    direction: UP
     centerElement: true
 - tapOn: "Spara veckoschema"
 - scrollUntilVisible:
@@ -83,9 +110,55 @@ appId: se.gridex.energytrial
     direction: DOWN
 - tapOn: "Trefas"
 - scrollUntilVisible:
+    element: "Delad med solceller"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Delad med solceller"
+- scrollUntilVisible:
     element: "Prova kvartspris"
     direction: DOWN
 - tapOn: "Prova kvartspris"
 - scrollUntilVisible:
     element: "Kontrollera Användbar kapacitet.*"
     direction: DOWN
+- scrollUntilVisible:
+    element:
+      id: "battery-value-limit3"
+    direction: UP
+    centerElement: true
+- tapOn:
+    id: "battery-value-limit3"
+- inputText: "27"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "Stäng tangentbord"
+      - assertNotVisible: "Stäng tangentbord"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- assertVisible:
+    id: "battery-value-limit3"
+    text: "27"
+- tapOn:
+    id: "gridex-tab-0"
+- assertVisible: "Provflik · Hem"
+- tapOn:
+    id: "gridex-tab-1"
+- assertVisible: "Provflik · Elpriser"
+- tapOn:
+    id: "gridex-tab-2"
+- assertVisible: "Provflik · Förbrukning"
+- tapOn:
+    id: "gridex-tab-3"
+- assertVisible: "Provflik · Avtal"
+- tapOn:
+    id: "gridex-tab-5"
+- assertVisible: "Provflik · Mer"
+- assertNotVisible: "Kundservice på webben"
+- tapOn:
+    id: "gridex-tab-4"
+- assertVisible: "Isolerat energiprov"

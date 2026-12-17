@@ -15,7 +15,7 @@ function siteSelection(raw:unknown){
  if(sites.length)historySources({account:'',vehicle:'',historySources:sites},'','')
  return {sites,siteId:siteId??'',siteUnavailable}
 }
-type State={form:Form;groups:boolean;nextExtra:boolean;version:number;extended:boolean;exception:boolean;deadline:number|null}
+type State={form:Form;groups:boolean;nextExtra:boolean;version:number;extended:boolean;exception:boolean;skipped?:boolean;deadline:number|null}
 // The exported foundation resolves no React package of its own.
 type Hooks={
  useState<T>(initial:T):[T,(next:T|((previous:T)=>T))=>void]
@@ -34,7 +34,10 @@ export function useVehicleChoice(react:Hooks,account:string,cars:Car[],readOnly:
 export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:PlanCall){
  const {useState,useEffect,useRef}=react
  const [form,setForm]=useState(initial)
- const [server,setServer]=useState<State|null>(null)
+ const [dirty,setDirty]=useState(false)
+ const [storedServer,setServer]=useState<State|null>(null)
+ const now=Date.now()
+ const server=storedServer?.deadline&&storedServer.deadline<=now?null:storedServer
  const [conflict,setConflict]=useState(false)
  const [notices,setNotices]=useState<Notices|null>(null)
  const [places,setPlaces]=useState<ReturnType<typeof siteSelection>>(null)
@@ -42,23 +45,37 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const [locations,setLocations]=useState<HistorySource[]>([])
  const [location,setLocation]=useState<HistorySource|undefined>(undefined)
  const [periodReport,setReport]=useState<ReturnType<typeof closedPeriodSummary>>(null)
- const [plan,setPlan]=useState<Preview|null>(null)
+ const [storedPlan,setPlan]=useState<Preview|null>(null)
+ const plan=storedPlan&&Math.min(storedPlan.deadline,storedPlan.validUntil??Infinity)>now?storedPlan:null
  const [message,setMessage]=useState('')
  const [busy,setBusy]=useState(false)
  const [validate,setValidate]=useState(false)
  const pending=useRef<AbortController|null>(null)
  useEffect(()=>()=>pending.current?.abort(),[])
  useEffect(()=>{
-   if(!plan?.validUntil)return ()=>{}
+   const plan=storedPlan
+   if(!plan)return ()=>{}
+   const expires=Math.min(plan.validUntil??Infinity,plan.deadline)
+   if(!Number.isFinite(expires))return ()=>{}
    const timer=setTimeout(()=>{
      setPlan(old=>old===plan?null:old)
-   },Math.max(0,plan.validUntil-Date.now()))
+   },Math.max(0,expires-Date.now()))
    return ()=>clearTimeout(timer)
- },[plan])
+ },[storedPlan])
+ useEffect(()=>{
+   const server=storedServer
+   if(!server?.deadline)return ()=>{}
+   const timer=setTimeout(()=>{
+     setServer(old=>old===server?null:old)
+     setMessage('Avresetiden har passerat. Hämta schemat igen.')
+   },Math.max(0,server.deadline-Date.now()))
+   return ()=>clearTimeout(timer)
+ },[storedServer])
  const change=(patch:Partial<Form>)=>{
    if(pending.current)return
    setPlan(null)
    setMessage('')
+   setDirty(true)
    setForm(old=>({...old,...patch}))
  }
  const toggle=(day:number)=>change({days:form.days.includes(day)?form.days.filter(d=>d!==day):[...form.days,day]})
@@ -93,7 +110,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  }
  async function run(action:Action,toggleNotice?:Kind){
    if(pending.current)return
-   if(action==='keep'){setConflict(false);return}
+   if(action==='keep'){setConflict(false);setMessage('Dina värden finns kvar. Kontrollera dem innan du sparar.');return}
    const updating=action==='notices'
    if(updating&&(!notices||!toggleNotice||!clean||conflict))return
    const editing=['move','skip','restore'].includes(action)
@@ -101,9 +118,11 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
    if(writing&&(!server||conflict||editing&&!clean))return
    const controller=new AbortController()
    pending.current=controller
-   setNotices(null);setReport(null);setLocations([]);setLocation(undefined);setBusy(true);setMessage('');setPlan(null)
+   if(action!=='preview'){
+     setNotices(null);setReport(null);setLocations([]);setLocation(undefined)
+   }
+   setBusy(true);setMessage('');setPlan(null)
    setValidate(action==='preview'||action==='save'||action==='move')
-   const read=async(input:object,preview=false)=>decode(await call({account,vehicle,apiVersion:2,...input},controller.signal),account,vehicle,preview)
    try{
      if(action==='move'&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.once))throw Error('input')
      if(places&&(action==='save'||action==='preview')&&(!selectedPlace||Number(form.kw.replace(',','.'))>selectedPlace.maxKw))throw Error('site')
@@ -112,7 +131,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
      const input={action:editing?'exception':grouped&&action==='save'?'rules':action,
        ...(grouped?groupOptions(form):{}),
        ...(grouped&&selectedPlace?{siteId:selectedPlace.id,siteRevision:selectedPlace.revision}:{}),
-       ...(editing?{change:action==='restore'?null:action==='skip'?{skip:true}:{departure:form.once}}:{}),
+       ...(editing?{expectedDeadline:server?.deadline??undefined,change:action==='restore'?null:action==='skip'?{skip:true}:{departure:form.once}}:{}),
        ...(action==='preview'||action==='save'?body(form,action==='preview'):{}),
        ...(writing||updating?{version:server?.version}:{}),
        ...(updating&&toggleNotice&&notices?{revision:notices.revision,choices:{...notices.choices,[toggleNotice]:!notices.choices[toggleNotice]}}:{})}
@@ -150,6 +169,7 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
        setPlaces(selection);selectSite(selection?.siteId??'')
        setServer({...result,groups:result.groups||action==='clear'&&!!server?.groups,extended:result.extended||!!server?.extended})
        setConflict(false)
+       setDirty(false)
        setForm({...result.form,soc:action==='save'?form.soc:''})
        setMessage(action==='save'?'Veckoschemat sparades. Tidigare undantag upphör.':
          editing?'Undantaget uppdaterades. Veckoschemat ligger kvar.':
@@ -157,15 +177,25 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
      }
    }catch(e){
      if(controller.signal.aborted)return
-     if(e instanceof Error&&e.message==='version'){
+     if(action==='load')setServer(null)
+     const changedSite=e instanceof Error&&e.message==='siteChanged'
+     if(changedSite||e instanceof Error&&e.message==='version'){
        setConflict(true);setServer(null)
-       setMessage('Schemat ändrades. Dina värden finns kvar. Hämta på nytt.')
+       if(changedSite)selectSite('')
+       setMessage(changedSite?'Laddplatsen har ändrats. Hämta schemat igen och kontrollera högsta tillåtna effekt.':
+         'Schemat ändrades. Dina värden finns kvar. Hämta på nytt.')
        try{
-         const latest=await read({action:'load'})
+         const latestRaw=await call({account,vehicle,apiVersion:2,action:'load'},controller.signal)
+         const latest=decode(latestRaw,account,vehicle,false)
          if(!controller.signal.aborted&&latest.form){
-           if(places){setMessage('Konflikt. Hämta schemat igen och kontrollera platsen.');return}
+           const newPlaces=siteSelection(latestRaw)
+           if(places||newPlaces){
+             setPlaces(newPlaces)
+             if(!newPlaces?.sites.some(s=>s.id===siteId&&s.revision===selectedPlace?.revision))selectSite('')
+           }
            setServer(latest)
-           setMessage('Konflikt. Hämta serverns schema eller behåll dina värden för fortsatt redigering.')
+           setMessage(changedSite?'Laddplatsen har ändrats. Behåll dina värden eller hämta schemat igen. Välj plats och kontrollera högsta tillåtna effekt.':
+             'Konflikt. Hämta serverns schema eller behåll dina värden för fortsatt redigering.')
          }
        }catch{/* Keep writes locked until a successful read. */}
      }else setMessage(e instanceof Error&&e.message==='site'?'Välj plats och kontrollera högsta tillåtna effekt.':
@@ -182,18 +212,18 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
    actions.push(['save',server.exception?'Spara och ta bort undantag':'Spara veckoschema'])
    if(stored)actions.push(['clear','Rensa schema'])
    if(clean&&server.extended){
-     actions.push(['move','Spara tiden i Bara nästa gång'],['skip','Hoppa över nästa avresa'])
+     if(!server.skipped)actions.push(['move','Spara tiden i Bara nästa gång'],['skip','Hoppa över nästa avresa'])
      if(server.exception)actions.push(['restore','Återställ veckotid'])
    }
  }
  const comparison=conflict&&server?(stored?'Serverns version '+server.version+' · '+server.form.days.join(', ')+' · '+server.form.departure+' · '+server.form.amount+' '+server.form.unit+' · '+server.form.kw+' kW · '+server.form.kind+' '+server.form.ore+
     (server.form.extraDays?' · andra gruppen '+server.form.extraDays.join(', ')+' '+server.form.extraDeparture+' '+server.form.extraAmount+' '+server.form.unit:'')+
     (server.form.priority?' · prioritet '+server.form.priority+(server.form.minSoc?' · lägsta nivå '+server.form.minSoc+' %':''):''):'Serverns schema är rensat.'):''
- const status=server?.deadline?'Nästa avresa '+local(server.deadline)+(server.nextExtra?' · andra daggruppen':'')+(server.exception?' · engångsändring':''):''
+ const status=server?.deadline?'Nästa avresa '+local(server.deadline)+(server.nextExtra?' · andra daggruppen':'')+(server.skipped?' · En avresa är överhoppad. Återställ veckotiden innan du ändrar en annan avresa.':server.exception?' · engångsändring':''):''
  const event=notices?.event
  const noticeMessage=event&&kinds.includes(event.kind)&&notices.choices[event.kind]&&Number.isSafeInteger(event.at)&&event.at>=0&&event.at<=Date.now()
    ?'Lokal testavisering · '+noticeLabels[event.kind]+' · '+local(event.at):''
- const preferences=notices&&clean&&!conflict?kinds.map(k=>({label:noticeLabels[k],active:notices.choices[k],toggle:()=>void run('notices',k)})):[]
+ const preferences=notices&&clean&&!conflict?kinds.filter(k=>k!=='ready'||form.unit==='%').map(k=>({label:noticeLabels[k],active:notices.choices[k],toggle:()=>void run('notices',k)})):[]
  const groups=server?.groups&&!conflict
  const extraDays=form.extraDays
  const addGroup=()=>change({extraDays:[1,2,3,4,5,6,7].filter(d=>!form.days.includes(d)),
@@ -202,8 +232,8 @@ export function useEnergyPlan(react:Hooks,account:string,vehicle:string,call:Pla
  const toggleExtra=(day:number)=>change({extraDays:extraDays?.includes(day)?extraDays.filter(d=>d!==day):[...extraDays??[],day]})
  const groupError=extraDays&&(!extraDays.length||extraDays.some(d=>form.days.includes(d)))?'Välj minst en dag i andra gruppen. En dag får bara finnas i en grupp.':''
  const planningSites=places?.sites.map(s=>({id:s.id,label:s.label+' · högst '+s.maxKw+' kW',selected:siteId===s.id,
-   choose:()=>{if(!pending.current){selectSite(s.id);setPlan(null);setMessage('')}}}))
- return {planningSites,unavailableSite:places?.siteUnavailable,locations,location,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
+   choose:()=>{if(!pending.current){setDirty(true);selectSite(s.id);setPlan(null);setMessage('')}}}))
+ return {dirty,planningSites,unavailableSite:places?.siteUnavailable,locations,location,historyPage,groups,addGroup,removeGroup,toggleExtra,groupError,preferences,noticeMessage,periodReport,form,change,toggle,run,busy,plan,message:[message,comparison,status].filter(Boolean).join(' '),actions,validate}
 }
 
 export const batteryFields=[
@@ -392,6 +422,7 @@ const familyCode=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 export function useFamilySharing(react:Hooks,call:PlanCall,owner?:{account:string;vehicle:string}){
  const [code,setCode]=react.useState('')
  const [shares,setShares]=react.useState<FamilyShare[]>([])
+ const [next,setNext]=react.useState('')
  const [busy,setBusy]=react.useState(false)
  const [status,setStatus]=react.useState('')
  const pending=react.useRef<AbortController|null>(null)
@@ -399,23 +430,31 @@ export function useFamilySharing(react:Hooks,call:PlanCall,owner?:{account:strin
  react.useEffect(()=>{
    if(!shares.length)return ()=>{}
    const expires=Math.min(...shares.map(s=>s.validUntil??s.until))
-   const timer=setTimeout(()=>{setShares([]);setStatus('Uppdatera för att se aktuell delning.')},Math.max(0,expires-Date.now()))
+   const timer=setTimeout(()=>{setShares([]);setNext('');setStatus('Uppdatera för att se aktuell delning.')},Math.max(0,expires-Date.now()))
    return ()=>clearTimeout(timer)
  },[shares])
+ const [expiresAt,setExpiresAt]=react.useState(0)
+ react.useEffect(()=>{
+   if(!code||!expiresAt||owner)return ()=>{}
+   const timer=setTimeout(()=>{setCode('');setStatus('Koden har gått ut. Skapa en ny mottagarkod.')},Math.max(0,expiresAt-Date.now()))
+   return ()=>clearTimeout(timer)
+ },[code,expiresAt,owner])
  const run=async(action:FamilyAction,id?:string)=>{
    if(pending.current)return
    const c=new AbortController()
    pending.current=c
-   setBusy(true);setShares([]);setStatus('')
+   const requestedAt=Date.now()
+   if(action==='familyRequest')setCode('')
+   setBusy(true);setShares([]);setNext('');setStatus('')
    try{
      if(id!==undefined&&!familyCode.test(id))throw Error()
-     const r=await call({apiVersion:2,action,...owner,...(id?{id}:{})},c.signal) as {
-       account?:string;vehicle?:string;id?:string;revoked?:boolean;shares?:FamilyShare[]}
+     const r=await call({apiVersion:2,action,...owner,...(id?action==='familyRead'?{after:id}:{id}:{})},c.signal) as {
+       account?:string;vehicle?:string;id?:string;revoked?:boolean;shares?:FamilyShare[];next?:string}
      if(c.signal.aborted)return
      if(r.account!==owner?.account||r.vehicle!==owner?.vehicle)throw Error()
      if(action==='familyRequest'){
        if(!r.id||!familyCode.test(r.id))throw Error()
-       setCode(r.id);setStatus('Ge koden till bilägaren inom 15 minuter. Tidigare oanvänd kod har upphört.')
+       setExpiresAt(requestedAt+900000);setCode(r.id);setStatus('Ge koden till bilägaren inom 15 minuter. Tidigare oanvänd kod har upphört.')
      }else if(action==='familyLeave'){
        if(!r.revoked||r.id!==id)throw Error()
        setCode('');setStatus('Delningen har avslutats.')
@@ -428,9 +467,13 @@ export function useFamilySharing(react:Hooks,call:PlanCall,owner?:{account:strin
          s.validUntil<=now||s.validUntil>Math.min(s.deadline,s.until,now+900000)))))throw Error()
        if(action==='familyGrant'&&!r.shares.some(s=>s.id===id))throw Error()
        if(action==='familyRevoke'&&r.shares.some(s=>s.id===id))throw Error()
+       if(r.next!==undefined){
+         if(action!=='familyRead'||!familyCode.test(r.next)||r.next===id)throw Error()
+         setNext(r.next)
+       }
        setShares(r.shares);setCode('')
        setStatus(action==='familyRevoke'?'Delningen har avslutats.':action==='familyGrant'?'Delning aktiverad.':
-         r.shares.length?'':'Ingen aktiv delning.')
+         r.shares.length?'':r.next?'Fler delningar finns att kontrollera.':'Ingen aktiv delning.')
      }
    }catch{
      if(!c.signal.aborted)setStatus('Kunde inte bekräfta delningen. Kontrollera koden och uppdatera.')
@@ -441,6 +484,7 @@ export function useFamilySharing(react:Hooks,call:PlanCall,owner?:{account:strin
  }
  const actions:[string,()=>Promise<void>][]=[
    [owner?'Visa delningar':'Hämta delade avresor',()=>run(owner?'familyList':'familyRead')]]
+ if(!owner&&next)actions.push(['Visa nästa sida med delningar',()=>run('familyRead',next)])
  if(!owner)actions.push(['Skapa mottagarkod',()=>run('familyRequest')])
  else if(familyCode.test(code))actions.push(['Dela avresetid i 24 timmar',()=>run('familyGrant',code)])
  const rows=shares.map(s=>({id:s.id,label:'Delning '+s.id.slice(0,8)+' · till '+local(s.until)+

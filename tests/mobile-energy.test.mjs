@@ -176,7 +176,8 @@ test('T16 family view limits the recipient to departures and clears stale or rev
    seen.push(input)
    if(input.action==='familyRequest')return {id}
    if(input.action==='familyLeave')return {id,revoked:true}
-   return {shares:[{id,until:Date.now()+3600000,deadline:Date.now()+300000,validUntil:invalid?1:Date.now()+60000}]}
+   if(input.after===id)return {shares:[]}
+   return {next:id,shares:[{id,until:Date.now()+3600000,deadline:Date.now()+300000,validUntil:invalid?1:Date.now()+60000}]}
  }
  const tap=label=>act(async()=>view.root.findAllByType('Pressable').find(x=>x.findByType('Text').children.join('')===label).props.onPress())
  const text=()=>JSON.stringify(view.toJSON())
@@ -185,6 +186,10 @@ test('T16 family view limits the recipient to departures and clears stale or rev
  assert.match(text(),new RegExp(id))
  await tap('Hämta delade avresor')
  assert.match(text(),/Nästa avresa/)
+ await tap('Visa nästa sida med delningar')
+ assert.deepEqual(seen.at(-1),{action:'familyRead',apiVersion:2,after:id})
+ assert.doesNotMatch(text(),/Visa nästa sida med delningar/)
+ assert.match(text(),/Ingen aktiv delning/)
  invalid=true
  await tap('Hämta delade avresor')
  assert.doesNotMatch(text(),/Nästa avresa/)
@@ -202,9 +207,10 @@ test('T01 T09 T12 two eligible outlets require an explicit choice and a version-
  const villa={id:crypto.randomUUID(),label:'Villa',maxKw:8,revision:'a'.repeat(64)}
  const cabin={id:crypto.randomUUID(),label:'Stuga',maxKw:4,revision:'b'.repeat(64)}
  const calls=[]
- let view,wrong=false
+ let view,wrong=false,staleSite=false
  const call=async input=>{
    calls.push(input)
+   if(staleSite&&input.action==='rules')return {account:'p',vehicle:'v',siteConflict:true}
    const save=input.action==='rules'
    return {account:'p',vehicle:'v',sites:save?[villa,cabin]:[cabin,villa],siteUnavailable:false,
      siteId:save?(wrong?cabin.id:villa.id):null,version:save?2:1,rule,extra:null,priority:2,exception:null}
@@ -223,6 +229,15 @@ test('T01 T09 T12 two eligible outlets require an explicit choice and a version-
  assert.equal(calls.at(-1).siteRevision,villa.revision)
  assert.doesNotMatch(text(),/Veckoschemat sparades/)
  wrong=false
+ staleSite=true
+ await tap('Spara veckoschema')
+ assert.match(text(),/Laddplatsen har ändrats/)
+ assert.equal(calls.at(-1).action,'load')
+ await tap('Behåll mina värden')
+ await tap('Spara veckoschema')
+ assert.match(text(),/Välj plats/)
+ staleSite=false
+ await tap('Villa · högst 8 kW')
  await tap('Spara veckoschema')
  assert.match(text(),/Veckoschemat sparades/)
  await act(async()=>view.unmount())
@@ -264,4 +279,45 @@ test('T03 T16 the owner grants and revokes only for the selected vehicle and ign
  await act(async()=>finish({account:'p',vehicle:'one',shares}))
  assert.doesNotMatch(text(),/Avsluta delning|Delningen har avslutats/)
  await act(async()=>view.unmount())
+})
+
+test('preview retains notification choices, failed reload clears current departure and vehicle changes isolate drafts',async()=>{
+ const deadline=Date.now()+3600000
+ const risk='Risk att missa målet'
+ let view,offline=false,revision=1,choices={risk:true,interruption:false,ready:false}
+ const call=async input=>{
+   const {account,vehicle,action}=input
+   if(offline)throw Error('offline')
+   if(action==='preview')return {account,vehicle,deadline,earliest:null,shared:true,existingOverload:false,execution:'not_dispatched',
+     ready:deadline,required:4.5,delivered:4.5,projected:null,cost:5.04,complete:true,missing:0,
+     slots:[1,2,1.5].map((kwh,i)=>({from:deadline+(i-3)*900000,to:deadline+(i-2)*900000,kwh,ore:112,cost:kwh*1.12}))}
+   if(action==='notices'){
+     assert.equal(input.revision,revision)
+     revision++
+     choices=input.choices
+   }
+   return {account,vehicle,rule,deadline,exception:null,version:1,notices:{revision,choices}}
+ }
+ const button=label=>view.root.findAllByType('Pressable').find(b=>b.findAllByType('Text').some(t=>t.children.join('')===label))
+ const tap=label=>act(async()=>button(label).props.onPress())
+ const text=()=>JSON.stringify(view.toJSON())
+ await act(async()=>{view=Renderer.create(React.createElement(EnergyEditor,{theme:gridexBrand.theme,account:'demo',call,cars:[{id:'one',plate:'ABC111'},{id:'two',plate:'ABC222'}]}))})
+ try{
+   await tap('ABC111');await tap('Hämta schema')
+   for(let i=0;i<2;i++){
+     await tap('Visa förslag')
+     assert.equal(button(risk).props.accessibilityState.selected,true)
+     assert.match(text(),/delad effekt kan variera/)
+     assert.doesNotMatch(text(),/konstant effekt/)
+     for(const power of [4,8,6])assert.ok(text().includes('Medeleffekt '+power+' kW'))
+   }
+   await tap(risk)
+   assert.equal(button(risk).props.accessibilityState.selected,false)
+   assert.match(text(),/Nästa avresa/)
+   offline=true
+   await tap('Hämta schema')
+   assert.doesNotMatch(text(),/Nästa avresa|Spara veckoschema|Risk att missa målet/)
+   await tap('ABC222')
+   assert.doesNotMatch(text(),/Nästa avresa|Lokala testaviseringar|Medeleffekt/)
+ }finally{await act(async()=>view.unmount())}
 })

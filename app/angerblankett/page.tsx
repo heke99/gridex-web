@@ -24,7 +24,7 @@ export default function AngerblankettPage() {
 
       <section className="rounded-3xl border border-white/10 bg-gray-950 p-6 text-sm leading-7 text-gray-300">
         <h2 className="text-xl font-semibold text-white">Skicka till</h2>
-        <p className="mt-4">Gridex AB, org.nr 559416-7149</p>
+        <p className="mt-4">Gridex El AB, org.nr 559416-7149</p>
         <p>E-post: <a href="mailto:support@gridex.se" className="text-cyan-300 underline underline-offset-4">support@gridex.se</a></p>
       </section>
 

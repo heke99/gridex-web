@@ -24,7 +24,7 @@ export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme
   {(row.autoRenew==='yes'||row.autoRenew==='no') && <Text style={{color:t.muted}}>Automatisk förlängning: {row.autoRenew==='yes'?'Ja':'Nej'}</Text>}
  </View>;
 }
-export function CustomerList({resource,rows,theme:t,children}:{resource:Resource;rows:CustomerRow[];theme:MobileTheme;children:(row:CustomerRow)=>React.ReactNode}){
+export function CustomerList({resource,rows,theme:t,children,partial=false}:{partial?:boolean;resource:Resource;rows:CustomerRow[];theme:MobileTheme;children:(row:CustomerRow)=>React.ReactNode}){
  const [query,setQuery]=useState(''),[status,setStatus]=useState('all');
  const summary = loadedSummary(resource, rows);
  const orderByInvoicePeriod = resource === 'invoices' && rows.some(row => row.invoiceSource === 'charging');
@@ -35,6 +35,7 @@ export function CustomerList({resource,rows,theme:t,children}:{resource:Resource
    statuses.set(label,(statuses.get(label) ?? 0)+1);
   }
  } else for (const [label,count] of summary.statuses) statuses.set(label,count);
+ if(resource==='invoices'&&status!=='all'&&!statuses.has(status))statuses.set(status,0);
  const visible = resource === 'invoices' && status !== 'all'
   ? visibleCustomerRows(resource,rows.filter(row => invoiceRowStatus(row) === status),query,'all',orderByInvoicePeriod)
   : visibleCustomerRows(resource,rows,query,status,orderByInvoicePeriod);
@@ -55,11 +56,11 @@ export function CustomerList({resource,rows,theme:t,children}:{resource:Resource
   {[...statuses].map(([label,count])=><Text key={label} style={{color:t.muted}}>{label}: {count}</Text>)}
   {searchLabel&&<>
    <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel={searchLabel} placeholder="Sök i hämtade poster" placeholderTextColor={t.muted} value={query} onChangeText={setQuery} maxLength={160} autoCorrect={false} style={{color:t.text,borderWidth:1,borderColor:t.muted,padding:12,borderRadius:10}}/>
-   <View style={{flexDirection:'row',flexWrap:'wrap',gap:10}}>{['all',...[...statuses.keys()].filter(s=>s!=='Uppgift saknas')].map(value=><Pressable key={value} accessibilityRole="button" accessibilityState={{selected:status===value}} onPress={()=>setStatus(value)} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:status===value?t.accent:t.muted}}>{value==='all'?'Alla statusar':value}</Text></Pressable>)}</View>
+   <View style={{flexDirection:'row',flexWrap:'wrap',gap:10}}>{['all',...[...statuses.keys()].filter(s=>s!=='Uppgift saknas')].map(value=><Pressable key={value} accessibilityRole="button" accessibilityState={{selected:status===value}} onPress={()=>setStatus(value)} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:status===value?t.accent:t.muted}}>{value==='all'?'Alla statusar':statuses.get(value)===0?value+' (0)':value}</Text></Pressable>)}</View>
    {(query||status!=='all')&&<Pressable accessibilityRole="button" onPress={()=>{setQuery('');setStatus('all');}} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:t.accent}}>Rensa sökning och filter</Text></Pressable>}
    <Text accessibilityLiveRegion="polite" style={{color:t.muted}}>Visar {visible.length} av {rows.length} hämtade poster</Text>
   </>}
-  {visible.length===0&&<Text style={{color:t.muted}}>{rows.length?'Inga hämtade poster matchar ditt val.':resource==='invoices'?'Inga fakturor finns att visa.':resource==='support'?'Du har inga ärenden att visa.':'Inga uppgifter finns att visa.'}</Text>}
+  {visible.length===0&&(!partial||rows.length>0)&&<Text style={{color:t.muted}}>{rows.length?'Inga hämtade poster matchar ditt val.':resource==='invoices'?'Inga fakturor finns att visa.':resource==='support'?'Du har inga ärenden att visa.':'Inga uppgifter finns att visa.'}</Text>}
   {visible.map(row=><React.Fragment key={row.reference}>{children(row)}</React.Fragment>)}
  </View>;
 }

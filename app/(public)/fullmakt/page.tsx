@@ -48,7 +48,7 @@ export default function FullmaktPage() {
       <section className="mt-8 rounded-3xl border border-white/10 bg-white/5 p-6 text-sm leading-7 text-gray-300">
         <h2 className="text-lg font-semibold text-white">Godkännande</h2>
         <p className="mt-3">
-          När du markerar fullmakten i teckningsflödet godkänner du att Gridex AB, org.nr 559416-7149, får begära, ta emot och hantera dessa uppgifter från ditt elnätsföretag för att kunna behandla din teckning och starta ditt elavtal.
+          När du markerar fullmakten i teckningsflödet godkänner du att Gridex El AB, org.nr 559416-7149, får begära, ta emot och hantera dessa uppgifter från ditt elnätsföretag för att kunna behandla din teckning och starta ditt elavtal.
         </p>
         <p className="mt-3">
           Läs även <Link href="/integritetspolicy" className="text-cyan-300 underline underline-offset-4">integritetspolicyn</Link>, <Link href="/allmanna-villkor" className="text-cyan-300 underline underline-offset-4">allmänna villkor</Link> och <Link href="/prisvillkor" className="text-cyan-300 underline underline-offset-4">prisvillkor</Link>.
@@ -57,7 +57,7 @@ export default function FullmaktPage() {
 
       <section className="mt-6 rounded-3xl border border-white/10 bg-gray-950 p-6 text-sm leading-7 text-gray-300">
         <h2 className="text-lg font-semibold text-white">Kontakt</h2>
-        <p className="mt-3">Gridex AB, org.nr 559416-7149.</p>
+        <p className="mt-3">Gridex El AB, org.nr 559416-7149.</p>
         <p>
           E-post: <a href="mailto:support@gridex.se" className="text-cyan-300 underline underline-offset-4">support@gridex.se</a>
         </p>

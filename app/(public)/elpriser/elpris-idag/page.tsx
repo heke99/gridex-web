@@ -1,3 +1,4 @@
+import RefreshPrices from './RefreshPrices'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Suspense, type ReactNode } from 'react'
@@ -41,9 +42,9 @@ function formatOre(value: number | null | undefined) {
   }).format(value)} öre/kWh`
 }
 
-const marketTime = new Intl.DateTimeFormat('sv-SE', { timeStyle: 'short', timeZone: 'Europe/Stockholm' })
+const marketTime = new Intl.DateTimeFormat('sv-SE', { hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset', timeZone: 'Europe/Stockholm' })
 
-const priceCardClass = 'rounded-3xl border border-white/10 bg-gray-950 p-6'
+const priceCardClass = 'min-w-0 rounded-3xl border border-white/10 bg-gray-950 p-4 sm:p-6'
 
 function MarketPriceCard({ area, period, selected, children }: {
   area: PriceArea
@@ -71,7 +72,7 @@ async function PreviousMonthPrice({ area, selected, period }: {
     <MarketPriceCard area={area} period="manadspris" selected={selected}>
       <div className="text-sm text-gray-400">{area}</div>
       <div className="mt-2 text-3xl font-bold">{formatOre(average?.avgSpotOre)}</div>
-      <div className="mt-3 text-xs text-gray-500">
+      <div className="mt-3 text-xs text-gray-300">
         {average?.samples ? `${average.samples} datapunkter i snittet` : 'Pris kunde inte hämtas'}
       </div>
       {average && <p className="mt-2 text-xs text-gray-400">{average.periodStart}–{average.periodEnd}</p>}
@@ -98,8 +99,8 @@ async function CurrentMarketPrice({ area, selected }: { area: PriceArea; selecte
       {summary && summary.stats.samples > 0 && summary.stats.averageOrePerKwh === null && (
         <p className="mt-3 text-xs text-gray-400">Prisdata täcker bara delar av dagen.</p>
       )}
-      <div className="mt-3 text-xs text-gray-500">Dagens snitt {formatOre(summary?.stats.averageOrePerKwh)}</div>
-      <div className="mt-1 text-xs text-gray-500">
+      <div className="mt-3 text-xs text-gray-300">Dagens snitt {formatOre(summary?.stats.averageOrePerKwh)}</div>
+      <div className="mt-1 text-xs text-gray-300">
         Lägst/högst {min != null && max != null ? `${formatOre(min * 100)} / ${formatOre(max * 100)}` : '—'}
       </div>
     </MarketPriceCard>
@@ -117,7 +118,8 @@ export default async function ElprisIdagPage({ searchParams }: {
   const requestedArea = (await searchParams)?.area
   const selectedArea = AREAS.find(area => area === requestedArea)
   const areas = selectedArea ? [selectedArea] : AREAS
-  const period = prevYearMonth(new Date())
+  const requestedAt = new Date()
+  const period = prevYearMonth(requestedAt)
 
   const faqItems = [
     {
@@ -138,7 +140,8 @@ export default async function ElprisIdagPage({ searchParams }: {
   ]
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8 px-6 py-16">
+    <div className="mx-auto max-w-6xl space-y-8 [overflow-wrap:anywhere] px-4 sm:px-6 py-16">
+      <RefreshPrices renderedAt={requestedAt.getTime()} />
       <FaqJsonLd items={faqItems} />
       <JsonLd
         data={[
@@ -163,8 +166,8 @@ export default async function ElprisIdagPage({ searchParams }: {
         ]}
       />
 
-      <section className="rounded-3xl border border-white/10 bg-white/5 p-8">
-        <div className="inline-flex rounded-full border border-cyan-500/20 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-300">
+      <section className="rounded-3xl border border-white/10 bg-white/5 p-4 sm:p-8">
+        <div className="inline-flex max-w-full rounded-full border border-cyan-500/20 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-300">
           spotpris • SE1-SE4 • dagspris
         </div>
         <h1 className="mt-4 text-4xl font-bold">
@@ -198,7 +201,7 @@ export default async function ElprisIdagPage({ searchParams }: {
           Dagens pris visas som marknadsinformation. Det är inte samma sak som rörligt månadspris, där föregående månads snittspot ofta används som bas.
         </p>
 
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {areas.map((area) => (
             <Suspense key={area} fallback={<PriceLoading area={area} />}>
               <CurrentMarketPrice area={area} selected={Boolean(selectedArea)} />
@@ -220,7 +223,7 @@ export default async function ElprisIdagPage({ searchParams }: {
           </Link>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {areas.map((area) => (
             <Suspense key={area} fallback={<PriceLoading area={area} />}>
               <PreviousMonthPrice area={area} selected={Boolean(selectedArea)} period={period} />

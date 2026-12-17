@@ -843,7 +843,7 @@ export default function ElectricityCalculator({
               aria-describedby={postalCodeHelpId}
               className="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-white outline-none transition placeholder:text-white/30 focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/30"
             />
-            <p id={postalCodeHelpId} className="text-xs text-white/40">
+            <p id={postalCodeHelpId} className="text-xs text-white/75">
               Används tillsammans med adress och ort för att fastställa rätt elområde.
             </p>
           </div>
@@ -953,7 +953,7 @@ export default function ElectricityCalculator({
                 }}
                 className="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-white outline-none transition placeholder:text-white/30 focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/30"
               />
-              <p className="text-xs leading-5 text-white/40">
+              <p className="text-xs leading-5 text-white/75">
                 Du hittar normalt årsförbrukningen på din senaste el- eller nätfaktura.
               </p>
               {consumptionProfile ? (
@@ -1220,7 +1220,7 @@ export default function ElectricityCalculator({
             )}
           </div>
         ) : (
-          <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-sm text-white/40">
+          <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-sm text-white/75">
             Fyll i adress, förbrukning och valt avtal. Sedan kan du hämta en prisberäkning.
           </div>
         )}
