@@ -562,8 +562,19 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
       process.env.GRIDEX_MOBILE_VERSION_POLICY_ENABLED = 'false';
     });
 
-    const before = calls.length;
+    const pauseStart = calls.length;
     const read = () => invoicesRoute(mobileRequest('/invoices'));
+    const mobileConfig = (await import('../app/api/mobile/config/route.ts')).GET;
+    const consult = async () => (await mobileConfig(mobileRequest('/config'))).json();
+    assert.equal((await consult()).charging,'available');
+    config = {...defaultMobileConfig,chargingPaused:true};
+    const paused = await consult();
+    assert.equal(paused.charging,undefined);
+    assert.equal(paused.chargingModules,undefined);
+    assert.equal((await read()).status,503);
+    assert.equal((await overviewRoute(mobileRequest('/overview'))).status,503);
+    assert.deepEqual(calls.slice(pauseStart),Array(2).fill(authOrigin+'/auth/v1/user'));
+    const before = calls.length;
     for (const [invoices,status,code] of [
       ['disabled',403,'app_feature_disabled'],['maintenance',503,'app_feature_maintenance'],
     ]) {

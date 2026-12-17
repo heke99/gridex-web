@@ -110,6 +110,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
     void a.login(email, password);
   };
   const t = brand.theme;
+  const modules = config?.chargingModules;
   const listResource = a.resource === 'invoiceDetail' ? 'invoices' : a.resource === 'supportDetail' ? 'support' : a.resource;
   const visibleRows = a.resource === 'notifications' && unread ? a.rows?.filter(row => row.status === 'unread' && !row.readAt) : a.rows;
   const feature = charging ? undefined : mobileFeatureForResource(consumption ? 'consumption' : a.resource);
@@ -150,9 +151,9 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       {!charging && a.linkNotice && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.linkNotice}</Text>}
       {paused && <Text accessibilityRole="alert" style={{ color: t.text }}>Funktionen är tillfälligt otillgänglig i appen.</Text>}
       {consumption && !paused && <ConsumptionPanel theme={t} read={a.readConsumption} initialPreference={a.consumptionPreference} onPreferenceChange={a.setConsumptionPreference} />}
-      {charging && a.account && !chargingTarget && process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true' &&
+      {charging && a.account && !chargingTarget && (modules?.family ?? (process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true')) &&
         <FamilySharing key={'family-'+a.account} call={a.planEnergy} theme={t}/>}
-      {charging && a.account && !chargingTarget && process.env.EXPO_PUBLIC_GRIDEX_INDEPENDENT_BATTERY==='true' &&
+      {charging && a.account && !chargingTarget && (modules?.independent ?? (process.env.EXPO_PUBLIC_GRIDEX_INDEPENDENT_BATTERY==='true')) &&
         <IndependentBatteryEditor key={'battery-sites-'+a.account} call={a.planEnergy} theme={t}/>}
       {charging && a.account && (chargingTarget && pendingLink ? (
         chargingLinkExpired || (chargingLinkAccount && chargingLinkAccount !== a.account)
@@ -161,7 +162,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
           : chargingLinkAccount === a.account
             ? <ChargingDetailPanel key={`${a.account}:${chargingLinkSequence}`} target={chargingTarget} theme={t} read={a.readChargingDetail} back={dismissChargingTarget} />
             : <ActivityIndicator accessibilityLabel="Verifierar kundkontot" color={t.accent} />
-      ) : <ChargingPanel planEnergy={a.planEnergy} key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
+      ) : <ChargingPanel modules={modules} planEnergy={a.planEnergy} key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
         readVehicles={a.readChargingVehicles} readFleetCosts={a.readChargingFleetCosts} readFleetVehicleCosts={a.readChargingFleetVehicleCosts}
         readFleetUnassignedCosts={a.readChargingFleetUnassignedCosts}
         readHomeSettlements={a.readChargingHomeSettlements}

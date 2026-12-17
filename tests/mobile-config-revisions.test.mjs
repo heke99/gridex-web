@@ -61,3 +61,30 @@ test('mobile configuration storage keeps previews private and publishes only aga
   assert.equal(Number(result.restored_from), 1)
   assert.deepEqual(result.document, defaultDocument)
 })
+
+test('charging modules require online activation, supported schema and valid unexpired prices',async()=>{
+ const {offlineConfig,parseChargingModules}=await import('../packages/mobile-foundation/src/mobileConfig.ts')
+ const product={name:'Gridex El',terms:'privat-v7',termsText:'Testvillkor',monthlyOre:166000,expiresAt:'2099-01-01T00:00:00Z'}
+ const modules={version:1,planning:true,family:true,product}
+ const active=parseMobileConfig({...defaultMobileConfig,charging:'available',chargingModules:modules})
+ assert.equal(active.chargingModules.family,true)
+ assert.deepEqual(active.chargingModules.product,product)
+ assert.deepEqual(offlineConfig(active),defaultMobileConfig)
+ assert.equal(parseMobileConfig({...defaultMobileConfig,chargingModules:modules}).chargingModules,undefined)
+ assert.equal(parseChargingModules({...modules,version:2},0).planning,false)
+ assert.equal(parseChargingModules({...modules,planning:'true'},0).family,false)
+ assert.equal(parseChargingModules(modules,Date.parse(product.expiresAt)).product,undefined)
+ for(const patch of [{termsText:''},{termsText:'x'.repeat(64001)},{monthlyOre:-1},{monthlyOre:1.5},{name:'<script>'},{terms:'https://example.test'}]){
+   assert.equal(parseChargingModules({...modules,product:{...product,...patch}},0).product,undefined)
+ }
+})
+
+test('published charging pause overrides cached availability without disabling electricity features',()=>{
+ for(const chargingPaused of [true,'invalid']){
+   const paused=parseMobileConfig({...defaultMobileConfig,charging:'available',chargingPaused})
+   assert.equal(paused.chargingPaused,true)
+   assert.equal(paused.charging,undefined)
+   assert.deepEqual(paused.features,defaultMobileConfig.features)
+ }
+ assert.equal(parseMobileConfig({...defaultMobileConfig,chargingPaused:false,charging:'available'}).charging,'available')
+})

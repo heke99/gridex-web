@@ -1957,3 +1957,24 @@ test('zero reimbursement retains home energy, area and monthly reference indepen
   assert.match(homeSurchargeBasis(read({}).surcharge),/SE3.*1,6 kr.*1,35 kr.*25 %/)
   for(const patch of [{area:'SE5'},{area:undefined},{referenceMicroSekPerKwh:'NaN'},{status:'pending'}])assert.throws(()=>read(patch))
 })
+
+test('charging preview opens terms without checkout and disappears on remote withdrawal',async()=>{
+  const read=async()=>({data:activeChargeOverview})
+  const product={name:'Gridex provpris',monthlyOre:166000,terms:'privat-v7',termsText:'Endast testvillkor',expiresAt:'2099-01-01T00:00:00Z'}
+  const panel=offer=>React.createElement(ChargingPanel,{
+    theme:gridexBrand.theme,read,readOrders:noOrderRead,readVehicles:noFleetRead,readFleetCosts:noFleetRead,
+    readFleetVehicleCosts:noFleetRead,readHomeSettlements:noHomeSettlementRead,planEnergy:noFleetRead,
+    modules:{planning:false,family:false,battery:false,independent:false,product:offer},
+  })
+  let view
+  const text=()=>JSON.stringify(view.toJSON())
+  try{
+    await act(async()=>{view=Renderer.create(panel(product))})
+    assert.match(text(),/1660,00/)
+    assert.doesNotMatch(text(),/Endast testvillkor/)
+    await act(async()=>view.root.findAllByType('Pressable').find(b=>b.findAllByType('Text').some(t=>t.children.join('')==='Läs laddvillkoren')).props.onPress())
+    assert.match(text(),/Endast testvillkor/)
+    await act(async()=>view.update(panel(undefined)))
+    assert.doesNotMatch(text(),/Endast testvillkor|1660,00|Gridex provpris/)
+  }finally{await act(async()=>view?.unmount())}
+})

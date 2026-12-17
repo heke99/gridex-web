@@ -11,7 +11,7 @@ production database or customer copy is created.
 In apps/mobile run `npm ci --workspaces=false`, `npm run typecheck` and
 `npm start`. Native dependencies are isolated from the website's React version.
 A native development build is needed to exercise SecureStore on a real device;
-Hermes exports alone are not installable signed apps. OTA updates default to disabled.
+Hermes exports alone are not installable signed apps. Local and simulator builds default to OTA disabled.
 
 The shell uses SafeAreaProvider/insets and iOS keyboard insets. iOS text fields
 share an explicit keyboard-dismiss accessory, including phone-pad and multiline
@@ -120,8 +120,8 @@ have passed with the corresponding release configuration.
 
 ## Compatible OTA updates
 
-OTA is opt-in for a signed native build. Enable it in a qualified build with
-`GRIDEX_OTA_ENABLED=true`, the tenant's `GRIDEX_EAS_PROJECT_ID`, and
+Both internal and store profiles require signed OTA updates. The profiles set
+`GRIDEX_OTA_ENABLED=true`. Supply the tenant’s `GRIDEX_EAS_PROJECT_ID` and
 `GRIDEX_OTA_CERTIFICATE` pointing to the public RSA X.509 PEM certificate.
 `GRIDEX_OTA_KEY_ID` defaults to `main`. When the build also enables push, both
 project IDs must match. `EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL=preview` uses
@@ -328,3 +328,39 @@ adapter verifies accepted/profile_updated for phone and reads back the notificat
 under the same customer identity. Unknown outcomes retain the process-local retry
 key. No login-email change or new signing flow is introduced. The neutral backend
 adapter exposes equivalent optional provider writes without OPS.
+
+## Charging release controls
+
+Keep GRIDEX_MOBILE_CHARGING_ENABLED off until approval. For a test build, require
+GRIDEX_MOBILE_CONFIG_ENABLED=true, the existing service and account-link checks
+and the exact platform/channel/applicationId/version/build allowlist. Before
+adding any build, publish a paused revision in /admin/mobile-config and confirm
+that the app receives no charging module and authenticated reads return 503.
+Use the normal option only for approved builds. It never grants access by itself.
+
+Publishing a pause invalidates the configuration cache and blocks subsequent
+authorized mobile charging requests. The app polls every minute while active
+and checks on resume. A pause does not cancel in-flight requests, stop an
+existing charge, affect the web portal or disable a provider. If remote config
+is disabled, use the master environment flag and redeploy. Verify both the
+config response and a private read after any change.
+
+The optional chargingModules version 1 field follows the existing server gates
+GRIDEX_PLAN_PILOT, GRIDEX_PLAN_EXCEPTIONS, GRIDEX_FAMILY_DEPARTURES,
+GRIDEX_BATTERY_PREVIEW and GRIDEX_INDEPENDENT_BATTERY. Older clients may ignore
+the field. Server authorization remains mandatory. Missing or unknown modules
+hide the related editors in new clients. Charging permissions and price
+previews are never restored from the offline config cache.
+
+GRIDEX_MOBILE_PRODUCT_JSON is optional, public, read-only information. Supply
+only approved content. Use a single JSON object with name, monthlyOre (positive
+integer including VAT), terms (e.g. privat-v7), termsText (plain text) and
+expiresAt (ISO timestamp with timezone). Leave it unset to hide the preview.
+This cannot create an order, change a signed contract, initiate payment or
+dispatch a charger command. The displayed terms are not proof of acceptance.
+
+Before distributing the first native build, test signed preview delivery and
+rollback on installed iOS and Android apps with the actual EAS project and
+trusted public certificate. Verify an incompatible fingerprint is excluded.
+A different native runtime, new permissions or a new trust root require an
+appropriate native release.

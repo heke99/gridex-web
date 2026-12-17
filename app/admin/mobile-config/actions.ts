@@ -29,7 +29,7 @@ function versionField(value: string) {
 async function saveDraft(config: MobileConfig, actor: string, reason: string, restoredFrom: number | null) {
   const { data, error } = await supabaseService.from('web_mobile_config_revisions').insert({
     base_revision: config.revision, effective_at: config.effectiveAt, expires_at: config.expiresAt,
-    document: { banner: config.banner, features: config.features, versionPolicies: config.versionPolicies ?? [] }, reason, created_by: actor, restored_from: restoredFrom,
+    document: { chargingPaused: config.chargingPaused === true, banner: config.banner, features: config.features, versionPolicies: config.versionPolicies ?? [] }, reason, created_by: actor, restored_from: restoredFrom,
   }).select('id').single<{ id: string }>()
   if (error || !data) redirect(`${adminPath}?error=storage`)
   revalidatePath(adminPath)
@@ -46,6 +46,7 @@ export async function saveMobileConfigDraft(form: FormData) {
   }))).filter(policy => policy.minimum !== null || policy.recommended !== null)
   const config = parseMobileConfig({ schemaVersion: 1, revision: revision(text(form, 'base_revision')),
     effectiveAt: text(form, 'effective_at') || new Date().toISOString(), expiresAt: text(form, 'expires_at') || null,
+    chargingPaused: text(form, 'charging_mode') !== 'normal',
     features: Object.fromEntries(mobileFeatures.map(feature => [feature, text(form, feature)])),
     banner: message ? { message, link: text(form, 'banner_link') || null, expiresAt: text(form, 'banner_expires_at') || null } : null, versionPolicies,
   })

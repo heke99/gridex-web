@@ -11,7 +11,7 @@ const source = new URL('../',import.meta.url).pathname;
 const fixture={brand:{id:'other-energy',displayName:'Other Energy',supportUrl:'https://other.example/support',theme:{canvas:'#000000',surface:'#111111',text:'#ffffff',muted:'#aaaaaa',accent:'#22ccdd',accentText:'#000000'}},applicationId:'com.other.energy',scheme:'other-energy'};
 async function temporary(fn){const base=await mkdtemp(join(tmpdir(),'mobile-app-export-'));try{await fn(base);}finally{await rm(base,{recursive:true,force:true});}}
 
-test('native build profiles separate the simulator and centrally counted distribution builds', async () => {
+test('native build profiles separate the simulator and centrally counted distribution builds', async t => {
  const projectRoot=join(source,'apps/mobile');
  const eas=JSON.parse(await readFile(join(projectRoot,'eas.json'),'utf8'));
  assert.equal(eas.cli.appVersionSource,'remote');
@@ -21,17 +21,27 @@ test('native build profiles separate the simulator and centrally counted distrib
  assert.equal(eas.build.store.distribution,'store');
  const configUrl=pathToFileURL(join(projectRoot,'app.config.ts')).href;
  const evaluate=(profile,vars={})=>spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','-e',
-  `import config from ${JSON.stringify(configUrl)};const x=config({projectRoot:${JSON.stringify(projectRoot)}}); console.log(JSON.stringify({scheme:x.scheme,ios:x.ios,android:x.android,version:x.version,project:x.extra?.eas?.projectId}));`],
+  `import config from ${JSON.stringify(configUrl)};const x=config({projectRoot:${JSON.stringify(projectRoot)}}); console.log(JSON.stringify({updates:x.updates,runtime:x.runtimeVersion,scheme:x.scheme,ios:x.ios,android:x.android,version:x.version,project:x.extra?.eas?.projectId}));`],
   { env: { PATH: process.env.PATH,...eas.build[profile].env,...vars }, encoding:'utf8' });
  const simulator=evaluate('simulator');assert.equal(simulator.status,0,simulator.stderr);
  assert.equal(JSON.parse(simulator.stdout).ios.bundleIdentifier,'se.gridex.el.dev');
  const unset=evaluate('store');assert.notEqual(unset.status,0);assert.match(unset.stderr,/Signed Gridex builds require/);
  const project='11111111-1111-4111-8111-111111111111';
- const signed={GRIDEX_EAS_PROJECT_ID:project,GRIDEX_APP_VERSION:'2.5.1',GRIDEX_APP_SCHEME:'gridex-fixture',
+ const dir=await mkdtemp(join(tmpdir(),'gridex-ota-test-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const cert=join(dir,'public.pem');
+ const generated=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=fixture','-keyout','/dev/null','-out',cert]);
+ assert.equal(generated.status,0);
+ const signed={GRIDEX_OTA_CERTIFICATE:cert,GRIDEX_EAS_PROJECT_ID:project,GRIDEX_APP_VERSION:'2.5.1',GRIDEX_APP_SCHEME:'gridex-fixture',
   GRIDEX_IOS_BUNDLE_IDENTIFIER:'example.gridex.ios',GRIDEX_ANDROID_APPLICATION_ID:'example.gridex.android'};
  for (const profile of ['internal','store']) {
   const result=evaluate(profile,signed);assert.equal(result.status,0,result.stderr);
   const status=JSON.parse(result.stdout);assert.equal(status.version,'2.5.1');assert.equal(status.project,project);
+  assert.notEqual(evaluate(profile,{...signed,GRIDEX_OTA_CERTIFICATE:''}).status,0);
+  assert.equal(status.updates.enabled,true);
+  assert.equal(status.updates.requestHeaders['expo-channel-name'],profile==='store'?'gridex-production':'gridex-preview');
+  assert.equal(status.runtime.policy,'fingerprint');
+  assert.equal(status.updates.codeSigningMetadata.alg,'rsa-v1_5-sha256');
   assert.equal(status.scheme,'gridex-fixture');assert.equal(status.ios.bundleIdentifier,'example.gridex.ios');
   assert.equal(status.android.package,'example.gridex.android');
  }

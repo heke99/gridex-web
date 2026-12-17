@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { mobileConfigIsActive, parseMobileConfig, type MobileConfig } from '../../../packages/mobile-foundation/src/mobileConfig';
+import { offlineConfig, mobileConfigIsActive, parseMobileConfig, type MobileConfig } from '../../../packages/mobile-foundation/src/mobileConfig';
 import { parseMobileUpdate, type MobileUpdate } from '../../../packages/mobile-foundation/src/mobileVersion';
 import { customerEndpoint } from './customerEndpoint';
 import { mobileInstallation, mobileInstallationHeaders, onMobileUpdateRequired } from './mobileInstallation';
@@ -41,7 +41,7 @@ export function useMobileConfig(origin: string) {
     const key = `gridex.config.${new URL(configUrl).host.replace(/[^\w.-]/g, '_')}`;
     const stored = SecureStore.getItemAsync(key).then(raw => {
       const config = raw && parseMobileConfig(JSON.parse(raw));
-      if (config && !verified.current) accept(config);
+      if (config && !verified.current) accept(offlineConfig(config));
     }).catch(() => undefined);
 
     const refresh = async () => {
@@ -57,7 +57,7 @@ export function useMobileConfig(origin: string) {
           ...(!mobileInstallation && etag.current && verified.current && mobileConfigIsActive(verified.current, Date.now())
             ? { 'If-None-Match': etag.current } : {}), },
         });
-        if (response.status === 304 && verified.current && mobileConfigIsActive(verified.current, Date.now())) {
+        if (response.status === 304 && !mobileInstallation && verified.current && mobileConfigIsActive(verified.current, Date.now())) {
           if (alive && !controller.signal.aborted) setFailed(false);
           return;
         }
@@ -71,7 +71,7 @@ export function useMobileConfig(origin: string) {
         etag.current = response.headers.get('etag');
         setGuidance(update ? { origin, update } : null);
         setFailed(false);
-        await SecureStore.setItemAsync(key, JSON.stringify(candidate)).catch(() => undefined);
+        await SecureStore.setItemAsync(key, JSON.stringify(offlineConfig(candidate))).catch(() => undefined);
       } catch {
         if (alive && pending === controller) setFailed(true);
       } finally {
@@ -90,6 +90,7 @@ export function useMobileConfig(origin: string) {
         pending?.abort();
         pending = null;
         setChecking(false);
+        setConfig(current => current?.charging ? offlineConfig(current) : current);
       }
     });
     const unsubscribe = onMobileUpdateRequired(apiOrigin => {
@@ -102,7 +103,7 @@ export function useMobileConfig(origin: string) {
 
   useEffect(() => {
     if (!config) return;
-    const next = [config.expiresAt, config.banner?.expiresAt, guidance?.update.expiresAt]
+    const next = [config.expiresAt, config.banner?.expiresAt, config.chargingModules?.product?.expiresAt, guidance?.update.expiresAt]
       .flatMap(value => value ? [Date.parse(value)] : []).filter(expiry => expiry > now).sort((a, b) => a - b)[0];
     if (next === undefined) return;
     const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(2_147_000_000, next - Date.now())));
@@ -112,6 +113,9 @@ export function useMobileConfig(origin: string) {
   const active = config && mobileConfigIsActive(config, now) && previousOrigin.current === origin ? config : null;
   const banner = active?.banner;
   const update = active && guidance?.origin === origin && Date.parse(guidance.update.expiresAt) > now ? guidance.update : null;
-  return { config: active, banner: banner && (!banner.expiresAt || Date.parse(banner.expiresAt) > now) ? banner : null,
+  const modules = active?.chargingModules;
+  const visible = modules?.product && Date.parse(modules.product.expiresAt) <= now
+    ? { ...active!, chargingModules: { ...modules, product: undefined } } : active;
+  return { config: failed && active?.charging ? offlineConfig(active) : visible, banner: banner && (!banner.expiresAt || Date.parse(banner.expiresAt) > now) ? banner : null,
     update, checking, verificationFailed: failed, unavailable: !active && (failed || Boolean(config)), refresh: () => setRetry(value => value + 1), };
 }

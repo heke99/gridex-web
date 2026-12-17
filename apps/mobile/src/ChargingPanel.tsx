@@ -68,14 +68,16 @@ function HomeSettlementPanel({account,subscription,theme,read,back}: {
   </View>;
 }
 
-export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
+export function ChargingPanel({modules,planEnergy,theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
   readHomeSettlements,openSession,openOrder}: {
+  modules?:import('../../../packages/mobile-foundation/src/mobileConfig').ChargingModules;
   planEnergy?:PlanCall; theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
   readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead; readFleetVehicleCosts:ChargingFleetVehicleCostsRead;
   readFleetUnassignedCosts:ChargingFleetUnassignedCostsRead;
   readHomeSettlements:ChargingHomeSettlementsRead;
   openSession?: (reference: string) => void; openOrder?: (reference: string) => void;
 }) {
+  const [showTerms,setShowTerms] = useState(false);
   const [selection,setSelection] = useState<{account?:string; cursor?:string}>({});
   const [draftDirty,setDraftDirty]=useState(false);
   const [unassignedRecheck,setUnassignedRecheck] = useState<typeof selection | null>(null);
@@ -159,6 +161,15 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
     </Pressable> : <Text style={text} key={session.id}>{label}</Text>;
   };
   return <View style={{gap:12}}>
+    {modules?.product && <View style={{gap:6}}>
+      <Text accessibilityRole="header" style={text}>{modules.product.name}</Text>
+      <Text style={text}>{(modules.product.monthlyOre/100).toFixed(2).replace('.',',')} kr/månad inklusive moms</Text>
+      <Text style={text}>Villkorsversion {modules.product.terms} · Endast prisinformation. Beställning är stängd.</Text>
+      <Pressable accessibilityRole="button" accessibilityState={{expanded:showTerms}} style={action} onPress={()=>setShowTerms(value=>!value)}>
+        <Text style={{color:theme.accent}}>{showTerms ? 'Dölj villkor' : 'Läs laddvillkoren'}</Text>
+      </Pressable>
+      {showTerms && <Text selectable style={text}>{modules.product.termsText}</Text>}
+    </View>}
     {unassignedRecheck === selection && <Text accessibilityRole="alert" style={text}>Åtkomsten till laddfunktionen ändrades. Laddkontot har lästs om.</Text>}
     {overview.accounts.length > 1 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={text}>Laddkonton</Text>
@@ -167,12 +178,12 @@ export function ChargingPanel({planEnergy,theme,read,readOrders,readVehicles,rea
         <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
       </Pressable>)}
     </View>}
-    {process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true' && (!account?.energyAccess||account.energyAccess==='plan') && planEnergy &&
+    {(modules?.battery ?? (process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true')) && (!account?.energyAccess||account.energyAccess==='plan') && planEnergy &&
       <BatteryEditor key={'battery'+overview.accountId} account={overview.accountId} theme={theme} call={planEnergy}/>}
     {selection.cursor && pageButton('Tillbaka till första sidan')}
     {overview.vehicleCursor && pageButton('Visa nästa sida med bilar',overview.vehicleCursor)}
-    {process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true' && planEnergy && account?.energyAccess!=='none' && overview.vehicles.length>0 &&
-      <EnergyEditor onDirty={setDraftDirty} family={account?.kind==='personal'&&process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true'} nextOnly={account?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
+    {(modules?.planning ?? (process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true')) && planEnergy && account?.energyAccess!=='none' && overview.vehicles.length>0 &&
+      <EnergyEditor onDirty={setDraftDirty} family={account?.kind==='personal'&&(modules?.family ?? (process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true'))} nextOnly={account?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
       hasMore={overview.vehiclesHasMore} read={readVehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>

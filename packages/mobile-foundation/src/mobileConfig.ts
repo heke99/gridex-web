@@ -12,7 +12,9 @@ export type MobileConfig = {
   expiresAt: string | null;
   features: Record<MobileFeature, MobileFeatureMode>;
   banner: { message: string; expiresAt: string | null; link: 'support' | 'portal' | null } | null;
+  chargingPaused?: boolean;
   charging?: 'available';
+  chargingModules?: ChargingModules;
   versionPolicies?: MobileVersionPolicy[];
 };
 
@@ -53,7 +55,8 @@ export function parseMobileConfig(value: unknown): MobileConfig | null {
   const versionPolicies = row.versionPolicies === undefined ? undefined : parseMobileVersionPolicies(row.versionPolicies);
   if (versionPolicies === null) return null;
   return { schemaVersion: 1, revision: row.revision, effectiveAt: row.effectiveAt, expiresAt: row.expiresAt, features: modes, banner,
-    ...(row.charging === 'available' ? { charging: 'available' as const } : {}),
+    ...(row.chargingPaused !== undefined && row.chargingPaused !== false ? { chargingPaused: true } : {}),
+    ...((row.chargingPaused === undefined || row.chargingPaused === false) && row.charging === 'available' ? { charging: 'available' as const, chargingModules: parseChargingModules(row.chargingModules, Date.now()) } : {}),
     ...(versionPolicies === undefined ? {} : { versionPolicies }) };
 }
 
@@ -69,4 +72,36 @@ export function mobileFeatureForResource(resource: string): MobileFeature | unde
     case 'powers': case 'acceptances': case 'customerDocument': return 'documents';
     default: return mobileFeatures.find(feature => feature === resource);
   }
+}
+
+export type ChargingModules = {
+  planning: boolean; family: boolean; battery: boolean; independent: boolean;
+  product?: { name: string; monthlyOre: number; terms: string; termsText: string; expiresAt: string };
+};
+
+export function parseChargingModules(value: unknown, now: number): ChargingModules {
+  const row = object(value);
+  const supported = row?.version === 1;
+  const planning = supported && row?.planning === true;
+  const modules: ChargingModules = {
+    planning, family: planning && row?.family === true,
+    battery: supported && row?.battery === true, independent: supported && row?.independent === true,
+  };
+  const offer = object(row?.product);
+  if (supported && offer && typeof offer.name === 'string' && /^[\p{L}\p{N} .-]{2,64}$/u.test(offer.name) &&
+    typeof offer.monthlyOre === 'number' && Number.isSafeInteger(offer.monthlyOre) && offer.monthlyOre > 0 &&
+    offer.monthlyOre <= 9999999 && typeof offer.terms === 'string' && /^privat-v[1-9]\d{0,3}$/.test(offer.terms) &&
+    typeof offer.termsText === 'string' && offer.termsText.trim().length > 0 && offer.termsText.length <= 64000 &&
+    !/[\u202a-\u202e\u2066-\u2069]/u.test(offer.termsText) &&
+    timestamp(offer.expiresAt) && Date.parse(offer.expiresAt) > now) {
+    modules.product = { name: offer.name, monthlyOre: offer.monthlyOre, terms: offer.terms, termsText: offer.termsText, expiresAt: offer.expiresAt };
+  }
+  return modules;
+}
+
+export function offlineConfig(config: MobileConfig): MobileConfig {
+  const local = { ...config };
+  delete local.charging;
+  delete local.chargingModules;
+  return local;
 }

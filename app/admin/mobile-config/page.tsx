@@ -54,6 +54,7 @@ function ReleaseEvidence() {
 
 function Preview({ config }: { config: MobileConfig }) {
   return <>
+    <p>Mobil laddning · {config.chargingPaused ? 'Pausad för alla versioner' : 'Styrs av godkända appversioner och serverinställningar'}</p>
     {config.banner && <div role="status" className="rounded-xl bg-amber-300/10 p-4 text-amber-100">
       <p>{config.banner.message}</p>
       {config.banner.link && <p className="mt-1 text-sm">Knapp till {config.banner.link === 'support' ? 'kundservice' : 'Mina sidor'}</p>}
@@ -145,6 +146,13 @@ export default async function MobileConfigAdminPage({ searchParams }: { searchPa
           </div>
         }))}
       </fieldset>
+      <label className="block">Laddning i appen
+        <select className={input} name="charging_mode" defaultValue={latest.chargingPaused ? 'paused' : 'normal'}>
+          <option value="paused">Pausa laddvyer och ladd-API i appen</option>
+          <option value="normal">Använd serverns befintliga behörigheter</option>
+        </select>
+      </label>
+      <p className="text-sm">Pausen gäller efter publicering. Den stoppar inte pågående fysisk laddning.</p>
       <label className="block">Driftmeddelande<textarea className={input} name="banner" maxLength={300} defaultValue={latest.banner?.message} /></label>
       <label className="block">Länk för driftmeddelande<select className={input} name="banner_link" defaultValue={latest.banner?.link ?? ''}>
         <option value="">Ingen länk</option><option value="support">Kundservice</option><option value="portal">Mina sidor</option>

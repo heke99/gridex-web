@@ -28,6 +28,9 @@ export async function readMobileCharging(request: Request,
       policy.headers.set('X-Request-ID', requestId)
       return policy
     }
+    if (policy.config.chargingPaused) return reply(503, {
+      code:'app_feature_maintenance', error:'Laddning är tillfälligt pausad i appen.',
+    })
     if (feature && policy.config.features[feature] !== 'available') {
       const maintenance = policy.config.features[feature] === 'maintenance'
       return reply(maintenance ? 503 : 403,{
