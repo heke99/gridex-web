@@ -54,6 +54,27 @@ if (signedBuild && chargingLinkHost) {
     throw new Error('Signed charging app links require EXPO_PUBLIC_CONTRACT_WEB_ORIGIN to be an explicit HTTPS website origin');
   }
 }
+function isPublicAuthKey(value = '') {
+  if (/^sb_publishable_[A-Za-z0-9_-]+$/.test(value)) return true;
+  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return false;
+  try { return JSON.parse(Buffer.from(value.split('.')[1], 'base64url').toString('utf8')).role === 'anon'; }
+  catch { return false; }
+}
+
+if (signedBuild) {
+  if (process.env.GRIDEX_OTA_ENABLED !== 'true') throw new Error('Signed builds require signed OTA updates');
+  if (!appLinkHost(process.env.EXPO_PUBLIC_CUSTOMER_API_URL) || !appLinkHost(process.env.EXPO_PUBLIC_SUPABASE_URL) ||
+      !isPublicAuthKey(process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY)) {
+    throw new Error('Signed builds require HTTPS customer and Auth origins and a public Supabase key');
+  }
+  if (process.env.EXPO_PUBLIC_CONTRACT_WEB_ORIGIN !== undefined && !appLinkHost(process.env.EXPO_PUBLIC_CONTRACT_WEB_ORIGIN)) {
+    throw new Error('Invalid customer website origin');
+  }
+  const prefix = process.env.EXPO_PUBLIC_CUSTOMER_API_PATH;
+  if (prefix !== undefined && !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/.test(prefix)) {
+    throw new Error('Invalid customer API prefix');
+  }
+}
 const associatedDomains = [linkHost, chargingLinkHost].filter(Boolean).map(host => `applinks:${host}`);
 const intentFilters: NonNullable<NonNullable<ExpoConfig['android']>['intentFilters']> = [];
 if (linkHost) {

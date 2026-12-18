@@ -364,3 +364,19 @@ rollback on installed iOS and Android apps with the actual EAS project and
 trusted public certificate. Verify an incompatible fingerprint is excluded.
 A different native runtime, new permissions or a new trust root require an
 appropriate native release.
+
+## Local release preflight
+
+From the repository root, load the intended EAS environment into the shell
+and set GRIDEX_OTA_CERT_SHA256 from an independently trusted record of the
+approved public certificate fingerprint. Run the matching command.
+
+```sh
+node scripts/check-mobile-release.mjs internal
+node scripts/check-mobile-release.mjs store
+```
+
+Each command evaluates its EAS profile with both platform identifiers required.
+Local dotenv loading is disabled. Compare the printed identifiers and version
+with the intended app listing. The check never uploads a build or reads a
+private signing key. It cannot verify the settings stored remotely on EAS.

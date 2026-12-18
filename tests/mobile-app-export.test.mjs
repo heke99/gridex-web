@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHash } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { exportMobileApp } from '../scripts/export-mobile-app.mjs';
 const source = new URL('../',import.meta.url).pathname;
@@ -32,12 +32,28 @@ test('native build profiles separate the simulator and centrally counted distrib
  const cert=join(dir,'public.pem');
  const generated=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=fixture','-keyout','/dev/null','-out',cert]);
  assert.equal(generated.status,0);
- const signed={GRIDEX_OTA_CERTIFICATE:cert,GRIDEX_EAS_PROJECT_ID:project,GRIDEX_APP_VERSION:'2.5.1',GRIDEX_APP_SCHEME:'gridex-fixture',
+ const signed={GRIDEX_OTA_CERTIFICATE:cert,EXPO_PUBLIC_CUSTOMER_API_URL:'https://api.example.test',
+  EXPO_PUBLIC_SUPABASE_URL:'https://auth.example.test',EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture',GRIDEX_EAS_PROJECT_ID:project,GRIDEX_APP_VERSION:'2.5.1',GRIDEX_APP_SCHEME:'gridex-fixture',
   GRIDEX_IOS_BUNDLE_IDENTIFIER:'example.gridex.ios',GRIDEX_ANDROID_APPLICATION_ID:'example.gridex.android'};
  for (const profile of ['internal','store']) {
+  const check=(fingerprint,overrides={})=>spawnSync(process.execPath,[join(source,'scripts/check-mobile-release.mjs'),profile],{
+    env:{PATH:process.env.PATH,...signed,GRIDEX_OTA_CERT_SHA256:fingerprint,...overrides},encoding:'utf8',
+  });
+  const fingerprint=new X509Certificate(await readFile(cert)).fingerprint256;
+  const verified=check(fingerprint);
+  assert.equal(verified.status,0,verified.stderr);
+  assert.equal(JSON.parse(verified.stdout).channel,eas.build[profile].channel);
+  const mismatch=check('0'.repeat(64));
+  assert.notEqual(mismatch.status,0);
+  assert.match(mismatch.stderr,/Unexpected OTA certificate/);
   const result=evaluate(profile,signed);assert.equal(result.status,0,result.stderr);
   const status=JSON.parse(result.stdout);assert.equal(status.version,'2.5.1');assert.equal(status.project,project);
   assert.notEqual(evaluate(profile,{...signed,GRIDEX_OTA_CERTIFICATE:''}).status,0);
+  for(const invalid of [{GRIDEX_OTA_ENABLED:'false'},{EXPO_PUBLIC_CUSTOMER_API_URL:''},
+    {EXPO_PUBLIC_SUPABASE_URL:'http://auth.example.test'},{EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'sb_secret_fixture'},
+    {EXPO_PUBLIC_CUSTOMER_API_PATH:'//other.example.test'}]){
+    assert.notEqual(evaluate(profile,{...signed,...invalid}).status,0);
+  }
   assert.equal(status.updates.enabled,true);
   assert.equal(status.updates.requestHeaders['expo-channel-name'],profile==='store'?'gridex-production':'gridex-preview');
   assert.equal(status.runtime.policy,'fingerprint');
