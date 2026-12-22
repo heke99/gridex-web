@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 import { GET as getMobileConfig } from '../app/api/mobile/config/route.ts';
-import { withMobileFeature } from '../lib/mobile/configRuntime.ts';
+import { currentMobileConfig, withMobileFeature } from '../lib/mobile/configRuntime.ts';
 import { mobileUpdateFor, publishableMobileVersionPolicies, verifiedMobileReleases, verifyMobileReleaseManifest } from '../lib/mobile/releaseManifest.ts';
 import { defaultMobileConfig, parseMobileConfig } from '../packages/mobile-foundation/src/mobileConfig.ts';
 import { mobileInstallationHeader, parseMobileInstallation, parseMobileUpdate } from '../packages/mobile-foundation/src/mobileVersion.ts';
@@ -30,6 +30,11 @@ const envelope = (data = document) => {
   return JSON.stringify({ payload: bytes.toString('base64url'), signature: sign(null, bytes, signing.privateKey).toString('base64url') });
 };
 const older = 'ios/store/se.gridex.el.fixture/1.2.3/45/18.2';
+
+// The service client is created once, so each test swaps what it reads.
+function useStoredRevisions(query) {
+  globalThis.__mobileReadFixture = { from: () => query, createClient: () => ({ from: () => globalThis.__mobileReadFixture.from() }) };
+}
 
 test('OTA group evidence binds the signed build and runtime fingerprint', t => {
   const ota = { runtimeFingerprint: 'a'.repeat(40), updateGroup: '11111111-1111-4111-8111-111111111111', mode: 'rollout',
@@ -112,9 +117,9 @@ test('live configuration and customer API agree, preserve older clients, and acc
   let revision = 6;
   const query = {
     select() { return this; }, not() { return this; }, lte() { return this; }, order() { return this; }, limit() { return this; },
-    maybeSingle: async () => ({ data: { document, revision, effective_at: time(-60_000), expires_at: null }, error: null }),
+    returns: async () => ({ data: [{ document, revision, effective_at: time(-60_000), expires_at: null }], error: null }),
   };
-  globalThis.__mobileReadFixture = { createClient: () => ({ from: () => query }) };
+  useStoredRevisions(query);
   const req = (identity, headers) => new Request('https://release-fixture.invalid/api/mobile/config', {
     headers: { ...(identity ? { [mobileInstallationHeader]: identity } : {}), ...headers },
   });
@@ -147,4 +152,55 @@ test('live configuration and customer API agree, preserve older clients, and acc
   document = { ...document, versionPolicies: policies };
   process.env.GRIDEX_MOBILE_RELEASE_MANIFEST = 'invalid';
   assert.equal((await customer(req(older))).status, 200);
+});
+
+test('an expired configuration keeps customer data available without lifting a charging pause', async t => {
+  useManifest(t, 'invalid');
+  const features = modes => ({ ...defaultMobileConfig.features, ...modes });
+  const row = (revision, expires_at, document = {}) => ({ revision, effective_at: time(-60_000), expires_at,
+    document: { banner: null, features: features(), ...document } });
+  let rows = [row(9, time(-1000), { chargingPaused: true, features: features({ invoices: 'maintenance' }) }), row(8, null, { features: features({ support: 'disabled' }) })];
+  const query = { select: () => query, not: () => query, lte: () => query, order: () => query, limit: () => query, returns: async () => ({ data: rows, error: null }) };
+  useStoredRevisions(query);
+  const request = () => new Request('https://release-fixture.invalid/api/mobile/config');
+  const read = feature => withMobileFeature(feature, async () => Response.json({ accepted: true }))(request());
+  const config = async () => { const response = await getMobileConfig(request()); assert.equal(response.status, 200); return response.json(); };
+
+  assert.equal((await read('invoices')).status, 200);
+  assert.equal((await read('support')).status, 403, 'The older revision still applies in full');
+  const older = await config();
+  assert.equal(older.revision, 9, 'Phones that hold revision 9 must accept the answer');
+  assert.equal(older.chargingPaused, true);
+  assert.equal(older.charging, undefined);
+
+  rows = [row(9, time(-1000), { chargingPaused: true, features: features({ invoices: 'disabled' }) })];
+  assert.equal((await read('invoices')).status, 200);
+  const fallback = await config();
+  assert.deepEqual([fallback.revision, fallback.chargingPaused, fallback.features], [9, true, defaultMobileConfig.features]);
+
+  const paused = (...list) => currentMobileConfig(list, now).chargingPaused === true;
+  assert.equal(paused(row(4, time(-1000)), row(3, time(-2000), { chargingPaused: true }), row(2, null)), true);
+  assert.equal(paused(row(4, time(-1000)), row(3, null)), false);
+  assert.equal(paused(row(4, null), row(3, null, { chargingPaused: true })), false, 'A valid newer revision may lift the pause');
+  assert.equal(currentMobileConfig([], now).revision, 0);
+  rows = null;
+  query.returns = async () => ({ data: null, error: { message: 'offline' } });
+  assert.equal((await read('invoices')).status, 503, 'Unreadable storage still fails closed');
+});
+
+test('only a switched-off remote configuration is marked as a reset, and is never cached', async t => {
+  useManifest(t, 'invalid');
+  const query = { select: () => query, not: () => query, lte: () => query, order: () => query, limit: () => query, returns: async () => ({ data: [], error: null }) };
+  useStoredRevisions(query);
+  for (const identity of [older, null]) {
+    const request = () => new Request('https://release-fixture.invalid/api/mobile/config', { headers: identity ? { [mobileInstallationHeader]: identity } : {} });
+    process.env.GRIDEX_MOBILE_CONFIG_ENABLED = 'false';
+    const off = await getMobileConfig(request());
+    assert.equal(off.headers.get('cache-control'), 'private, no-store');
+    assert.equal(off.headers.get('etag'), null);
+    const body = await off.json();
+    assert.deepEqual([body.revision, body.remoteConfig], [0, 'off']);
+    process.env.GRIDEX_MOBILE_CONFIG_ENABLED = 'true';
+    assert.equal((await (await getMobileConfig(request())).json()).remoteConfig, undefined);
+  }
 });

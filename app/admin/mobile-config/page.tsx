@@ -76,6 +76,7 @@ export default async function MobileConfigAdminPage({ searchParams }: { searchPa
   const context = await requireAdminAccess()
   if (!mobileConfigPermissions.some(permission => canManageMobileConfig(context, permission))) redirect('/admin')
   const params = await searchParams
+  const renderedAt = new Date().getTime()
   const selectedDraft = typeof params.draft === 'string' && /^[\da-f-]{36}$/i.test(params.draft) ? params.draft : null
   const results = await Promise.allSettled([
     activeMobileConfig(),
@@ -93,6 +94,7 @@ export default async function MobileConfigAdminPage({ searchParams }: { searchPa
   const newest = history[0]
   const latest = newest ? mobileConfigFromRow(newest) : active
   const head = newest?.revision ?? 0
+  const expired = Boolean(newest?.expires_at && Date.parse(newest.expires_at) <= renderedAt)
   const draft = draftResult.status === 'fulfilled' && !draftResult.value?.error ? draftResult.value?.data : null
   const preview = draft ? mobileConfigFromRow(draft) : null
 
@@ -103,7 +105,8 @@ export default async function MobileConfigAdminPage({ searchParams }: { searchPa
     {typeof params.error === 'string' && Object.hasOwn(errors, params.error) && <p role="alert" className="text-amber-100">{errors[params.error]}</p>}
     {process.env.GRIDEX_MOBILE_CONFIG_ENABLED !== 'true' && <p role="status">Appen använder grundkonfigurationen tills serverstyrning aktiveras för den här miljön.</p>}
     <section className={panel}>
-      <h2 className="text-lg font-semibold">Aktiv konfiguration {active && `· revision ${active.revision}`}</h2>
+      <h2 className="text-lg font-semibold">Aktiv konfiguration {active && !expired && `· revision ${active.revision}`}</h2>
+      {expired && <p role="status" className="text-sm text-amber-100">Revision {head} har gått ut. Appen använder den senaste revision som fortfarande gäller, annars grundkonfigurationen. En pausad laddning förblir pausad. Publicera en ny revision om något annat ska gälla.</p>}
       {active ? <Preview config={active} /> : <p role="status">Den aktiva konfigurationen är tillfälligt otillgänglig.</p>}
     </section>
     <ReleaseEvidence />
@@ -159,9 +162,10 @@ export default async function MobileConfigAdminPage({ searchParams }: { searchPa
       </select></label>
       <div className="grid gap-3 sm:grid-cols-3">
         <label>Ikraftträdande<input className={input} name="effective_at" placeholder="2026-12-10T09:00:00+01:00" /></label>
-        <label>Konfigurationen gäller till<input className={input} name="expires_at" placeholder="ÅÅÅÅ-MM-DDTHH:mm:ss±HH:mm" /></label>
+        <label>Konfigurationen gäller till<input className={input} name="expires_at" aria-describedby="expires-at-help" placeholder="ÅÅÅÅ-MM-DDTHH:mm:ss±HH:mm" /></label>
         <label>Meddelandet visas till<input className={input} name="banner_expires_at" placeholder="ÅÅÅÅ-MM-DDTHH:mm:ss±HH:mm" /></label>
       </div>
+      <p id="expires-at-help" className="text-sm text-amber-100">Lämna ”Konfigurationen gäller till” tomt om den ska gälla tills vidare. När sluttiden passerat gäller den senaste revision som fortfarande är giltig, annars grundkonfigurationen där alla elfunktioner är öppna. Underhåll, pausade elfunktioner och versionsnivåer upphör alltså, men en pausad laddning förblir pausad tills en ny revision publiceras.</p>
       <p className="text-sm text-white/60">Ange tidszon i tiderna. Tomt ikraftträdande betyder direkt efter publicering.</p>
       <label className="block">Skäl<input className={input} name="reason" maxLength={300} required /></label>
       <button className={button}>Spara och förhandsgranska</button>

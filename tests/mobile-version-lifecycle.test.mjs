@@ -114,3 +114,36 @@ test('native version recovery handles API refusal, store return, offline expiry 
   assert.equal(state.update, null);
   assert.equal(state.config.revision, 5);
 });
+
+test('switching remote configuration off clears a saved revision, but an unmarked older answer does not', async t => {
+  const realFetch = globalThis.fetch;
+  let state, view, answer, cache;
+  t.after(async () => { if (view) await act(async () => view.unmount()); globalThis.fetch = realFetch; });
+  storage.clear();
+  appState.currentState = 'active';
+  globalThis.fetch = async (_url, options) => { cache = options.cache; return Response.json({ ...defaultMobileConfig, update: null, ...answer }); };
+  function Harness() { state = useMobileConfig(origin); return null; }
+  const start = async () => {
+    if (view) await act(async () => view.unmount());
+    await act(async () => { view = Renderer.create(React.createElement(Harness)); });
+  };
+  const maintenance = { ...defaultMobileConfig.features, support: 'maintenance' };
+  answer = { revision: 7, features: maintenance };
+  await start();
+  assert.equal(state.config.features.support, 'maintenance');
+
+  answer = {};
+  await start();
+  assert.deepEqual([state.config.revision, state.config.features.support, state.verificationFailed], [7, 'maintenance', true]);
+  answer = { revision: 6, remoteConfig: 'off' };
+  await act(async () => state.refresh());
+  assert.equal(state.config.revision, 7);
+
+  answer = { remoteConfig: 'off' };
+  await act(async () => state.refresh());
+  assert.deepEqual([state.config.revision, state.config.features.support, state.verificationFailed], [0, 'available', false]);
+  assert.equal(cache, 'no-store');
+  answer = { revision: 8, features: maintenance };
+  await start();
+  assert.deepEqual([state.config.revision, state.config.features.support], [8, 'maintenance']);
+});

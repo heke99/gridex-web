@@ -225,6 +225,13 @@ Publish a new revision with lower or empty levels to roll back a policy. The
 client rechecks on foreground return, after `app_update_required`, and on retry.
 An offline update notice expires after at most two minutes without verification.
 
+When a revision passes its end date, the newest revision that is still valid
+applies, otherwise the default configuration. The response keeps the highest
+revision number, and a charging pause in an expired revision stays until a new
+revision is published. Switching `GRIDEX_MOBILE_CONFIG_ENABLED` off sends an
+uncached default marked `remoteConfig: "off"`, which is the only answer that
+makes a phone drop a higher saved revision.
+
 ## Links to customer records
 
 Set `EXPO_PUBLIC_APP_LINK_ORIGIN` in the signed native build to the website's

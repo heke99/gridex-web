@@ -549,10 +549,12 @@ test('mobile charging routes revalidate Auth and use the exact signed order acco
 
   await t.test('checks the mobile invoice feature and release policy before loading charging invoices', async t => {
     let config = defaultMobileConfig;
+    const row = ({revision,effectiveAt,expiresAt,...document}) =>
+      ({revision,base_revision:0,effective_at:effectiveAt,expires_at:expiresAt,document});
     const previousCache = globalThis.__incrementalCache;
     globalThis.__incrementalCache = {
       generateSimpleCacheKey: async key => key,
-      get: async () => ({value:{kind:'FETCH',data:{body:JSON.stringify(config)}}}),
+      get: async () => ({value:{kind:'FETCH',data:{body:JSON.stringify([row(config)])}}}),
     };
     process.env.GRIDEX_MOBILE_CONFIG_ENABLED = 'true';
     t.after(() => {

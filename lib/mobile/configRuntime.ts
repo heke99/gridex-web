@@ -30,19 +30,36 @@ export function mobileConfigFromRow(row: MobileConfigRow): MobileConfig {
   return parsed
 }
 
-const readActiveMobileConfig = unstable_cache(async () => {
+const readEffectiveRevisions = unstable_cache(async () => {
   const { data, error } = await supabaseService.from('web_mobile_config_revisions')
     .select(MOBILE_CONFIG_COLUMNS).not('revision', 'is', null)
-    .lte('effective_at', new Date().toISOString()).order('revision', { ascending: false }).limit(1).maybeSingle<MobileConfigRow>()
+    .lte('effective_at', new Date().toISOString()).order('revision', { ascending: false }).limit(20).returns<MobileConfigRow[]>()
   if (error) throw new Error('Mobile configuration storage unavailable')
-  return data ? mobileConfigFromRow(data) : defaultMobileConfig
-}, [MOBILE_CONFIG_TAG], { tags: [MOBILE_CONFIG_TAG], revalidate: 10 })
+  return data
+}, [MOBILE_CONFIG_TAG, 'revisions'], { tags: [MOBILE_CONFIG_TAG], revalidate: 10 })
+
+/**
+ * The newest revision that is still valid applies, otherwise the default configuration.
+ * The result keeps the newest revision number, since phones refuse a lower one.
+ * A charging pause never ends by expiry: it stays until a new revision is published.
+ */
+export function currentMobileConfig(rows: readonly MobileConfigRow[], now: number): MobileConfig {
+  let head: number | null = null
+  let chargingPaused = false
+  for (const row of rows) {
+    const config = mobileConfigFromRow(row)
+    head ??= config.revision
+    if (mobileConfigIsActive(config, now)) return { ...config, revision: head, ...(chargingPaused ? { chargingPaused } : {}) }
+    chargingPaused ||= config.chargingPaused === true
+  }
+  return { ...defaultMobileConfig, revision: head ?? 0, ...(chargingPaused ? { chargingPaused } : {}) }
+}
+
+export const mobileConfigManaged = () => process.env.GRIDEX_MOBILE_CONFIG_ENABLED === 'true'
 
 export async function activeMobileConfig(): Promise<MobileConfig> {
-  if (process.env.GRIDEX_MOBILE_CONFIG_ENABLED !== 'true') return defaultMobileConfig
-  const config = await readActiveMobileConfig()
-  if (!mobileConfigIsActive(config, Date.now())) throw new Error('Mobile configuration expired')
-  return config
+  if (!mobileConfigManaged()) return defaultMobileConfig
+  return currentMobileConfig(await readEffectiveRevisions(), Date.now())
 }
 
 export async function readMobileAccessPolicy(installation: ReturnType<typeof parseMobileInstallation>) {

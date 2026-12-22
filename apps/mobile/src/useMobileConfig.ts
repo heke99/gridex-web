@@ -27,8 +27,8 @@ export function useMobileConfig(origin: string) {
     }
     let alive = true;
     let pending: AbortController | null = null;
-    const accept = (candidate: MobileConfig) => {
-      if (!alive || !mobileConfigIsActive(candidate, Date.now()) || candidate.revision < (verified.current?.revision ?? 0)) return false;
+    const accept = (candidate: MobileConfig, reset = false) => {
+      if (!alive || !mobileConfigIsActive(candidate, Date.now()) || (!reset && candidate.revision < (verified.current?.revision ?? 0))) return false;
       verified.current = candidate;
       setConfig(candidate);
       setNow(Date.now());
@@ -52,7 +52,7 @@ export function useMobileConfig(origin: string) {
       setChecking(true);
       const timeout = setTimeout(() => controller.abort(), 8_000);
       try {
-        const response = await fetch(configUrl, { signal: controller.signal, redirect: 'error', headers: {
+        const response = await fetch(configUrl, { signal: controller.signal, redirect: 'error', cache: 'no-store', headers: {
           ...mobileInstallationHeaders,
           ...(!mobileInstallation && etag.current && verified.current && mobileConfigIsActive(verified.current, Date.now())
             ? { 'If-None-Match': etag.current } : {}), },
@@ -65,7 +65,9 @@ export function useMobileConfig(origin: string) {
         const body = await response.json();
         const candidate = parseMobileConfig(body);
         const update = parseMobileUpdate(body?.update, mobileInstallation, Date.now());
-        if (!alive || controller.signal.aborted || !candidate || (body?.update != null && !update) || !accept(candidate)) {
+        // The server marks its default only when remote configuration is switched off.
+        const reset = body?.remoteConfig === 'off' && candidate?.revision === 0;
+        if (!alive || controller.signal.aborted || !candidate || (body?.update != null && !update) || !accept(candidate, reset)) {
           throw new Error('Configuration unavailable');
         }
         etag.current = response.headers.get('etag');
