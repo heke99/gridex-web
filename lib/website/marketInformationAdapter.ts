@@ -32,10 +32,13 @@ const readPublishedMonthlyMarketInformation = unstable_cache(
     if (!result) throw new MonthlyMarketInformationNotPublished()
     return result
   },
-  ['public-monthly-spot-average-v1', sourceCacheKey],
-  // Only complete months are kept, and a finished month no longer changes. One
-  // average takes a request per day and area, so a short lifetime wears on the source.
-  { revalidate: 24 * 60 * 60 },
+  // Entries saved as v1 expire, so they are left behind.
+  ['public-monthly-spot-average-v2', sourceCacheKey],
+  // Only complete months are kept, and their published prices no longer change.
+  // An entry that expires is refreshed after the page has been streamed, when the
+  // function is already suspended: every visit then asked the source for each day
+  // again and logged a timeout. A complete month therefore never expires.
+  { revalidate: false },
 )
 
 export async function getGenericMonthlyMarketInformation(input: {

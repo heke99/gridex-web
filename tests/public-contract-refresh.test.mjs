@@ -354,8 +354,12 @@ test('public monthly spot averages reuse the Next data cache independently of th
     route: '/elpriser/elpris-idag',
     incrementalCache: {
       generateSimpleCacheKey: async key => createHash('sha256').update(key).digest('hex'),
-      get: async key => f.entries.get(key) ?? null,
-      set: async (key, value) => { f.entries.set(key, { value, isStale: false }) },
+      // Next decides staleness from the age of the entry and the reader's lifetime.
+      get: async (key, { revalidate }) => {
+        const entry = f.entries.get(key)
+        return entry ? { value: entry.value, isStale: (now - entry.savedAt) / 1000 > revalidate } : null
+      },
+      set: async (key, value) => { f.entries.set(key, { value, savedAt: now }) },
     },
     nextFetchId: 1,
     pendingRevalidates: {},
@@ -385,6 +389,11 @@ test('public monthly spot averages reuse the Next data cache independently of th
   assert.equal(calls, 31, 'a new request still hits shared cache after the process entry expires')
   assert.equal((await run({ ...period, priceArea: 'SE4' })).avgSpotOre, 20)
   assert.equal(calls, 62, 'the elområde is part of the key')
+  // The page has been streamed before a background refresh can finish, so a
+  // finished month must never need one.
+  now += 40 * 24 * 3_600_000
+  assert.equal((await run(period)).avgSpotOre, 10)
+  assert.equal(calls, 62, 'a finished month is not fetched again')
 
   published = false
   const unpublished = { ...period, month: 4 }
