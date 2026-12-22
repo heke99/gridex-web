@@ -13,7 +13,7 @@ const admin = { user_id: userId, role_key: 'company_admin', status: 'active' }
 const check = listUsers => isReferralAdmin({ userId, localAuthUserId, api: { listUsers } })
 
 test('only active central administrators can grant QR access', async () => {
-  for (const role_key of ['company_admin', 'super_admin']) {
+  for (const role_key of ['owner', 'company_admin', 'super_admin']) {
     assert.equal(await check(async () => ({ data: [{ ...admin, role_key }] })), true)
   }
   for (const actor of [

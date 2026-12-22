@@ -17,7 +17,7 @@ export type Referral = {
 const columns = "id,company_name,referrer,active,revision,created_at,inquiry_count";
 
 export function hasReferralAdminRole(role: string) {
-  return role === "company_admin" || role === "super_admin";
+  return role === "owner" || role === "company_admin" || role === "super_admin";
 }
 
 // Resolve the current central actor on each request. The tenant login and
