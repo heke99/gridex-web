@@ -130,7 +130,13 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
     catch { setLinkError('Kunde inte öppna lösenordsåterställningen. Försök igen.'); }
   };
   return <View testID={`customer-${consumption ? 'consumption' : a.resource}-${a.busy ? 'loading' : 'idle'}`} style={{ gap: 14, backgroundColor: t.surface, padding: 20, borderRadius: 20 }}>
-    {!a.authenticated ? <>
+    {a.restore === 'checking' ? <Text style={{ color: t.muted }}>Kontrollerar din inloggning…</Text> : a.restore === 'failed' ? <>
+      <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>Ingen anslutning just nu</Text>
+      <Text accessibilityRole="alert" style={{ color: t.text }}>Vi kan inte hämta dina uppgifter. Kontrollera nätet och försök igen. Din inloggning finns kvar.</Text>
+      <Pressable testID="customer-restore-retry" accessibilityRole="button" disabled={a.busy} onPress={() => void a.retry()} style={button}>
+        <Text style={{ color: t.accentText, textAlign: 'center' }}>Försök igen</Text>
+      </Pressable>
+    </> : !a.authenticated ? <>
       <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>Logga in på Mina sidor</Text>
       <Text style={{ color: t.muted }}>Använd samma konto som på hemsidan.</Text>
       {a.signedOut && !a.busy && !password && !customerLinks?.pending && !pendingPush && signedOutNotice}
@@ -245,10 +251,10 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       </>}
     </>}
     {a.busy && <ActivityIndicator accessibilityLabel="Hämtar kunduppgifter" color={t.accent} />}
-    {(a.error || linkError) !== '' && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.error || linkError}</Text>}
+    {!a.restore && (a.error || linkError) !== '' && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.error || linkError}</Text>}
     {a.active && a.account && !consumption && !charging && push?.settings(a.account, a.updatePush)}
-    {(a.busy || a.authenticated || a.logoutFailed) && <Pressable accessibilityRole="button" disabled={leaving || (a.busy && a.logoutFailed)} onPress={() => {
-      setPassword(''); setLinkError(''); setInvoiceQuestion(null); setPushUnavailable(false);
+    {(a.busy || a.authenticated || a.logoutFailed || a.restore === 'failed') && <Pressable accessibilityRole="button" disabled={leaving || (a.busy && a.logoutFailed)} onPress={() => {
+      setEmail(''); setPassword(''); setLinkError(''); setInvoiceQuestion(null); setPushUnavailable(false);
       if (customerLinks?.pending) customerLinks.resolve(customerLinks.pending.sequence);
       if (push?.pending) push.consume(push.pending);
       if (!a.account || !push) { a.logout(); return; }

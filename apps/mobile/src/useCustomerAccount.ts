@@ -13,8 +13,8 @@ import { DAILY_CONSUMPTION_MEDIA_TYPE } from '../../../packages/customer-backend
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { customerEndpoint } from './customerEndpoint';
-import { createAccountClient, customerApi, cancelAccountAuth } from './accountClient';
-import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
+import { createAccountClient, customerApi, cancelAccountAuth, savedLogout } from './accountClient';
+import { isAuthApiError, isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import { abortable } from './abortable';
 import { ConsumptionReadError, consumptionReadError, customerBindingProblem, parseCustomerRows, type CustomerBindingProblem, type CustomerRow } from './customerData';
 import { customerViewPath, invoiceDetailListRow, parseInvoiceDetail, parseSupportDetail, parseSupportContinuation, parseSupportMessage, parseDocumentLink, type CustomerView } from './detailData';
@@ -75,10 +75,19 @@ async function verifyInvoiceOverlap(rows: Map<string, CustomerRow>, references: 
   return { unverified, expired };
 }
 
+class LoginError extends Error {}
+/** The same answer for every refused login, so it never reveals whether an account exists. */
+function loginError(error: unknown) {
+  if (!isAuthApiError(error)) return new Error('login');
+  return new LoginError(error.status === 429 || error.status >= 500
+    ? 'Inloggningen är tillfälligt otillgänglig. Försök igen om en stund.' : 'Fel e-post eller lösenord. Försök igen.');
+}
+
 export function useCustomerAccount(brand: string, consumption = false, customerLinks?: CustomerAppLinkState) {
   const [client] = useState(() => createAccountClient(brand));
   const [authenticated, setAuthenticated] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const [restore, setRestore] = useState<'checking' | 'failed' | null>(null);
   const verifiedAccount = useRef<string | null>(null);
   const [consumptionPreference, setConsumptionPreference] = useState<ConsumptionPreference>(defaultConsumptionPreference);
   const [busy, setBusy] = useState(false);
@@ -146,6 +155,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts({});
     setAuthenticated(false);
     setSignedOut(false);
+    setRestore(null);
     selected.current = { view: 'contracts' };
     setLinkNotice('');
     setBindingProblem(null);
@@ -162,15 +172,20 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       // SDK login persists before resolving. Cleanup must follow that persistence,
       // including a native storage write already in progress when logout was pressed.
       await Promise.allSettled([...authPending.current]);
-      const result = await client?.auth.signOut({ scope: 'local' });
-      if (result?.error) throw result.error;
+      if (client) {
+        client.auth.stopAutoRefresh();
+        const saved = savedLogout(client);
+        await saved.begin().catch(() => undefined);
+        // Revoking the session needs the network. Removing it from the phone does not.
+        await client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        await saved.finish();
+      }
       logoutBlocked.current = false;
       setLogoutFailed(false);
       setSignedOut(true);
     } catch {
       logoutBlocked.current = true;
       setLogoutFailed(true);
-      client?.auth.stopAutoRefresh();
       setError('Sessionen kunde inte rensas helt. Försök logga ut igen.');
     } finally {
       needsRestore.current = false;
@@ -178,6 +193,13 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       expectedSignout.current = false;
     }
   }, [client]);
+
+  /** An interrupted logout is completed before any saved session is read. */
+  const logoutSettled = useCallback(async (signal: AbortSignal) => {
+    if (!client || !await abortable(savedLogout(client).pending(), signal)) return true;
+    await signOut();
+    return !logoutBlocked.current;
+  }, [client, signOut]);
 
   const run = useCallback(async (next: CustomerView, sessionAction: (signal: AbortSignal) => Promise<Session | null>, reference?: string, cursor?: string, replaceRead = false, reload = false,
     link?: PendingCustomerAppLink & Pick<CustomerAppLinkState, 'isCurrent'>) => {
@@ -201,7 +223,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     try {
       const session = await abortable(sessionAction(controller.signal), controller.signal);
       if (attempt !== generation.current || (link && !link.isCurrent(link.sequence))) return;
-      if (!session) { clear(); setSignedOut(true); return; }
+      if (!session) { clear(); setSignedOut(!logoutBlocked.current); return; }
       setSignedOut(false);
       const account = session.user?.id ?? null;
       if (expectedAccount && account !== expectedAccount) {
@@ -407,10 +429,10 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       }
       if (link) selected.current = { view: next, reference };
       return 'opened';
-    } catch {
+    } catch (error) {
       if (attempt === generation.current) {
         failedCursor.current = retryCursor;
-        const message = 'Uppgifterna kunde inte hämtas. Kontrollera anslutningen och försök igen.';
+        const message = error instanceof LoginError ? error.message : 'Uppgifterna kunde inte hämtas. Kontrollera anslutningen och försök igen.';
         if (loadingList) setListError(message);
         else setError(message);
         return 'failed';
@@ -428,11 +450,12 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
   }, [client, clear, clearCustomerViews, clearDetails, signOut]);
 
   const readSession = useCallback(async (signal: AbortSignal) => {
+    if (!verifiedAccount.current && !await logoutSettled(signal)) return null;
     const result = await authCall(() => client!.auth.getSession(), signal);
     if (signal.aborted) throw new Error('Cancelled');
     if (result.error) throw result.error;
     return result.data.session ?? null;
-  }, [authCall, client]);
+  }, [authCall, client, logoutSettled]);
 
   useEffect(() => {
     if (!client) return;
@@ -487,7 +510,10 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
   useEffect(() => {
     if (!client || !needsRestore.current || inFlight.current || !active) return;
     needsRestore.current = false;
+    let refused = false;
+    setRestore('checking');
     void run(selected.current.view, async signal => {
+      if (!await logoutSettled(signal)) return null;
       const saved = await authCall(() => client.auth.getSession(), signal);
       if (signal.aborted) throw new Error('Cancelled');
       if (saved.error) throw saved.error;
@@ -496,10 +522,10 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       const refreshed = await authCall(() => client.auth.refreshSession(), signal);
       if (signal.aborted) throw new Error('Cancelled');
       if (isAuthRetryableFetchError(refreshed.error)) throw refreshed.error;
-      if (refreshed.error || !refreshed.data.session) { clear(); await signOut(); throw new Error('invalid session'); }
+      if (refreshed.error || !refreshed.data.session) { refused = true; clear(); await signOut(); throw new Error('invalid session'); }
       return refreshed.data.session;
-    }, selected.current.reference);
-  }, [client, active, restoreTick, run, clear, signOut, authCall]);
+    }, selected.current.reference).then(outcome => { if (outcome === 'failed' && !refused) setRestore('failed'); });
+  }, [client, active, restoreTick, run, clear, signOut, authCall, logoutSettled]);
 
   const link = customerLinks?.pending;
   const bindLink = customerLinks?.bind;
@@ -541,9 +567,10 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
   }, [active, authenticated, bindLink, busy, consumption, invalidate, isCurrentLink, link, linkRetry, readSession, resolveLink, run]);
 
   const login = (email: string, password: string) => run('contracts', async signal => {
+    if (!await logoutSettled(signal)) return null;
     const result = await authCall(() => client!.auth.signInWithPassword({ email: email.trim(), password }), signal);
     if (signal.aborted) throw new Error('Cancelled');
-    if (result.error || !result.data.session) { clear(); await signOut(); throw new Error('login'); }
+    if (result.error || !result.data.session) { clear(); await signOut(); throw loginError(result.error); }
     if (AppState.currentState === 'active' && !wantsLogout.current) client!.auth.startAutoRefresh();
     return result.data.session;
   });
@@ -555,6 +582,11 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
   };
   const loadMore = () => nextCursor && (paginatedViews.has(resource) || resource === 'supportDetail') ? select(resource, selected.current.reference, nextCursor) : Promise.resolve();
   const retry = () => {
+    if (!authenticated && restore === 'failed') {
+      needsRestore.current = true;
+      setRestoreTick(value => value + 1);
+      return;
+    }
     if (link && linkedRead.current?.sequence === link.sequence && !inFlight.current) {
       linkedRead.current = null;
       setLinkRetry(value => value + 1);
@@ -937,5 +969,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, restore: authenticated || signedOut || logoutFailed ? null : restore, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

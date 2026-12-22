@@ -19,6 +19,10 @@ function publicKey(value?: string) {
 }
 const clients = new Map<string, SupabaseClient>();
 const cancellations = new WeakMap<SupabaseClient, () => void>();
+type SavedLogout = { pending: () => Promise<boolean>; begin: () => Promise<void>; finish: () => Promise<void> };
+const logouts = new WeakMap<SupabaseClient, SavedLogout>();
+/** A logout is saved before it starts, and only forgotten once the session is gone from the phone. */
+export const savedLogout = (client: SupabaseClient) => logouts.get(client)!;
 export function cancelAccountAuth(client: SupabaseClient | null) { if (client) cancellations.get(client)?.(); }
 export function createAccountClient(brand: string) {
   if (!validUrl(url) || !validUrl(customerApi) || !publicKey(key)) return null;
@@ -30,11 +34,20 @@ export function createAccountClient(brand: string) {
     setItemAsync: (name, value) => SecureStore.setItemAsync(name, value, options),
     deleteItemAsync: name => SecureStore.deleteItemAsync(name, options),
   }, brand);
+  const storageKey = `sb-${new URL(url!).hostname.split('.')[0]}-auth-token`;
   const transport = createAccountFetch();
   const client = createClient(url!, key!, { global: { fetch: transport.fetch }, auth: {
-    storage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false,
+    storage, storageKey, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false,
   } });
   cancellations.set(client, transport.cancelPending);
+  logouts.set(client, {
+    pending: async () => await storage.getItem('logout-pending') !== null,
+    begin: () => storage.setItem('logout-pending', 'true'),
+    finish: async () => {
+      for (const suffix of ['', '-code-verifier', '-user']) await storage.removeItem(storageKey + suffix);
+      await storage.removeItem('logout-pending');
+    },
+  });
   clients.set(brand, client);
   return client;
 }

@@ -72,6 +72,8 @@ or Play Console and with the signed release manifest.
 Retry and foreground restore preserve the selected invoice/case. Temporary Auth
 refresh/network failures retain the encrypted session for recovery while customer
 rows/details remain hidden. Definitive invalid/revoked sessions are cleared.
+Logout removes the saved session even without network. It is recorded before it
+starts, so an interrupted logout is completed at the next start before the session is read.
 Resource failures are independent, so unavailable invoices do not block site/support views.
 
 Profile phone edits, notification read status, customer documents, powers of

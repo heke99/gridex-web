@@ -108,7 +108,7 @@ export async function resolve(specifier, context, next) {
   `),shortCircuit:true};
   if (context.parentURL?.endsWith('/useCustomerAccount.ts')) {
     if (specifier === 'react-native') return { url: moduleUrl('export const AppState = globalThis.__mobileFixture.appState;'), shortCircuit: true };
-    if (specifier === './accountClient') return { url: moduleUrl("export const customerApi = 'https://tenant.test'; export function createAccountClient() { return globalThis.__mobileFixture.client; } export function cancelAccountAuth(client) {globalThis.__mobileFixture.cancelAccountAuth?.(client);}"), shortCircuit: true };
+    if (specifier === './accountClient') return { url: moduleUrl("export const customerApi = 'https://tenant.test'; export function createAccountClient() { return globalThis.__mobileFixture.client; } export function cancelAccountAuth(client) {globalThis.__mobileFixture.cancelAccountAuth?.(client);} export const savedLogout = () => globalThis.__mobileFixture.savedLogout ?? {pending:async()=>false,begin:async()=>{},finish:async()=>{}};"), shortCircuit: true };
   }
   if (specifier.startsWith('.') && context.parentURL?.startsWith('file:') && !/\.[a-z]+$/i.test(specifier)) {
     const url = new URL(`${specifier}.ts`, context.parentURL);

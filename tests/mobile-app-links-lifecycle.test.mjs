@@ -391,6 +391,53 @@ test('a linked notification survives a missing target and overlapping older page
   assert.equal(requests.filter(({ path }) => path.endsWith('/notifications')).length, 2);
 });
 
+const pressable = label => view.root.findAllByType('Pressable').find(node => node.findAllByType('Text').some(text => text.children.join('') === label));
+const tap = label => act(async () => pressable(label).props.onPress());
+
+test('a saved session without connection offers a retry instead of the login form', async t => {
+  await setup(t, null, 'customer-a');
+  const { auth } = globalThis.__mobileFixture.client;
+  const refresh = auth.refreshSession;
+  t.after(() => { auth.refreshSession = refresh; });
+  let settle;
+  auth.refreshSession = () => new Promise(resolve => { settle = resolve; });
+  await mountApp(t);
+  const content = () => JSON.stringify(view.toJSON());
+  assert.match(content(), /Kontrollerar din inloggning/);
+  assert.equal(view.root.findAllByType('TextInput').length, 0);
+  const { AuthRetryableFetchError } = await import('../apps/mobile/node_modules/@supabase/supabase-js/dist/index.mjs');
+  await act(async () => settle({ data: { session: null }, error: new AuthRetryableFetchError('Offline', 0) }));
+  assert.match(content(), /Ingen anslutning just nu/);
+  assert.doesNotMatch(content(), /Logga in på Mina sidor/);
+  assert.equal(view.root.findAllByType('TextInput').length, 0);
+  auth.refreshSession = refresh;
+  await tap('Försök igen');
+  assert.ok(pressable('Avtal'));
+  assert.doesNotMatch(content(), /Ingen anslutning just nu/);
+});
+
+test('the e-mail stays after a refused login and is cleared on logout', async t => {
+  await setup(t);
+  const { auth } = globalThis.__mobileFixture.client;
+  const signIn = auth.signInWithPassword;
+  t.after(() => { auth.signInWithPassword = signIn; });
+  const { AuthApiError } = await import('../apps/mobile/node_modules/@supabase/supabase-js/dist/index.mjs');
+  await mountApp(t);
+  const [email, password] = [0, 1].map(index => () => view.root.findAllByType('TextInput')[index]);
+  const login = async () => {
+    await act(async () => { email().props.onChangeText('customer@example.invalid'); password().props.onChangeText('synthetic-password'); });
+    await tap('Logga in');
+  };
+  auth.signInWithPassword = async () => ({ data: { session: null }, error: new AuthApiError('Invalid login credentials', 400, 'invalid_credentials') });
+  await login();
+  assert.match(JSON.stringify(view.toJSON()), /Fel e-post eller lösenord/);
+  assert.deepEqual([email().props.value, password().props.value], ['customer@example.invalid', '']);
+  auth.signInWithPassword = signIn;
+  await login();
+  await tap('Logga ut');
+  assert.deepEqual([email().props.value, password().props.value], ['', '']);
+});
+
 test('Android back leaves an open detail for its list and is otherwise left to the system', async t => {
   await setup(t, linkTo('faktura', invoiceId), 'customer-a');
   stub = async url => {

@@ -549,6 +549,7 @@ test('inactive screens cannot initiate customer reads, document opens or writes'
 test('foreground restore waits for signout and failed signout stays blocked until retried', async () => {
   const unmount = await mount(true);
   const original = fixture.client.auth.signOut;
+  fixture.savedLogout = { pending: async () => false, begin: async () => {}, finish: async () => { if (session) throw new Error('Secure storage unavailable'); } };
   let settle;
   let signOutCalls = 0;
   const setAppState = async state => act(async () => {
@@ -580,10 +581,143 @@ test('foreground restore waits for signout and failed signout stays blocked unti
     assert.equal(session, null);
   } finally {
     fixture.client.auth.signOut = original;
+    delete fixture.savedLogout;
     await unmount();
   }
 });
 
+async function phone(t) {
+  const names = { EXPO_PUBLIC_SUPABASE_URL: 'https://project.supabase.co', EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', EXPO_PUBLIC_CUSTOMER_API_URL: 'https://tenant.test' };
+  const previous = Object.keys(names).map(name => [name, process.env[name]]);
+  Object.assign(process.env, names);
+  const { createClient } = await import('../apps/mobile/node_modules/@supabase/supabase-js/dist/index.mjs');
+  const original = fixture.client;
+  const state = { keys: new Map(), online: true, storage: true, revoked: 0, login: null };
+  const store = action => async (...args) => { if (!state.storage) throw new Error('Secure storage unavailable'); return action(...args); };
+  globalThis.__mobileAdapterFixture = {
+    createClient: (url, key, options) => createClient(url, key, { ...options, auth: { ...options.auth, autoRefreshToken: false } }),
+    get: store(name => state.keys.get(name) ?? null), set: store((name, value) => { state.keys.set(name, value); }), remove: store(name => { state.keys.delete(name); }),
+  };
+  const token = `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, sub: 'customer-a' })).toString('base64url')}.c2ln`;
+  let view;
+  state.stop = async () => { if (view) await act(async () => view.unmount()); view = null; };
+  state.settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+  state.start = async () => {
+    await state.stop();
+    const { createAccountClient, savedLogout, cancelAccountAuth } = await import(`../apps/mobile/src/accountClient.ts?phone=${Math.random()}`);
+    fixture.client = createAccountClient('phone');
+    fixture.savedLogout = savedLogout(fixture.client);
+    fixture.cancelAccountAuth = cancelAccountAuth;
+    fixture.appState.currentState = 'active';
+    await act(async () => { view = Renderer.create(React.createElement(Probe)); });
+    await state.settle();
+  };
+  state.signIn = async (password = 'right') => { await act(async () => current.login('customer@example.test', password)); await state.settle(); };
+  globalThis.fetch = async input => {
+    const url = String(input);
+    if (!state.online) throw new TypeError('Network request failed');
+    if (url.includes('/logout')) { state.revoked++; return new Response(null, { status: 204 }); }
+    if (url.includes('/token')) return state.login?.() ?? Response.json({ access_token: token, refresh_token: 'refresh', token_type: 'bearer', expires_in: 3600, user: { id: 'customer-a' } });
+    return Response.json({ data: { contracts: [{ reference: 'customer-a-contract', name: null, status: null, startDate: null }] } });
+  };
+  t.after(async () => {
+    state.storage = true;
+    await state.stop();
+    fixture.client = original;
+    delete fixture.savedLogout; delete fixture.cancelAccountAuth; delete globalThis.__mobileAdapterFixture;
+    for (const [name, value] of previous) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  await state.start();
+  return state;
+}
+
+test('logging out without network removes the session, and a restart never restores the customer', async t => {
+  const device = await phone(t);
+  await device.signIn();
+  assert.equal(current.rows[0].reference, 'customer-a-contract');
+  device.online = false;
+  await act(async () => current.logout()); await device.settle();
+  assert.deepEqual([current.logoutFailed, current.signedOut, current.error, device.keys.size], [false, true, '', 0]);
+  device.online = true;
+  await device.start();
+  assert.deepEqual([current.authenticated, current.signedOut, current.rows], [false, true, null]);
+  await device.signIn();
+  await device.start();
+  assert.equal(current.rows[0].reference, 'customer-a-contract', 'A new login survives a restart');
+});
+
+test('a logout interrupted or refused by secure storage is finished after a restart before any customer data', async t => {
+  const device = await phone(t);
+  await device.signIn();
+  await fixture.savedLogout.begin();
+  await device.start();
+  assert.deepEqual([current.authenticated, current.signedOut, device.keys.size, device.revoked], [false, true, 0, 1]);
+
+  await device.signIn();
+  const remove = globalThis.__mobileAdapterFixture.remove;
+  globalThis.__mobileAdapterFixture.remove = async () => { throw new Error('Secure storage unavailable'); };
+  await act(async () => current.logout()); await device.settle();
+  assert.equal(current.logoutFailed, true);
+  assert.match(current.error, /Sessionen kunde inte rensas helt/);
+  await device.start();
+  assert.deepEqual([current.authenticated, current.signedOut, current.logoutFailed, current.rows], [false, false, true, null]);
+  await device.signIn();
+  assert.equal(current.authenticated, false, 'Login stays blocked until the old session is gone');
+  globalThis.__mobileAdapterFixture.remove = remove;
+  await act(async () => current.logout()); await device.settle();
+  assert.deepEqual([current.logoutFailed, current.signedOut], [false, true]);
+  assert.equal([...device.keys.keys()].some(name => name.includes('auth-token')), false);
+  await device.start();
+  assert.deepEqual([current.authenticated, current.signedOut], [false, true]);
+});
+
+test('unreadable secure storage at start never restores a session, not even on retry', async t => {
+  const device = await phone(t);
+  await device.signIn();
+  await fixture.savedLogout.begin();
+  const get = globalThis.__mobileAdapterFixture.get;
+  globalThis.__mobileAdapterFixture.get = async (name, ...rest) => { if (name.includes('logout-pending')) throw new Error('Locked'); return get(name, ...rest); };
+  await device.start();
+  assert.deepEqual([current.authenticated, current.restore], [false, 'failed']);
+  await act(async () => { await current.retry(); }); await device.settle();
+  await act(async () => { await current.select('contracts'); });
+  assert.deepEqual([current.authenticated, current.rows], [false, null]);
+  globalThis.__mobileAdapterFixture.get = get;
+  await act(async () => { await current.retry(); }); await device.settle();
+  assert.deepEqual([current.authenticated, current.signedOut, device.keys.size], [false, true, 0]);
+});
+
+test('starting without a connection keeps the saved session and retries on request', async t => {
+  const device = await phone(t);
+  await device.signIn();
+  const { refreshSession } = fixture.client.auth;
+  await device.stop();
+  fixture.client.auth.refreshSession = async () => ({ data: { session: null }, error: new AuthRetryableFetchError('Offline', 0) });
+  let view;
+  await act(async () => { view = Renderer.create(React.createElement(Probe)); }); await device.settle();
+  try {
+    assert.deepEqual([current.authenticated, current.signedOut, current.restore, current.rows], [false, false, 'failed', null]);
+    fixture.client.auth.refreshSession = refreshSession.bind(fixture.client.auth);
+    await act(async () => { await current.retry(); }); await device.settle();
+    assert.deepEqual([current.authenticated, current.restore], [true, null]);
+    assert.equal(current.rows[0].reference, 'customer-a-contract');
+  } finally { await act(async () => view.unmount()); }
+});
+
+test('a refused login gets one message for every reason, separate from connection and service faults', async t => {
+  const device = await phone(t);
+  const attempt = async (login, online = true) => { device.login = login; device.online = online; await device.signIn('attempt'); return current.error; };
+  const refused = 'Fel e-post eller lösenord. Försök igen.';
+  for (const code of ['invalid_credentials', 'user_not_found', 'email_not_confirmed', 'user_banned']) {
+    assert.equal(await attempt(() => Response.json({ code, message: code }, { status: 400 })), refused);
+  }
+  const busy = 'Inloggningen är tillfälligt otillgänglig. Försök igen om en stund.';
+  assert.equal(await attempt(() => Response.json({ code: 'over_request_rate_limit', message: 'limit' }, { status: 429 })), busy);
+  assert.equal(await attempt(() => Response.json({ code: 'unexpected_failure', message: 'fault' }, { status: 500 })), busy);
+  assert.match(await attempt(null, false), /Kontrollera anslutningen/);
+  assert.equal(await attempt(null), '');
+  assert.equal(current.authenticated, true);
+});
 
 test('temporary Auth refresh failure keeps the saved session private and recoverable', async () => {
   const unmount = await mount(true);
