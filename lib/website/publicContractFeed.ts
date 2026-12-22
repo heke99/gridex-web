@@ -189,9 +189,9 @@ function pauseForegroundConfirmation(cacheKey: string) {
 const refreshPublicContractSnapshot = unstable_cache(
   async (
     cacheIdentity: string,
+    _foregroundWindow: number | null,
     customerType: WebsiteCustomerType | null,
     previousVerification: string,
-    _foregroundWindow: number | null,
   ): Promise<OpsPublicContractsSnapshot> => {
     const refreshIdentity = `${cacheIdentity}:${previousVerification}`
     const pending = publicContractRefreshRequests.get(refreshIdentity)
@@ -230,7 +230,7 @@ function refreshPublicContractSnapshotNow(
   previousVerification: string,
 ) {
   const window = Math.floor(Date.now() / (PUBLIC_CONTRACT_DATA_CACHE_SECONDS * 1000))
-  return refreshPublicContractSnapshot(cacheKey, customerType, previousVerification, window)
+  return refreshPublicContractSnapshot(cacheKey, window, customerType, previousVerification)
 }
 
 // The first visitor after a quiet minute receives an old cache entry. That is
@@ -286,7 +286,7 @@ function schedulePublicContractRevalidation(
 
   after(async () => {
     try {
-      await refreshPublicContractSnapshot(cacheKey, customerType ?? null, snapshot.fetched_at, null)
+      await refreshPublicContractSnapshot(cacheKey, null, customerType ?? null, snapshot.fetched_at)
     } catch (error) {
       console.warn(`[${context}] public contracts post-response revalidation failed`, safeOpsError(error))
     } finally {

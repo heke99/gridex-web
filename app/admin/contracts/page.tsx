@@ -163,7 +163,8 @@ export default async function AdminContractsPage() {
           <h1 className="text-3xl font-bold">Elavtal</h1>
           <p className="mt-2 text-gray-400">
             Skapa, namnge och sortera avtalsprodukter för spot, portfölj och
-            fastpris. Publicering sker via prisversioner.
+            fastpris. Listan används internt. Det kunderna ser på gridex.se
+            publiceras i Ops.
           </p>
         </div>
 
@@ -412,7 +413,7 @@ export default async function AdminContractsPage() {
                         value="true"
                         defaultChecked={Boolean(contract.is_featured)}
                       />
-                      Visa som featured på publika avtalssidan
+                      Markera som utvald i den här listan
                     </label>
 
                     <div className="flex flex-wrap gap-3">
@@ -452,9 +453,8 @@ export default async function AdminContractsPage() {
                   </form>
 
                   <p className="text-xs leading-relaxed text-gray-500">
-                    Endast aktiva produkter kan bli synliga i publika flöden.
-                    LIVE-visning styrs fortfarande av publicerad prisversion med
-                    giltigt datum.
+                    Produkten används bara här i admin. Avtal och priser som
+                    kunder ser på gridex.se publiceras i Ops.
                   </p>
                 </div>
               </div>

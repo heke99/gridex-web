@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { supabaseService } from '@/lib/supabase/service'
+import { SUPPORT_CONSOLE_URL } from '@/lib/support/console'
 
 const DEFAULT_RECIPIENT = 'support@gridex.se'
-const INBOX_URL = 'https://support123.gridex.se/contact-requests'
+const INBOX_URL = `${SUPPORT_CONSOLE_URL}/contact-requests`
 const BATCH = 50
 
 type Ticket = { id: string; created_at: string; updated_at: string; metadata: Record<string, unknown> }

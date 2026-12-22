@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import LogoutForm from '@/components/account/LogoutForm'
+import { SUPPORT_CONSOLE_URL } from '@/lib/support/console'
 
 type Role =
   | 'admin'
@@ -85,17 +86,10 @@ const ROLE_NAV: NavItem[] = [
   },
   {
     label: 'Supportpanel',
-    href: '/support-admin',
+    href: SUPPORT_CONSOLE_URL,
     description: 'Kundärenden',
     roles: ['support', 'admin', 'super_admin'],
     permissions: ['support.access'],
-  },
-  {
-    label: 'Partnerpanel',
-    href: '/partner',
-    description: 'Partneröversikt',
-    roles: ['partner', 'admin', 'super_admin'],
-    permissions: ['partner.access'],
   },
 ]
 

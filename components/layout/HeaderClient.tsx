@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import UserMenu from '@/components/account/UserMenu'
 import GridexLogo from '@/components/brand/GridexLogo'
+import { SUPPORT_CONSOLE_URL } from '@/lib/support/console'
 
 type Role =
   | 'admin'
@@ -57,7 +58,6 @@ export default function HeaderClient({ userEmail, roles = [] }: Props) {
   const isAdmin =
     safeRoles.includes('admin') || safeRoles.includes('super_admin')
   const isSupport = safeRoles.includes('support')
-  const isPartner = safeRoles.includes('partner')
 
   return (
     <header
@@ -115,9 +115,8 @@ export default function HeaderClient({ userEmail, roles = [] }: Props) {
               { label: 'Mina sidor', href: '/dashboard' },
               ...(isAdmin ? [{ label: 'Adminpanel', href: '/admin' }] : []),
               ...(isSupport
-                ? [{ label: 'Supportpanel', href: '/support-admin' }]
+                ? [{ label: 'Supportpanel', href: SUPPORT_CONSOLE_URL }]
                 : []),
-              ...(isPartner ? [{ label: 'Partnerpanel', href: '/partner' }] : []),
             ]}
           />
         </div>
@@ -204,7 +203,7 @@ export default function HeaderClient({ userEmail, roles = [] }: Props) {
 
             {isSupport && (
               <Link
-                href="/support-admin"
+                href={SUPPORT_CONSOLE_URL}
                 className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/85"
                 onClick={() => setMobileOpen(false)}
               >
@@ -212,15 +211,6 @@ export default function HeaderClient({ userEmail, roles = [] }: Props) {
               </Link>
             )}
 
-            {isPartner && (
-              <Link
-                href="/partner"
-                className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/85"
-                onClick={() => setMobileOpen(false)}
-              >
-                Partnerpanel
-              </Link>
-            )}
           </div>
         </div>
       )}

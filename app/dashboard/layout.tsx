@@ -6,6 +6,7 @@ import { createSupabaseServerClient, getVerifiedServerUser } from '@/lib/supabas
 import { isAuthServiceUnavailable } from '@/lib/supabase/authAvailability'
 import UserMenu from '@/components/account/UserMenu'
 import DashboardNav from './ui/DashboardNav'
+import { SUPPORT_CONSOLE_URL } from '@/lib/support/console'
 import { loadUserPermissionsWithClient } from '@/lib/auth/permissions'
 import { PermissionsProvider } from '@/components/auth/PermissionsProvider'
 import AuthSessionSync from '@/components/auth/AuthSessionSync'
@@ -118,7 +119,6 @@ export default async function DashboardLayout({
 
   const isAdmin = roles.includes('admin') || roles.includes('super_admin')
   const isSupport = roles.includes('support')
-  const isPartner = roles.includes('partner')
 
   const roleLabel = getUserMenuRoleLabel(roles)
   const roleBadges = getVisibleRoleBadges(roles)
@@ -146,11 +146,8 @@ export default async function DashboardLayout({
                     items={[
                       { label: 'Översikt', href: '/dashboard' },
                       { label: 'Profil', href: '/dashboard/profile' },
-                      ...(isPartner
-                        ? [{ label: 'Partnerpanel', href: '/partner' }]
-                        : []),
                       ...(isSupport
-                        ? [{ label: 'Supportpanel', href: '/support-admin' }]
+                        ? [{ label: 'Supportpanel', href: SUPPORT_CONSOLE_URL }]
                         : []),
                     ]}
                   />
@@ -183,8 +180,7 @@ export default async function DashboardLayout({
                 items={[
                   { label: 'Översikt', href: '/dashboard' },
                   { label: 'Profil', href: '/dashboard/profile' },
-                  ...(isPartner ? [{ label: 'Partnerpanel', href: '/partner' }] : []),
-                  ...(isSupport ? [{ label: 'Supportpanel', href: '/support-admin' }] : []),
+                  ...(isSupport ? [{ label: 'Supportpanel', href: SUPPORT_CONSOLE_URL }] : []),
                 ]}
               />
             </div>
