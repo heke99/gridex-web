@@ -247,15 +247,98 @@ test('catalogue age is enforced on a Next cache hit independently of background 
   const second = await f.request(false).load()
   assert.equal(second.snapshot.stale, true)
   assert.equal(second.snapshot.stale_reason, 'cached_snapshot_age')
+  assert.equal(f.calls, 1, 'OPS is asked before an old catalogue is reported as stale')
 
   elapsed = 901_000
   await assert.rejects(f.request(false).load(), { code: 'public_contract_snapshot_expired', status: 503 })
-  assert.equal(f.calls, 1, 'an expired Next entry gets one foreground verification attempt')
+  assert.equal(f.calls, 2, 'an expired Next entry gets one foreground verification attempt')
   f.state.providerSnapshot = { ...f.state.snapshot, fetched_at: new Date(clock + elapsed).toISOString(), upstream_status: 304 }
   f.advance(16_000)
   const recovered = await f.request(false).load()
   assert.equal(recovered.snapshot.stale, false)
   assert.equal(recovered.snapshot.upstream_status, 304)
+})
+
+function quietSite(t, identity) {
+  const f = fixture(t)
+  const originalNow = Date.now, start = originalNow()
+  let elapsed = 0
+  Date.now = () => start + elapsed
+  t.after(() => { Date.now = originalNow })
+  f.state.identity = identity
+  f.state.snapshot.fetched_at = new Date(start).toISOString()
+  return {
+    f,
+    // Both clocks move: the application's and the one that expires Next entries.
+    idle(ms) { elapsed += ms; f.advance(ms) },
+    confirmed() { return { ...f.state.snapshot, fetched_at: new Date(start + elapsed).toISOString() } },
+    async visit() {
+      const r = f.request(false)
+      const feed = await r.load()
+      return { stale: feed.snapshot.stale, drain: () => r.drain() }
+    },
+  }
+}
+
+test('the first visitor after a quiet period does not see signup paused while OPS is healthy', async t => {
+  const { f, idle, confirmed, visit } = quietSite(t, 'synthetic-quiet')
+  await (await visit()).drain()
+  for (const pause of [61_000, 300_000, 840_000]) {
+    idle(pause)
+    f.state.providerSnapshot = confirmed()
+    const before = f.calls
+    const first = await visit()
+    assert.equal(first.stale, false, `paused after ${pause} ms`)
+    assert.equal(f.calls, before + 1)
+    f.state.snapshot = f.state.providerSnapshot
+    await first.drain()
+  }
+})
+
+test('an OPS outage still pauses signup and is not asked again by every visitor', async t => {
+  const { f, idle, confirmed, visit } = quietSite(t, 'synthetic-outage')
+  await (await visit()).drain()
+  idle(120_000)
+  f.status = 503
+  assert.equal((await visit()).stale, true)
+  const attempts = f.calls
+  assert.equal((await visit()).stale, true)
+  assert.equal(f.calls, attempts, 'the next visitor does not wait for the same outage')
+  idle(16_000)
+  f.status = 200
+  f.state.providerSnapshot = confirmed()
+  assert.equal((await visit()).stale, false, 'signup opens again when OPS answers')
+})
+
+test('a slow OPS answer does not hold the page and is used by the next visitor', async t => {
+  const { f, idle, confirmed, visit } = quietSite(t, 'synthetic-slow')
+  await (await visit()).drain()
+  idle(120_000)
+  f.state.providerSnapshot = confirmed()
+  let release
+  f.state.providerGate = new Promise(resolve => { release = resolve })
+  t.after(() => release())
+  const started = performance.now()
+  const waiting = await visit()
+  assert.equal(waiting.stale, true)
+  assert.ok(performance.now() - started < 4_000)
+  release()
+  f.state.providerGate = null
+  await waiting.drain()
+  idle(16_000)
+  assert.equal((await visit()).stale, false)
+})
+
+test('an old confirmation is never served again when the catalogue has expired', async t => {
+  const { f, idle, confirmed, visit } = quietSite(t, 'synthetic-expired')
+  await (await visit()).drain()
+  // The same expired catalogue is confirmed twice, 20 minutes apart. Next keeps
+  // the first confirmation and would serve it once more while revalidating.
+  for (let round = 0; round < 2; round += 1) {
+    idle(1_200_000)
+    f.state.providerSnapshot = confirmed()
+    assert.equal((await visit()).stale, false)
+  }
 })
 
 test('public monthly spot averages reuse the Next data cache independently of the process cache', async t => {

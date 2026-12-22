@@ -22,7 +22,7 @@ const OriginalDate = Date, nativeFetch = globalThis.fetch
 let clock = OriginalDate.now(), durable = null, upstreamStatus = 200, requestAdvanceMs = 0
 let notModifiedEtag = '"cold-catalogue"'
 const calls = [], reads = [], portfolioCalls = [], catalogueBytes = []
-let rejectRenewal = false
+let rejectRenewal = false, silentUpstream = false
 globalThis.Date = class extends OriginalDate {
   constructor(...args) { super(...(args.length ? args : [clock])) }
   static now() { return clock }
@@ -86,6 +86,7 @@ globalThis.fetch = async (input, init = {}) => {
   calls.push(new Headers(init.headers).get('If-None-Match'))
   clock += requestAdvanceMs
   requestAdvanceMs = 0
+  if (silentUpstream) return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }))
   if (upstreamStatus === 503) return json({ error: { code: 'PUBLIC_CONTRACTS_TEMPORARILY_UNAVAILABLE', message: 'Synthetic outage', retryable: true }, request_id: fixture.request_id, contract_schema_version: version }, 503, { 'Retry-After': '120' })
   const response = calls.at(-1)
     ? new Response(null, { status: 304, headers: { ETag: notModifiedEtag, 'X-Gridex-Contract-Version': version } })
@@ -126,6 +127,20 @@ try {
   const fallback = await fetchOpsPublicContractsSnapshot(null)
   assert.equal(fallback.stale, true, 'a still-eligible last-known-good fallback remains available')
   assert.equal(fallback.source, 'stale-cache')
+
+  silentUpstream = true
+  const readsBeforeSilence = reads.length
+  const silent = await fetchOpsPublicContractsSnapshot(null, { signal: AbortSignal.timeout(20) })
+  assert.equal(silent.stale, true, 'a silent OPS serves the saved catalogue')
+  assert.equal(silent.stale_reason, 'ops_request_timeout')
+  assert.equal(reads.length, readsBeforeSilence, 'the deadline is not extended by another snapshot read')
+  await assert.rejects(fetchOpsPublicContractsSnapshot(null, { allowStaleFallback: false, signal: AbortSignal.timeout(20) }),
+    { name: 'TimeoutError' }, 'strict quote checks never continue on a silent OPS')
+  const closed = new AbortController()
+  setTimeout(() => closed.abort(), 20)
+  await assert.rejects(fetchOpsPublicContractsSnapshot(null, { signal: closed.signal }), { name: 'AbortError' },
+    'a visitor who left gets no catalogue')
+  silentUpstream = false
 
   upstreamStatus = 200
   publicContractsCache.clear() // Model a different cold server instance.

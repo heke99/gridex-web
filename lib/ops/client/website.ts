@@ -950,7 +950,16 @@ export async function fetchOpsPublicContractsSnapshot(
       },
     )
   } catch (error) {
-    options.signal?.throwIfAborted()
+    // A silent OPS is the same outage as a 5xx answer. Use the copy already
+    // read, without more I/O after the caller's deadline. Any other abort
+    // means that nobody is waiting for the catalogue.
+    if (options.signal?.aborted) {
+      const deadlineReached = options.signal.reason?.name === 'TimeoutError'
+      if (deadlineReached && allowStaleFallback && cached && withinFallbackBudget(cached)) {
+        return snapshotFromCacheEntry(cached, { source: 'stale-cache', stale: true, staleReason: 'ops_request_timeout' })
+      }
+      options.signal.throwIfAborted()
+    }
     const fallbackCached = allowStaleFallback && publicContractsFallbackEligible(error)
       ? await eligibleFallback()
       : undefined
