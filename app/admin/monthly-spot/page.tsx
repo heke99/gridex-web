@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { requirePermissionServer } from '@/lib/auth/requirePermissionServer'
 import { logPermissionAudit } from '@/lib/auth/audit'
 import { requireAdminAccess, requireAdminPageAccess } from '@/lib/admin/guards'
+import { canPublishSpotBasis } from '@/lib/admin/spotAccess'
 import { previousMonth } from '@/lib/integrations/spotMarket'
 import { supabaseService } from '@/lib/supabase/service'
 import { loadWebsitePublicContractFeed } from '@/lib/website/publicContractFeed'
@@ -42,10 +43,6 @@ type SpotRevision = { revision: number; year: number; month: number; source: str
 type SearchParams = {
   year?: string
   month?: string
-}
-
-function canPublishSpotBasis(context: { roles: string[]; permissions: string[] }) {
-  return context.roles.includes('admin') || context.permissions.includes('spot.publish')
 }
 
 async function getSpotPublishActor() {

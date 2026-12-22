@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { createSupabaseServerClient } from '@/lib/supabase/server'
+import { supabaseService } from '@/lib/supabase/service'
 import { logPermissionAudit } from '@/lib/auth/audit'
 import { requireAdminActionAccess } from '@/lib/admin/guards'
 
@@ -9,15 +9,9 @@ function str(value: FormDataEntryValue | null): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-async function requireRbacWrite() {
-  const ctx = await requireAdminActionAccess({
-    anyOf: ['rbac.write', 'admin.access'],
-  })
-
-  const supabase = await createSupabaseServerClient()
-
-  return { ctx, supabase }
-}
+// The database accepts these changes only from the server, so this check is the
+// whole access decision. admin.access opens the console and is not enough.
+const requireRbacWrite = () => requireAdminActionAccess({ allOf: ['rbac.write'] })
 
 /* -------------------------
    Roles
@@ -30,9 +24,9 @@ export async function createRole(formData: FormData) {
     throw new Error('Missing role name')
   }
 
-  const { ctx, supabase } = await requireRbacWrite()
+  const ctx = await requireRbacWrite()
 
-  const { error } = await supabase
+  const { error } = await supabaseService
     .from('roles')
     .insert({ name, description })
 
@@ -51,6 +45,18 @@ export async function createRole(formData: FormData) {
   revalidatePath('/admin/rbac/assignments')
 }
 
+/** Without these two, no super admin could reach this page to undo the change. */
+async function refuseLockout(roleId: string, permissionId: string) {
+  const [role, permission] = await Promise.all([
+    supabaseService.from('roles').select('name').eq('id', roleId).maybeSingle<{ name: string }>(),
+    supabaseService.from('permissions').select('name').eq('id', permissionId).maybeSingle<{ name: string }>(),
+  ])
+  if (role.error || permission.error) throw new Error('Rollen kunde inte kontrolleras.')
+  if (role.data?.name === 'super_admin' && ['rbac.write', 'admin.access'].includes(permission.data?.name ?? '')) {
+    throw new Error('Behörigheten kan inte tas bort från super_admin.')
+  }
+}
+
 export async function toggleRolePermission(formData: FormData) {
   const roleId = str(formData.get('role_id'))
   const permissionId = str(formData.get('permission_id'))
@@ -60,10 +66,10 @@ export async function toggleRolePermission(formData: FormData) {
     throw new Error('Missing role_id/permission_id')
   }
 
-  const { ctx, supabase } = await requireRbacWrite()
+  const ctx = await requireRbacWrite()
 
   if (enabled) {
-    const { error } = await supabase
+    const { error } = await supabaseService
       .from('role_permissions')
       .upsert({
         role_id: roleId,
@@ -74,7 +80,8 @@ export async function toggleRolePermission(formData: FormData) {
       throw new Error(error.message)
     }
   } else {
-    const { error } = await supabase
+    await refuseLockout(roleId, permissionId)
+    const { error } = await supabaseService
       .from('role_permissions')
       .delete()
       .eq('role_id', roleId)
@@ -107,9 +114,9 @@ export async function createPermission(formData: FormData) {
     throw new Error('Missing permission name')
   }
 
-  const { ctx, supabase } = await requireRbacWrite()
+  const ctx = await requireRbacWrite()
 
-  const { error } = await supabase
+  const { error } = await supabaseService
     .from('permissions')
     .insert({ name, description })
 

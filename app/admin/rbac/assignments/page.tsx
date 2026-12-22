@@ -1,5 +1,6 @@
 import RBACUserTable from '@/components/admin/RBACUserTable'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { supabaseService } from '@/lib/supabase/service'
 import { createUserWithRole } from './actions'
 
 export const dynamic = 'force-dynamic'
@@ -70,11 +71,10 @@ export default async function AssignmentsPage({
 }: {
   searchParams?: Promise<SearchParams>
 }) {
-  const ctx = await requireAdminPageAccess({
-    anyOf: ['rbac.write', 'admin.access'],
-  })
+  await requireAdminPageAccess({ allOf: ['rbac.write'] })
 
-  const supabase = ctx.supabase
+  // Row security shows a signed-in browser only its own roles.
+  const supabase = supabaseService
   const resolvedSearchParams = searchParams ? await searchParams : {}
 
   const q = resolvedSearchParams.q ?? ''
@@ -140,6 +140,7 @@ export default async function AssignmentsPage({
     ? await supabase
         .from('user_roles')
         .select('user_id,role,is_active')
+        .is('company_id', null)
         .in('user_id', userIds)
         .returns<UserRoleRow[]>()
     : { data: [], error: null }

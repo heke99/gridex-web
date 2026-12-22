@@ -16,6 +16,7 @@ export default async function PermissionsPage() {
   })
 
   const supabase = ctx.supabase
+  const readOnly = !ctx.permissions.includes('rbac.write')
 
   const { data, error } = await supabase
     .from('permissions')
@@ -51,7 +52,7 @@ export default async function PermissionsPage() {
             placeholder="description"
             className="rounded-xl border border-gray-800 bg-black/40 px-3 py-2 text-sm"
           />
-          <button className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90">
+          <button disabled={readOnly} className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90 disabled:opacity-60">
             Skapa permission
           </button>
         </form>

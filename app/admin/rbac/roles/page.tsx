@@ -27,6 +27,7 @@ export default async function RolesPage() {
   })
 
   const supabase = ctx.supabase
+  const readOnly = !ctx.permissions.includes('rbac.write')
 
   const { data: roles, error: rolesError } = await supabase
     .from('roles')
@@ -83,7 +84,7 @@ export default async function RolesPage() {
             placeholder="description"
             className="rounded-xl border border-gray-800 bg-black/40 px-3 py-2 text-sm"
           />
-          <button className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90">
+          <button disabled={readOnly} className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90 disabled:opacity-60">
             Skapa role
           </button>
         </form>
@@ -132,8 +133,9 @@ export default async function RolesPage() {
                             />
 
                             <button
+                              disabled={readOnly}
                               className={[
-                                'rounded-full border px-2 py-1 text-[11px] transition',
+                                'rounded-full border px-2 py-1 text-[11px] transition disabled:opacity-60',
                                 enabled
                                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/15'
                                   : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10',

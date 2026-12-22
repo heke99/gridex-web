@@ -1,8 +1,8 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { createSupabaseServerClient } from '@/lib/supabase/server'
 import { supabaseService } from '@/lib/supabase/service'
+import { setGlobalRole } from '@/lib/admin/globalRole'
 import { requireAdminActionAccess } from '@/lib/admin/guards'
 import { logPermissionAudit } from '@/lib/auth/audit'
 
@@ -25,22 +25,13 @@ type CreateUserForm = {
   role: string
 }
 
-type ExistingUserRoleRow = {
-  user_id: string
-  role: string
-}
-
 function str(value: FormDataEntryValue | null): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-async function requireAssignmentsWrite() {
-  const ctx = await requireAdminActionAccess({
-    anyOf: ['rbac.write', 'admin.access'],
-  })
-
-  return ctx
-}
+// The database accepts these changes only from the server, so this check is the
+// whole access decision. admin.access opens the console and is not enough.
+const requireAssignmentsWrite = () => requireAdminActionAccess({ allOf: ['rbac.write'] })
 
 /* ------------------------------------------
    CREATE USER (ENTERPRISE)
@@ -87,16 +78,13 @@ export async function createUserWithRole(formData: FormData) {
     throw new Error(profileError.message)
   }
 
-  const { error: roleError } = await supabaseService
-    .from('user_roles')
-    .upsert({
-      user_id: userId,
-      role: payload.role,
-      is_active: true,
-    })
-
-  if (roleError) {
-    throw new Error(roleError.message)
+  try {
+    await setGlobalRole(supabaseService, userId, payload.role, true)
+  } catch (error) {
+    // This ID comes only from the successful create above.
+    const { error: rollbackError } = await supabaseService.auth.admin.deleteUser(userId)
+    if (rollbackError) throw new Error('Rollen kunde inte sparas och det nya kontot kunde inte tas bort.')
+    throw error
   }
 
   await logPermissionAudit({
@@ -121,17 +109,17 @@ export async function createUserWithRole(formData: FormData) {
 
 export async function deactivateUser(formData: FormData) {
   const ctx = await requireAssignmentsWrite()
-  const supabase = await createSupabaseServerClient()
 
   const userId = str(formData.get('user_id'))
 
   if (!userId) {
     throw new Error('Missing user_id')
   }
+  if (userId === ctx.userId) throw new Error('Du kan inte inaktivera ditt eget konto.')
 
-  const { error } = await supabase
+  const { error } = await supabaseService
     .from('user_roles')
-    .update({ is_active: false })
+    .update({ is_active: false, status: 'inactive' })
     .eq('user_id', userId)
 
   if (error) {
@@ -157,7 +145,6 @@ export async function deactivateUser(formData: FormData) {
 
 export async function setUserRoleActive(formData: FormData) {
   const ctx = await requireAssignmentsWrite()
-  const supabase = await createSupabaseServerClient()
 
   const payload: RoleForm = {
     user_id: str(formData.get('user_id')),
@@ -171,40 +158,10 @@ export async function setUserRoleActive(formData: FormData) {
 
   const isActive = payload.active === 'true'
 
-  const { data: existing, error: readError } = await supabase
-    .from('user_roles')
-    .select('user_id,role')
-    .eq('user_id', payload.user_id)
-    .eq('role', payload.role)
-    .maybeSingle<ExistingUserRoleRow>()
-
-  if (readError) {
-    throw new Error(readError.message)
+  if (payload.user_id === ctx.userId && payload.role === 'super_admin' && !isActive) {
+    throw new Error('Du kan inte ta bort din egen super_admin-roll.')
   }
-
-  if (existing) {
-    const { error } = await supabase
-      .from('user_roles')
-      .update({ is_active: isActive })
-      .eq('user_id', payload.user_id)
-      .eq('role', payload.role)
-
-    if (error) {
-      throw new Error(error.message)
-    }
-  } else {
-    const { error } = await supabase
-      .from('user_roles')
-      .insert({
-        user_id: payload.user_id,
-        role: payload.role,
-        is_active: isActive,
-      })
-
-    if (error) {
-      throw new Error(error.message)
-    }
-  }
+  await setGlobalRole(supabaseService, payload.user_id, payload.role, isActive)
 
   await logPermissionAudit({
     actorId: ctx.userId,
@@ -226,7 +183,6 @@ export async function setUserRoleActive(formData: FormData) {
 
 export async function setUserPermissionOverride(formData: FormData) {
   const ctx = await requireAssignmentsWrite()
-  const supabase = await createSupabaseServerClient()
 
   const payload: PermissionForm = {
     user_id: str(formData.get('user_id')),
@@ -241,7 +197,7 @@ export async function setUserPermissionOverride(formData: FormData) {
   const isEnabled = payload.enabled === 'true'
 
   if (isEnabled) {
-    const { error } = await supabase
+    const { error } = await supabaseService
       .from('user_permissions')
       .upsert({
         user_id: payload.user_id,
@@ -252,7 +208,7 @@ export async function setUserPermissionOverride(formData: FormData) {
       throw new Error(error.message)
     }
   } else {
-    const { error } = await supabase
+    const { error } = await supabaseService
       .from('user_permissions')
       .delete()
       .eq('user_id', payload.user_id)

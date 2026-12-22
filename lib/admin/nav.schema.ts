@@ -147,7 +147,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         label: 'RBAC assignments',
         href: '/admin/rbac/assignments',
         description: 'Assign roles, overrides, deactivate users',
-        access: { anyOf: ['rbac.write', 'admin.access'] },
+        access: { anyOf: ['rbac.write'] },
       },
       {
         label: 'RBAC permissions',
