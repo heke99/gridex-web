@@ -1693,7 +1693,7 @@ test('native fleet unassigned details use the selected period, retry the same pa
     const vehicleCosts = fleetVehicleCostsFixture(account,month);
     await act(async () => details[0].resolve({data:vehicleCosts}));
     assert.doesNotMatch(rendered(),/Visa poster utan fordonskoppling/);
-    await press(/^Tillbaka till kostnadsperioderna$/);
+    await act(async () => { assert.equal(globalThis.__androidBack.at(-1)(), true); });
     await press(/^Visa fordonsfördelning för 2024-10$/);
     await act(async () => details[1].resolve({data:{...vehicleCosts,unassignedItemsAvailable:true}}));
     assert.equal(unassigned.length,0);
@@ -1707,7 +1707,7 @@ test('native fleet unassigned details use the selected period, retry the same pa
     await act(async () => unassigned[1].resolve({error:'unavailable'}));
     await press(/^Försök hämta uppgifterna igen$/);
     assert.deepEqual(unassigned[2].query,{account,month,cursor:'second_evidence'});
-    await press(/^Tillbaka till fordonsfördelningen$/);
+    await act(async () => { assert.equal(globalThis.__androidBack.at(-1)(), true); });
     assert.equal(unassigned[2].signal.aborted,true);
     assert.deepEqual(details[2].query,{account,month});
     await act(async () => details[2].resolve({data:{...vehicleCosts,unassignedItemsAvailable:true}}));

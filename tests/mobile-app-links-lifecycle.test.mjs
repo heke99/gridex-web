@@ -390,3 +390,23 @@ test('a linked notification survives a missing target and overlapping older page
   assert.deepEqual(state.rows.map(row => row.reference), [recent.reference, older.reference]);
   assert.equal(requests.filter(({ path }) => path.endsWith('/notifications')).length, 2);
 });
+
+test('Android back leaves an open detail for its list and is otherwise left to the system', async t => {
+  await setup(t, linkTo('faktura', invoiceId), 'customer-a');
+  stub = async url => {
+    const path = new URL(url).pathname;
+    return path.endsWith(invoiceId) ? invoice() : path.endsWith('/invoices') ? baseData('invoices', [])
+      : path.endsWith(caseId) ? support() : path.endsWith('/support') ? baseData('support', []) : contracts();
+  };
+  await mountApp(t);
+  const listeners = globalThis.__androidBack;
+  const screen = name => assert.ok(view.root.findByProps({ testID: `customer-${name}-idle` }));
+  for (const [detail, list] of [['invoiceDetail', 'invoices'], ['supportDetail', 'support']]) {
+    if (detail === 'supportDetail') await act(async () => send(linkTo('support', caseId)));
+    screen(detail);
+    assert.equal(listeners.length, 1);
+    await act(async () => assert.equal(listeners.at(-1)(), true));
+    screen(list);
+    assert.equal(listeners.length, 0);
+  }
+});

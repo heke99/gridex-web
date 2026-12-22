@@ -102,6 +102,10 @@ export async function resolve(specifier, context, next) {
   if (context.parentURL?.endsWith('/PhoneEditor.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', TextInput='TextInput';"),shortCircuit:true};
   if (context.parentURL?.endsWith('/MarketPrices.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', ActivityIndicator='ActivityIndicator'; export const AppState=globalThis.__marketFixture;"),shortCircuit:true};
   if (context.parentURL?.endsWith('/ContractActions.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View'; export const Linking={openURL:(...args)=>globalThis.__contractLinkFixture(...args)};"),shortCircuit:true};
+  if (context.parentURL?.endsWith('/useAndroidBack.ts') && specifier === 'react-native') return {url:moduleUrl(`
+    const listeners = globalThis.__androidBack ??= [];
+    export const BackHandler = {addEventListener(_event, listener) { listeners.push(listener); return {remove: () => { listeners.splice(listeners.indexOf(listener), 1); }}; }};
+  `),shortCircuit:true};
   if (context.parentURL?.endsWith('/useCustomerAccount.ts')) {
     if (specifier === 'react-native') return { url: moduleUrl('export const AppState = globalThis.__mobileFixture.appState;'), shortCircuit: true };
     if (specifier === './accountClient') return { url: moduleUrl("export const customerApi = 'https://tenant.test'; export function createAccountClient() { return globalThis.__mobileFixture.client; } export function cancelAccountAuth(client) {globalThis.__mobileFixture.cancelAccountAuth?.(client);}"), shortCircuit: true };

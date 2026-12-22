@@ -12,6 +12,7 @@ import { PhoneEditor } from './PhoneEditor';
 import { CustomerExtraPanel } from './CustomerExtraPanel';
 import { useCustomerAccount } from './useCustomerAccount';
 import { useChargingLinkExpired } from './useChargingLinkExpired';
+import { useAndroidBack } from './useAndroidBack';
 import { customerWebOrigin } from './accountClient';
 import { SupportComposer } from './SupportComposer';
 import { InvoicePanel, SupportPanel } from './CustomerDetailPanels';
@@ -66,6 +67,9 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
   const dismissChargingTarget = () => {
     if (chargingLinkSequence !== undefined) customerLinks?.resolve(chargingLinkSequence);
   };
+  const detailList = consumption || charging ? null : a.resource === 'invoiceDetail' ? 'invoices' : a.resource === 'supportDetail' ? 'support' : null;
+  useAndroidBack(!a.active || !a.authenticated ? null : chargingTarget ? dismissChargingTarget
+    : detailList ? () => { if (!a.navigationBlocked) void a.switchView(detailList); } : null);
   useEffect(() => {
     if (!pendingPush || !a.account || !a.active || a.busy || !openCustomerLink || !consumePush || !bindPush) return;
     const account = a.account;

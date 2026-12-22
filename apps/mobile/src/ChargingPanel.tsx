@@ -1,6 +1,7 @@
 import {EnergyEditor,BatteryEditor,confirmDraftLoss} from './EnergyEditor';
 import type {PlanCall} from '../../../packages/mobile-foundation/src/energyPlan';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useAndroidBack } from './useAndroidBack';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
@@ -32,6 +33,7 @@ const homeSettlementErrors: Record<ChargingReadError, string> = {
 function HomeSettlementPanel({account,subscription,theme,read,back}: {
   account:string; subscription:string; theme:MobileBrand['theme']; read:ChargingHomeSettlementsRead; back:() => void;
 }) {
+  useAndroidBack(back);
   const readSubscription = useCallback<ChargingPageRead<ChargingHomeSettlements>>(async (query, signal) => {
     const result = await read({...query,subscription}, signal);
     return 'data' in result && result.data.subscriptionId !== subscription ? {error:'unavailable'} : result;

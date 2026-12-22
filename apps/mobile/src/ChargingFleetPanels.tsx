@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { useAndroidBack } from './useAndroidBack';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
@@ -106,6 +107,7 @@ function VehicleCostTotals({ totals, theme }: { totals: ChargingFleetVehicleCost
 function FleetUnassignedCosts({account,month,theme,read,back}: {
   account:string; month:string; theme:Theme; read:ChargingFleetUnassignedCostsRead; back:() => void;
 }) {
+  useAndroidBack(back);
   const readPeriod = useCallback<ChargingPageRead<ChargingFleetUnassignedCosts>>(async (query,signal) => {
     const result = await read({...query,month},signal);
     return 'data' in result && result.data.month !== month ? {error:'unavailable'} : result;
@@ -134,6 +136,7 @@ function FleetVehicleCosts({ account, month, theme, read, readUnassigned, back }
   account: string; month: string; theme: Theme; read: ChargingFleetVehicleCostsRead;
   readUnassigned: ChargingFleetUnassignedCostsRead; back: () => void;
 }) {
+  useAndroidBack(back);
   const [unassignedOpen,setUnassignedOpen] = useState(false);
   const readPeriod = useCallback<ChargingPageRead<ChargingFleetVehicleCosts>>(async (query, signal) => {
     const result = await read({ ...query, month }, signal);
