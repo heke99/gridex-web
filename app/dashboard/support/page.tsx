@@ -10,6 +10,7 @@ import {
   getPortalSession,
   getVerifiedContractContext,
 } from '@/lib/customerPortal/service'
+import { customerSupportStatusLabel } from '@/packages/mobile-foundation/src/customerDetails'
 import { addSupportMessageAction } from './actions'
 import CreateSupportForm from '@/components/support/CreateSupportForm'
 import AttachmentUpload from '@/components/support/AttachmentUpload'
@@ -53,21 +54,6 @@ function getClosedTicketMessage(status: string) {
   }
 
   return ''
-}
-
-function getStatusLabel(status: string) {
-  switch (status) {
-    case 'received':
-      return 'Öppet'
-    case 'in_progress':
-      return 'Under behandling'
-    case 'resolved':
-      return 'Löst'
-    case 'closed':
-      return 'Avslutat'
-    default:
-      return 'Status uppdateras'
-  }
 }
 
 function getStatusBadgeClass(status: string) {
@@ -212,7 +198,7 @@ async function SupportHistory({ identity, params }: { identity: OpsPortalIdentit
                         ticket.status
                       )}`}
                     >
-                      {getStatusLabel(ticket.status)}
+                      {customerSupportStatusLabel(ticket.status)}
                     </span>
                   </div>
                 </div>

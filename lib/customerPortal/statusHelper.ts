@@ -2,56 +2,8 @@
 // This file defines functions for displaying status labels, next step descriptions and missing field labels
 // consistently across the customer portal. If a status or field is unknown the helper will return a safe fallback.
 
-export function statusLabel(status?: string | null): string {
-  // Normalize null/undefined to empty string
-  const code = status ?? ''
-  switch (code) {
-    case 'application_received':
-      return 'Teckning mottagen'
-    case 'needs_facility_data':
-    case 'facility_data_requested':
-      return 'Anläggningsuppgifter kontrolleras'
-    case 'awaiting_customer_action':
-      return 'Komplettering kan behövas'
-    case 'awaiting_grid_owner_response':
-      return 'Väntar på nätägare'
-    case 'facility_verified':
-      return 'Anläggning verifierad'
-    case 'ready_for_switch':
-      return 'Redo för nästa steg'
-    case 'switch_requested':
-      return 'Leverantörsbyte påbörjat'
-    case 'switch_confirmed':
-      return 'Leverantörsbyte bekräftat'
-    case 'active_customer':
-    case 'active':
-      return 'Aktiv kund'
-    case 'accepted':
-      return 'Godkänt'
-    case 'revoked':
-      return 'Återkallad'
-    case 'expired':
-      return 'Utgången'
-    case 'rejected_or_cancelled':
-      return 'Avbruten eller nekad'
-    default:
-      return 'Status uppdateras'
-  }
-}
-
-export function contractStatusLabel(status?: string | null): string {
-  switch (status) {
-    case 'draft': return 'Utkast'
-    case 'pending_signature': return 'Väntar på signering'
-    case 'signature_failed': return 'Signering misslyckades'
-    case 'signed': return 'Signerat'
-    case 'active': return 'Aktivt'
-    case 'terminated': return 'Uppsagt'
-    case 'cancelled': return 'Avbrutet'
-    case 'expired': return 'Utgånget'
-    default: return statusLabel(status)
-  }
-}
+// The customer app shows the same labels.
+export { contractStatusLabel, powerOfAttorneyScopeLabel, powerOfAttorneyStatusLabel, statusLabel } from '../../packages/mobile-foundation/src/customerDetails'
 
 export function supplierSwitchStatusLabel(status: string): string | null {
   switch (status) {
@@ -82,27 +34,6 @@ export function supplierSwitchStatusLabel(status: string): string | null {
     case 'canceled':
     case 'rejected_or_cancelled': return 'Leverantörsbytet behöver hanteras'
     default: return null
-  }
-}
-
-export function powerOfAttorneyStatusLabel(status?: string | null): string {
-  switch (status) {
-    case 'signed': return 'Signerad'
-    case 'active': return 'Giltig'
-    case 'revoked': return 'Återkallad'
-    case 'expired': return 'Utgången'
-    default: return statusLabel(status)
-  }
-}
-
-export function powerOfAttorneyScopeLabel(scope: string): string {
-  switch (scope) {
-    case 'supplier_switch': return 'Leverantörsbyte'
-    case 'facility_information_lookup':
-    case 'facility_data_request': return 'Inhämtning av anläggningsuppgifter'
-    case 'metering_point_lookup': return 'Inhämtning av mätpunktsuppgifter'
-    case 'metering_values': return 'Mottagning av mätvärden'
-    default: return 'Okänt ändamål'
   }
 }
 

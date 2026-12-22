@@ -23,3 +23,26 @@ test('native agreement cards show current first, separate mixed pricing and pres
   assert.doesNotMatch(upcomingText, /Faktiskt startdatum|Fast energipris/);
   await act(async () => view.unmount());
 });
+
+test('support, document and authorization details use Swedish labels, dates and numbers', async () => {
+  const { SupportPanel, InvoicePanel } = await import('../apps/mobile/src/CustomerDetailPanels.tsx');
+  const { CustomerExtraPanel } = await import('../apps/mobile/src/CustomerExtraPanel.tsx');
+  const theme = gridexBrand.theme;
+  const render = async (Component, props) => {
+    let view;
+    await act(async () => { view = Renderer.create(React.createElement(Component, { theme, busy: false, ...props })); });
+    const text = view.root.findAllByType('Text').map(node => [node.props.children].flat().join('')).join('\n').replace(/\s/g, ' ');
+    await act(async () => view.unmount());
+    return text;
+  };
+  const support = await render(SupportPanel, { detail: { title: 'Fråga', status: 'in_progress', description: null, moreMessages: false,
+    messages: [{ reference: 'm', author: 'staff', kind: 'message', body: 'Hej', createdAt: '2026-11-01T23:30:00Z' }] } });
+  assert.match(support, /Status: Under behandling.*2026-11-02 00:30/);
+  assert.doesNotMatch(support, /in_progress|T23:30/);
+  const powers = await render(CustomerExtraPanel, { resource: 'powers', row: { reference: 'p', status: 'active', scope: 'supplier_switch, private_code', acceptedAt: '2026-11-01T23:30:00Z', validFrom: '2026-11-02', validTo: null } });
+  assert.match(powers, /Omfattning: Leverantörsbyte, Okänt ändamål Status: Giltig Godkänd: 2 november 2026 Gäller från: 2 november 2026 Gäller till: Uppgift saknas/);
+  const invoice = await render(InvoicePanel, { invoice: { reference: 'i', number: '1', status: 'issued', currency: 'SEK', amount: 1234.5, documents: [], lines: [
+    { reference: 'l', description: 'El', quantity: 1234.25, unitPrice: 0.8625, amountExVat: 10, vatAmount: 2.5, amountIncVat: 12.5 }] } });
+  assert.match(invoice, /Totalt inklusive moms: 1 234,50 SEK/);
+  assert.match(invoice, /Antal: 1 234,25 À-pris: 0,8625 SEK/);
+});

@@ -3,6 +3,7 @@
 import { formatCustomerDate as formatDate } from '@/lib/customerPortal/display'
 import EventLink from '@/components/customer/EventLink'
 import type { CustomerDocument } from '@/lib/customerPortal/types'
+import { customerDocumentStatusLabel } from '@/packages/mobile-foundation/src/customerDetails'
 import { useDocumentSectionPage, validDocumentCursor } from './useDocumentSectionPage'
 
 type DocumentPage = { data: CustomerDocument[]; page?: { hasMore: boolean; nextCursor: string | null } }
@@ -15,20 +16,6 @@ function parsePage(value: unknown): DocumentPage {
     throw new Error('Invalid document page')
   }
   return page
-}
-
-function statusLabel(status: string | null | undefined) {
-  switch (status) {
-    case 'available':
-    case 'published':
-      return 'Publicerat'
-    case 'sent':
-      return 'Skickat'
-    case 'draft':
-      return 'Förbereds'
-    default:
-      return 'Status uppdateras'
-  }
 }
 
 export default function CustomerDocumentPages({ initialPage, initialCursor, poaCursor }: {
@@ -54,7 +41,7 @@ export default function CustomerDocumentPages({ initialPage, initialCursor, poaC
               </p>
             </div>
             <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] text-white/70">
-              {statusLabel(doc.status)}
+              {customerDocumentStatusLabel(doc.status)}
             </span>
           </div>
 

@@ -7,6 +7,7 @@ import { ConsumptionReadError, parseCustomerRows, type CustomerRow } from './cus
 
 type Read = (kind: 'sites' | 'consumption', query: Record<string, string>, signal: AbortSignal) => Promise<unknown>;
 const stockholmDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit'});
+const formatKwh = (value: number) => value.toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const localDate = (value: Date) => stockholmDate.format(value);
 /** Calendar days in Stockholm, including 23/25-hour DST days. Wire instants stay UTC. */
 export function consumptionPeriod(days: number, now = new Date()) {
@@ -226,8 +227,8 @@ export function ConsumptionPanel({ theme:t, read, initialPreference, onPreferenc
         const coverage = coverageByDate.get(date);
         const label = coverage?.state === 'full' ? 'Full täckning' : coverage?.state === 'partial'
           ? `Delvis täckt (${Math.floor(100 * coverage.observedMs / coverage.expectedMs)} %)` : null;
-        return <View key={date} accessible accessibilityLabel={[`${date}: ${kwh.toFixed(2)} kilowattimmar`, label].filter(Boolean).join('. ')} style={{gap:4}}>
-          <Text style={{color:t.text}}>{date}: {kwh.toFixed(2)} kWh</Text>
+        return <View key={date} accessible accessibilityLabel={[`${date}: ${formatKwh(kwh)} kilowattimmar`, label].filter(Boolean).join('. ')} style={{gap:4}}>
+          <Text style={{color:t.text}}>{date}: {formatKwh(kwh)} kWh</Text>
           {label && <Text style={{color:t.muted}}>{label}</Text>}
           <View style={{height:12,width:`${100*kwh/max}%`,backgroundColor:t.accent,borderRadius:4}}/>
         </View>;

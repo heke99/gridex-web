@@ -1,9 +1,9 @@
-import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
+import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { MobileTheme } from '../../../packages/mobile-foundation/src/brand';
-import { customerInvoiceStatusLabel, type InvoiceDetail, type SupportDetail } from '../../../packages/mobile-foundation/src/customerDetails';
-const amount = (value: number | null, currency: string | null, maximumFractionDigits = 2) => value === null ? 'Uppgift saknas' : `${value.toLocaleString('sv-SE', { maximumFractionDigits })} ${currency ?? '(valuta saknas)'}`;
+import { customerInvoiceStatusLabel, customerSupportStatusLabel, formatCustomerAmount, type InvoiceDetail, type SupportDetail } from '../../../packages/mobile-foundation/src/customerDetails';
+const amount = (value: number | null, currency: string | null, maximumFractionDigits = 2) => value === null ? 'Uppgift saknas' : formatCustomerAmount(value, currency, maximumFractionDigits);
 
 export function InvoicePanel({ invoice, theme: t, busy, openDocument, back }: { invoice: InvoiceDetail; theme: MobileTheme; busy: boolean; openDocument: (reference: string) => void; back: () => void }) {
   const text = { color: t.text }; const muted = { color: t.muted };
@@ -23,7 +23,7 @@ export function InvoicePanel({ invoice, theme: t, busy, openDocument, back }: { 
     {invoice.lines.length === 0 && <Text style={muted}>Inga fakturarader finns att visa.</Text>}
     {invoice.lines.map(line => <View key={line.reference} style={{ gap: 5, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.muted }}>
       <Text style={[text, { fontWeight: '600' }]}>{line.description ?? 'Fakturarad'}</Text>
-      <Text style={muted}>Antal: {line.quantity ?? 'Uppgift saknas'}</Text>
+      <Text style={muted}>Antal: {line.quantity?.toLocaleString('sv-SE', { maximumFractionDigits: 6 }) ?? 'Uppgift saknas'}</Text>
       <Text style={muted}>À-pris: {amount(line.unitPrice, invoice.currency, 6)}</Text>
       <Text style={muted}>Exklusive moms: {amount(line.amountExVat, invoice.currency)}</Text>
       <Text style={muted}>Moms: {amount(line.vatAmount, invoice.currency)}</Text>
@@ -42,13 +42,13 @@ export function SupportPanel({ detail, theme: t, busy, back, openWeb }: { detail
   return <View style={{ gap: 14 }}>
     <Pressable accessibilityRole="button" disabled={busy} onPress={back} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: t.accent }}>← Alla ärenden</Text></Pressable>
     <Text accessibilityRole="header" style={{ color: t.text, fontSize: 22 }}>{detail.title}</Text>
-    <Text style={{ color: t.muted }}>Status: {detail.status}</Text>
+    <Text style={{ color: t.muted }}>Status: {customerSupportStatusLabel(detail.status)}</Text>
     {detail.description && <Text style={{ color: t.text }}>{detail.description}</Text>}
     <Text accessibilityRole="header" style={{ color: t.text, fontSize: 18 }}>Meddelanden</Text>
     {detail.messages.length === 0 && <Text style={{ color: t.muted }}>Inga meddelanden finns att visa.</Text>}
     {detail.messages.map(message => <View key={message.reference} style={{ gap: 6, paddingVertical: 10 }}>
       <Text style={{ color: t.accent }}>{message.author === 'customer' ? 'Du' : 'Kundservice'}{message.kind === 'phone_summary' ? ' · Telefonsammanfattning' : ''}</Text>
-      {message.createdAt && <Text style={{ color: t.muted }}>{message.createdAt}</Text>}
+      {message.createdAt && <Text style={{ color: t.muted }}>{formatCustomerDateTime(message.createdAt)}</Text>}
       <Text style={{ color: t.text, fontSize: 16, lineHeight: 24 }}>{message.body}</Text>
     </View>)}
     {detail.moreMessages !== false && <Text style={{ color: t.muted }}>{detail.moreMessages === true ? 'Fler meddelanden finns. Du kan också öppna ärendet på Mina sidor på webben.' : 'Här visas de meddelanden som finns tillgängliga för appen.'}</Text>}

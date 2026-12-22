@@ -6,6 +6,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, TextInput, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {CustomerList,ContractSummary} from './CustomerList';
+import { customerRowStatus } from './listTools';
 import { CustomerInvoiceList } from './CustomerInvoiceList';
 import { PhoneEditor } from './PhoneEditor';
 import { CustomerExtraPanel } from './CustomerExtraPanel';
@@ -213,7 +214,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
             <Text style={{ color: t.accent }}>Flyttanmälan och kvitton på webben</Text>
           </Pressable>
         </>}
-        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url),typeof row.version === 'string' ? row.version : undefined)} /> : <Text style={{ color: t.muted }}>Status: {row.status ?? 'Uppgift saknas'}</Text>}
+        {['profile','notifications','documents','powers','acceptances'].includes(a.resource) ? <CustomerExtraPanel resource={a.resource as Resource} row={row} theme={t} busy={a.busy} open={()=>void a.openDocument(null,row.reference,url=>Linking.openURL(url),typeof row.version === 'string' ? row.version : undefined)} /> : <Text style={{ color: t.muted }}>Status: {customerRowStatus(a.resource as Resource, row)}</Text>}
         </View>;
       }}</CustomerList>}
       {!a.bindingProblem && a.resource === 'support' && <SupportComposer theme={t} busy={a.busy} draft={a.supportDrafts.new}

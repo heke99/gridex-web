@@ -1,5 +1,20 @@
 import type {CustomerRow,Resource} from './customerData';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
+import { contractStatusLabel, customerDocumentStatusLabel, customerInvoiceStatusLabel, customerSiteStatusLabel, customerSupportStatusLabel, powerOfAttorneyStatusLabel, statusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
+import { chargingInvoiceStatusLabels } from '../../../packages/mobile-foundation/src/chargingInvoices';
+const statusLabels: Partial<Record<Resource, (status: string) => string>> = {
+ contracts: contractStatusLabel, sites: customerSiteStatusLabel, support: customerSupportStatusLabel, documents: customerDocumentStatusLabel, powers: powerOfAttorneyStatusLabel,
+ notifications: status => status === 'read' ? 'Läst' : status === 'unread' ? 'Oläst' : 'Lässtatus saknas',
+};
+/** Unknown codes get a neutral text. A code is never shown to the customer. */
+export function customerRowStatus(resource: Resource, row: CustomerRow): string {
+ const {status} = row;
+ if (resource === 'invoices') {
+  if (row.invoiceSource === 'charging' && (status === 'open' || status === 'paid' || status === 'uncollectible')) return chargingInvoiceStatusLabels[status];
+  return customerInvoiceStatusLabel(typeof status === 'string' ? status : null);
+ }
+ return typeof status === 'string' && status ? (statusLabels[resource] ?? statusLabel)(status) : 'Uppgift saknas';
+}
 const searchFields: Partial<Record<Resource, string[]>> = {
  invoices: ['number','issuer','periodStart','periodEnd'],
  support: ['title', 'description'],
@@ -12,7 +27,7 @@ const searchFields: Partial<Record<Resource, string[]>> = {
 export function visibleCustomerRows(resource: Resource, rows: CustomerRow[], query: string, status: string, orderByInvoicePeriod = false) {
  const needle = query.trim().normalize('NFC').toLocaleLowerCase('sv-SE');
  const keys = ['reference', ...(searchFields[resource] ?? [])];
- const visible = rows.filter(row => (status === 'all' || row.status === status) && (
+ const visible = rows.filter(row => (status === 'all' || customerRowStatus(resource, row) === status) && (
   !needle || keys.some(key => {
    const value = row[key];
    return typeof value === 'string' && value.normalize('NFC').toLocaleLowerCase('sv-SE').includes(needle);
@@ -44,7 +59,7 @@ export function visibleCustomerRows(resource: Resource, rows: CustomerRow[], que
  });
 }
 export function loadedSummary(resource:Resource,rows:CustomerRow[]){
- const statuses=new Map<string,number>();for(const row of rows){const key=typeof row.status==='string'&&row.status?row.status:'Uppgift saknas';statuses.set(key,(statuses.get(key)??0)+1);}
+ const statuses=new Map<string,number>();for(const row of rows){const key=customerRowStatus(resource,row);statuses.set(key,(statuses.get(key)??0)+1);}
  return {count:rows.length,label:resource==='invoices'?'hämtade fakturor':resource==='support'?'hämtade ärenden':'hämtade poster',statuses:[...statuses].sort(([a],[b])=>a.localeCompare(b,'sv-SE'))};
 }
 export function calendarDate(value:unknown){

@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native'
 import type { MobileTheme } from '../../../packages/mobile-foundation/src/brand';
 import { chargingServicePeriodLabel, chargingInvoiceStatusLabels, type ChargingInvoices } from '../../../packages/mobile-foundation/src/chargingInvoices';
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
-import { customerInvoiceStatusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
+import { customerInvoiceStatusLabel, formatCustomerAmount } from '../../../packages/mobile-foundation/src/customerDetails';
 import type { CustomerRow } from './customerData';
 import { chargingInvoiceWebUrl, chargingWebUrl } from './customerEndpoint';
 import { CustomerList } from './CustomerList';
@@ -109,7 +109,7 @@ export function CustomerInvoiceList({ electricity, electricityHasMore, busy, the
         <Pressable accessibilityRole="button" disabled={busy} onPress={() => openElectricity(row.reference)} style={button}>
           <Text style={{color:theme.accentText}}>Visa fakturadetaljer</Text>
         </Pressable>
-        <Text style={text}>{row.amount === null ? 'Belopp saknas' : `${row.amount} ${row.currency ?? '(valuta saknas)'}`}</Text>
+        <Text style={text}>{typeof row.amount === 'number' ? formatCustomerAmount(row.amount, typeof row.currency === 'string' ? row.currency : null) : 'Belopp saknas'}</Text>
         <Text style={muted}>Förfallodag: {formatCustomerDate(typeof row.dueDate === 'string' ? row.dueDate : null)}</Text>
         {typeof row.paidAt === 'string' && formatCustomerDate(row.paidAt) !== '—' && <Text style={muted}>Betald: {formatCustomerDate(row.paidAt)}</Text>}
         <Text style={muted}>Status: {customerInvoiceStatusLabel(typeof row.status === 'string' ? row.status : null)}</Text>

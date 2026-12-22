@@ -98,6 +98,7 @@ export async function resolve(specifier, context, next) {
   }
   if ((context.parentURL?.endsWith('/ConsumptionPanel.tsx') || context.parentURL?.endsWith('/ChargingOrdersPanel.tsx')) && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', ActivityIndicator='ActivityIndicator';"),shortCircuit:true};
   if (context.parentURL?.endsWith('/CustomerList.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', TextInput='TextInput';"),shortCircuit:true};
+  if (/\/Customer(?:Detail|Extra)Panels?\.tsx$/.test(context.parentURL ?? '') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View';"),shortCircuit:true};
   if (context.parentURL?.endsWith('/PhoneEditor.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', TextInput='TextInput';"),shortCircuit:true};
   if (context.parentURL?.endsWith('/MarketPrices.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View', ActivityIndicator='ActivityIndicator'; export const AppState=globalThis.__marketFixture;"),shortCircuit:true};
   if (context.parentURL?.endsWith('/ContractActions.tsx') && specifier === 'react-native') return {url:moduleUrl("export const Pressable='Pressable', Text='Text', View='View'; export const Linking={openURL:(...args)=>globalThis.__contractLinkFixture(...args)};"),shortCircuit:true};
@@ -113,7 +114,7 @@ export async function resolve(specifier, context, next) {
 }
 
 export async function load(url,context,next){
- if(url.endsWith('/RetailQuarter.tsx')||chargingPushView(url)||url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||url.endsWith('/CustomerList.tsx')||url.endsWith('/MobileUpdateNotice.tsx')||url.endsWith('/ChargingOrdersPanel.tsx')){
+ if(url.endsWith('/RetailQuarter.tsx')||chargingPushView(url)||url.endsWith('/ConsumptionPanel.tsx')||url.endsWith('/ContractActions.tsx')||url.endsWith('/MarketPrices.tsx')||url.endsWith('/PhoneEditor.tsx')||/\/Customer(?:Detail|Extra)Panels?\.tsx$/.test(url)||url.endsWith('/CustomerList.tsx')||url.endsWith('/MobileUpdateNotice.tsx')||url.endsWith('/ChargingOrdersPanel.tsx')){
   const {readFile}=await import('node:fs/promises');
   const ts=(await import('../apps/mobile/node_modules/typescript/lib/typescript.js')).default;
   const result=ts.transpileModule(await readFile(new URL(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.React,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});

@@ -139,10 +139,10 @@ test('rerendering consumption reuses grouping across the Swedish autumn clock ch
   const panel = theme => React.createElement(ConsumptionPanel, { theme, read });
   await act(async () => { view = Renderer.create(panel(gridexBrand.theme)); });
   const counts = () => view.root.findAllByType('View').map(node => node.props.accessibilityLabel).filter(Boolean);
-  assert.deepEqual(counts(), ['2026-10-24: 1.00 kilowattimmar', '2026-10-25: 3.00 kilowattimmar']);
+  assert.deepEqual(counts(), ['2026-10-24: 1,00 kilowattimmar', '2026-10-25: 3,00 kilowattimmar']);
   calls = 0;
   await act(async () => view.update(panel({ ...gridexBrand.theme })));
-  assert.deepEqual(counts(), ['2026-10-24: 1.00 kilowattimmar', '2026-10-25: 3.00 kilowattimmar']);
+  assert.deepEqual(counts(), ['2026-10-24: 1,00 kilowattimmar', '2026-10-25: 3,00 kilowattimmar']);
   assert.equal(calls, 2, 'only the displayed range boundaries are formatted again');
  } finally {
   if (view) await act(async () => view.unmount());
