@@ -1302,6 +1302,7 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
   }))
   const sends = []
   let ageError = false
+  let alertFailure = false
   let writeFailure
   const providerErrors = new Map()
   const db = {
@@ -1365,15 +1366,19 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
     '@/lib/api/webBoundary': webBoundary,
     '@/lib/integrations/auth': cronAuth,
     '@/lib/customerPortal/publicSupportReceipts': receipts,
+    '@/lib/support/staffAlert': { sendStaffInquiryAlert: async () => {
+      if (alertFailure) throw new Error('Synthetic alert failure')
+      return { alerted: 0 }
+    } },
   }, { console: { error() {}, info() {} } }).exports
   const request = () => new Request(`https://example.invalid${routePath}`, { headers: { authorization: 'Bearer synthetic-cron-secret' } })
   const first = await route.GET(request())
   assert.equal(first.status, 200)
-  assert.deepEqual(await first.json(), { ok: true, processed: 4, sent: 4, failed: 0, oldestWaitingAgeMs: 596_000 })
+  assert.deepEqual(await first.json(), { ok: true, processed: 4, sent: 4, failed: 0, oldestWaitingAgeMs: 596_000, staffAlerted: 0 })
   ageError = true
   const second = await route.GET(request())
   assert.equal(second.status, 200)
-  assert.deepEqual(await second.json(), { ok: true, processed: 1, sent: 1, failed: 0, oldestWaitingAgeMs: null })
+  assert.deepEqual(await second.json(), { ok: true, processed: 1, sent: 1, failed: 0, oldestWaitingAgeMs: null, staffAlerted: 0 })
   assert.deepEqual(sends, operations.map(row => `public-support-receipt:${row.operation_id}`))
   for (const row of operations.slice(0, 4)) {
     row.status = 'pending'
@@ -1403,6 +1408,12 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
   assert.equal(operations[0].status, 'sent')
   assert.equal(operations[2].status, 'sent')
   assert.equal(operations[3].status, 'manual_review')
+
+  operations[1].status = 'pending'
+  operations[1].claim_token = 'beside-alert'
+  alertFailure = true
+  assert.equal((await route.GET(request())).status, 503, 'a missing staff alert is visible as a failed run')
+  assert.equal(operations[1].status, 'sent', 'a failed staff alert does not stop the customer receipts')
   const config = JSON.parse(fs.readFileSync(resolve(root, 'vercel.json'), 'utf8'))
   assert.equal(config.crons.find(job => job.path === routePath).schedule, '*/2 * * * *')
 })
