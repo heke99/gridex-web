@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { unstable_cache } from 'next/cache.js'
 import type { PriceArea } from '@/lib/gridex/pricing/types'
-import { getLivePriceSummary, type LivePriceSummary } from '@/lib/gridex/livePrices'
+import {
+  fetchDayAheadPrices,
+  getLivePriceSummary,
+  isCompleteMarketDay,
+  type LivePriceEntry,
+  type LivePriceSummary,
+} from '@/lib/gridex/livePrices'
 import { fetchMonthlySpotAverageFromElprisetJustNu, marketSourceTemplate } from '@/lib/gridex/pricing/elprisetjustnu'
 import { marketMonthArchiveEnabled, readMarketMonth } from '@/lib/gridex/pricing/marketMonthArchive'
 
@@ -12,19 +18,55 @@ import { marketMonthArchiveEnabled, readMarketMonth } from '@/lib/gridex/pricing
 export const GENERIC_MARKET_INFORMATION_NOTICE =
   'Exklusive Gridex avtalsavgifter, moms, skatter och elnätsavgifter. Kan inte användas som avtals- eller faktureringspris.'
 
+const sourceCacheKey = createHash('sha256')
+  .update(marketSourceTemplate())
+  .digest('hex')
+
+// The saved prices below never expire. An entry that expires is refreshed after
+// the page has been streamed, when the function is already suspended: every visit
+// then asked the source again and logged a failed request. Only complete days and
+// months are saved, and their published prices no longer change.
+const KEEP = { revalidate: false } as const
+
+class PartialMarketDay extends Error {
+  readonly entries: LivePriceEntry[]
+
+  constructor(entries: LivePriceEntry[]) {
+    super('Prisunderlaget täcker inte hela dygnet.')
+    this.entries = entries
+  }
+}
+
+const readCompleteMarketDay = unstable_cache(
+  async (date: string, area: PriceArea) => {
+    const entries = await fetchDayAheadPrices({ area, date })
+    if (!isCompleteMarketDay(entries, date)) throw new PartialMarketDay(entries)
+    return entries
+  },
+  ['public-market-day-v1', sourceCacheKey],
+  KEEP,
+)
+
 export async function getGenericCurrentMarketInformation(input: {
   area: PriceArea
   date?: string | null
 }): Promise<LivePriceSummary> {
-  const result = await getLivePriceSummary(input)
+  const result = await getLivePriceSummary({
+    ...input,
+    readDay: async ({ area, date }) => {
+      try {
+        return await readCompleteMarketDay(date, area)
+      } catch (error) {
+        // Shown as it is now, and asked for again at the next visit.
+        if (error instanceof PartialMarketDay) return error.entries
+        throw error
+      }
+    },
+  })
   return { ...result, disclaimer: GENERIC_MARKET_INFORMATION_NOTICE }
 }
 
 class MonthlyMarketInformationNotPublished extends Error {}
-
-const sourceCacheKey = createHash('sha256')
-  .update(marketSourceTemplate())
-  .digest('hex')
 
 const readPublishedMonthlyMarketInformation = unstable_cache(
   async (year: number, month: number, priceArea: PriceArea) => {
@@ -34,11 +76,7 @@ const readPublishedMonthlyMarketInformation = unstable_cache(
   },
   // Entries saved as v1 expire, so they are left behind.
   ['public-monthly-spot-average-v2', sourceCacheKey],
-  // Only complete months are kept, and their published prices no longer change.
-  // An entry that expires is refreshed after the page has been streamed, when the
-  // function is already suspended: every visit then asked the source for each day
-  // again and logged a timeout. A complete month therefore never expires.
-  { revalidate: false },
+  KEEP,
 )
 
 export async function getGenericMonthlyMarketInformation(input: {

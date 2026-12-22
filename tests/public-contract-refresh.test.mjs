@@ -69,7 +69,7 @@ function fixture(t) {
     if (!isStaticGeneration) Object.assign(unit, { type: 'request', url: { pathname: '/api/web/contracts', search: '' } })
     const run = task => workAsyncStorage.run(store, () => workUnitAsyncStorage.run(unit, task))
     return {
-      tasks, unit,
+      tasks, unit, run,
       load: input => run(() => loadWebsitePublicContractFeed({ context: 'refresh-test', ...input })),
       async drain() {
         unit.phase = 'after'
@@ -403,6 +403,60 @@ test('public monthly spot averages reuse the Next data cache independently of th
   now += 301_000
   assert.equal((await run(unpublished)).avgSpotOre, 10)
   assert.equal(f.entries.size, 3)
+})
+
+test('the price page keeps a complete market day and completes a partial one', async t => {
+  const { stockholmDayBounds } = await import('../lib/website/businessDate.ts')
+  const { getGenericCurrentMarketInformation } = await import('../lib/website/marketInformationAdapter.ts')
+  const f = fixture(t)
+  const hour = 3_600_000
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2032-03-10T09:30:00Z') })
+  let calls = 0
+  let publishedHours = 24
+  globalThis.fetch = createPatchedFetcher(async url => {
+    calls++
+    if (!publishedHours) return new Response(null, { status: 404 })
+    const [, year, month, day] = String(url).match(/\/(\d{4})\/(\d{2})-(\d{2})_SE\d\.json$/)
+    const { start } = stockholmDayBounds(`${year}-${month}-${day}`)
+    return Response.json(Array.from({ length: publishedHours }, (_, index) => ({
+      SEK_per_kWh: index / 100,
+      time_start: new Date(start + index * hour).toISOString(),
+      time_end: new Date(start + (index + 1) * hour).toISOString(),
+    })))
+  }, { workAsyncStorage, workUnitAsyncStorage })
+  const pass = ms => { t.mock.timers.tick(ms); f.advance(ms) }
+  // Nothing is drained: the function is suspended once the page has been streamed.
+  const visit = area => f.request(false).run(() => getGenericCurrentMarketInformation({ area }))
+
+  assert.equal((await visit('SE3')).current.sekPerKwh, 0.1)
+  assert.equal(calls, 1)
+  pass(2 * hour)
+  assert.equal((await visit('SE3')).current.sekPerKwh, 0.12, 'the current hour follows the clock')
+  assert.equal(calls, 1, 'a complete day is not fetched again')
+
+  publishedHours = 12
+  const partial = await visit('SE4')
+  assert.equal(partial.stats.samples, 12)
+  assert.equal(partial.stats.averageOrePerKwh, null)
+  assert.equal(calls, 2)
+  publishedHours = 24
+  pass(61_000)
+  assert.equal((await visit('SE4')).stats.samples, 24, 'the first visit after publication sees the whole day')
+  assert.equal(calls, 3)
+  pass(hour)
+  await visit('SE4')
+  assert.equal(calls, 3)
+
+  publishedHours = 0
+  assert.equal((await visit('SE1')).stats.samples, 0)
+  publishedHours = 24
+  assert.equal((await visit('SE1')).stats.samples, 24, 'an unpublished day is not kept')
+  assert.equal(calls, 5)
+
+  pass(13 * hour)
+  assert.equal((await visit('SE3')).date, '2032-03-11')
+  assert.equal(calls, 6, 'a new day is fetched')
+  assert.equal(f.errors.length, 0)
 })
 
 test('publication webhook asks for another delivery if website cache revalidation failed', async t => {

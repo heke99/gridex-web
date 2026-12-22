@@ -67,16 +67,18 @@ function currentEntry(entries: LivePriceEntry[], now = new Date()) {
   )
 }
 
-function stats(entries: LivePriceEntry[], date: string): LivePriceSummary['stats'] {
+export function isCompleteMarketDay(entries: LivePriceEntry[], date: string): boolean {
   const bounds = stockholmDayBounds(date)
   let coveredUntil = bounds.start
-  let coveredSamples = 0
   for (const entry of entries) {
-    if (Date.parse(entry.timeStart) !== coveredUntil) break
+    if (Date.parse(entry.timeStart) !== coveredUntil) return false
     coveredUntil = Date.parse(entry.timeEnd)
-    coveredSamples++
   }
-  if (coveredSamples !== entries.length || coveredUntil !== bounds.end) {
+  return coveredUntil === bounds.end
+}
+
+function stats(entries: LivePriceEntry[], date: string): LivePriceSummary['stats'] {
+  if (!isCompleteMarketDay(entries, date)) {
     return {
       averageSekPerKwh: null,
       averageOrePerKwh: null,
@@ -129,6 +131,7 @@ export async function getLivePriceSummary(params: {
   date?: string | null
   now?: Date
   signal?: AbortSignal
+  readDay?: (day: { area: PriceArea; date: string; signal?: AbortSignal }) => Promise<LivePriceEntry[]>
 }): Promise<LivePriceSummary> {
   let priceArea: PriceArea
   let postalCode: string | null = null
@@ -151,7 +154,7 @@ export async function getLivePriceSummary(params: {
   }
 
   const date = parseIsoDate(params.date, params.now)
-  const entries = await fetchDayAheadPrices({
+  const entries = await (params.readDay ?? fetchDayAheadPrices)({
     area: priceArea,
     date,
     signal: params.signal,
