@@ -33,7 +33,9 @@ const readPublishedMonthlyMarketInformation = unstable_cache(
     return result
   },
   ['public-monthly-spot-average-v1', sourceCacheKey],
-  { revalidate: 15 * 60 },
+  // Only complete months are kept, and a finished month no longer changes. One
+  // average takes a request per day and area, so a short lifetime wears on the source.
+  { revalidate: 24 * 60 * 60 },
 )
 
 export async function getGenericMonthlyMarketInformation(input: {

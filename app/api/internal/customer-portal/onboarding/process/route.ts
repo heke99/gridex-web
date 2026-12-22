@@ -32,7 +32,10 @@ export async function POST(request: Request) {
     const { name, signal } = entries[index]
     if (result.status === 'fulfilled') return [name, result.value]
     const timedOut = signal.aborted && result.reason === signal.reason
-    console.error('[customer portal onboarding] cron branch failed', { branch: name, timedOut })
+    const reason = result.reason instanceof Error ? result.reason.message : result.reason?.message
+    console.error('[customer portal onboarding] cron branch failed', {
+      branch: name, timedOut, reason: typeof reason === 'string' ? reason.slice(0, 300) : 'unknown',
+    })
     return [name, { error: timedOut ? 'branch_timeout' : 'branch_failed' }]
   }))
   const completed = results.every(result => result.status === 'fulfilled')

@@ -959,6 +959,7 @@ test('onboarding cron reports each outcome after the independent queue branches 
   const pending = Promise.withResolvers()
   const calls = []
   const budgets = []
+  const logged = []
   const route = harness('app/api/internal/customer-portal/onboarding/process/route.ts', {
     '@/lib/integrations/auth': cronAuth,
     '@/lib/ops/httpSafety': httpSafety,
@@ -999,7 +1000,7 @@ test('onboarding cron reports each outcome after the independent queue branches 
         return budgets.length === 3 ? AbortSignal.abort(new DOMException('Expired', 'TimeoutError')) : new AbortController().signal
       },
     },
-    console: { error() {} },
+    console: { error(...entry) { logged.push(entry) } },
   }).exports
   const url = 'https://example.invalid/api/internal/customer-portal/onboarding/process'
   assert.equal((await route.GET(new Request(url))).status, 401)
@@ -1016,6 +1017,10 @@ test('onboarding cron reports each outcome after the independent queue branches 
   const response = await result
   assert.equal(response.status, 500)
   assert.equal(response.headers.get('Cache-Control'), 'private, no-store')
+  assert.deepEqual(logged.map(([, detail]) => [detail.branch, detail.timedOut, detail.reason]), [
+    ['profiles', false, 'Synthetic profile queue failure'],
+    ['submissions', true, 'Expired'],
+  ])
   assert.deepEqual(await response.json(), {
     ok: false,
     run_status: 'failed',
