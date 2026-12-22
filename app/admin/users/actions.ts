@@ -2,10 +2,10 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@supabase/supabase-js'
-import { createSupabaseServerClient } from '@/lib/supabase/server'
-import { requireAdminRole } from '@/lib/auth/admin'
 import { logPermissionAudit } from '@/lib/auth/audit'
+import { canManageStaff, loadCustomerAccountIds } from '@/lib/admin/accountAccess'
 import { setGlobalRole } from '@/lib/admin/globalRole'
+import { requireAdminActionAccess } from '@/lib/admin/guards'
 
 export type AdminUserRole = 'admin' | 'support' | 'partner' | 'customer'
 
@@ -37,28 +37,17 @@ function activeFlag(formData: FormData): boolean {
   return value === 'true'
 }
 
-async function requireAdminAccess() {
-  const supabase = await createSupabaseServerClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+/** The service role below bypasses the database rules, so this is the whole access decision. */
+const requireStaffAccess = () => requireAdminActionAccess({ allOf: ['rbac.write'] })
 
-  if (!user) throw new Error('Unauthorized')
-
-  // Legacy: admin_users
-  const legacy = await requireAdminRole(supabase).catch(() => null)
-  if (legacy?.role === 'admin') return { user, supabase, mode: 'legacy' as const }
-
-  // New: permission admin.access
-  const { data: ok, error } = await supabase.rpc('gridex_my_has_permission_v1', {
-    p_permission: 'admin.access',
-  })
-
-  if (error || ok !== true) {
-    throw new Error('Forbidden: missing admin.access')
+/** An ordinary customer may be changed with customers.write, every other account only with rbac.write. */
+async function requireAccountAccess(userId: string) {
+  const actor = await requireAdminActionAccess({ anyOf: ['rbac.write', 'customers.write'] })
+  const service = getServiceClient()
+  if (!canManageStaff(actor) && !(await loadCustomerAccountIds(service, userId)).has(userId)) {
+    throw new Error('Permission denied')
   }
-
-  return { user, supabase, mode: 'permission' as const }
+  return { actor, service }
 }
 
 /**
@@ -69,13 +58,15 @@ async function requireAdminAccess() {
  * - Audit log (permission_audit)
  */
 export async function createUser(formData: FormData) {
-  const { user: actor } = await requireAdminAccess()
+  const role = normRole(formData.get('role'))
+  const actor = await (role === 'customer'
+    ? requireAdminActionAccess({ anyOf: ['rbac.write', 'customers.write'] })
+    : requireStaffAccess())
   const service = getServiceClient()
 
   const fullName = String(formData.get('full_name') ?? '').trim()
   const email = String(formData.get('email') ?? '').trim().toLowerCase()
   const tempPassword = String(formData.get('temp_password') ?? '').trim()
-  const role = normRole(formData.get('role'))
 
   if (!email) throw new Error('Missing email')
   if (!tempPassword || tempPassword.length < 8) throw new Error('Temporary password must be at least 8 characters')
@@ -115,7 +106,7 @@ export async function createUser(formData: FormData) {
   }
 
   await logPermissionAudit({
-    actorId: actor.id,
+    actorId: actor.userId,
     action: 'admin.user.create',
     targetUserId: newUser.id,
     metadata: { email, fullName, role },
@@ -128,11 +119,10 @@ export async function createUser(formData: FormData) {
  * Toggle active (profile + user_roles rows remain)
  */
 export async function setUserActive(formData: FormData) {
-  const { user: actor } = await requireAdminAccess()
   const userId = targetUserId(formData)
   const is_active = activeFlag(formData)
-  if (userId === actor.id && !is_active) throw new Error('You cannot deactivate your own account')
-  const service = getServiceClient()
+  const { actor, service } = await requireAccountAccess(userId)
+  if (userId === actor.userId && !is_active) throw new Error('You cannot deactivate your own account')
   const { data: previous, error: readError } = await service.auth.admin.getUserById(userId)
   if (readError || !previous.user) throw new Error(readError?.message ?? 'User not found')
   const { error: authError } = await service.auth.admin.updateUserById(userId, {
@@ -153,7 +143,7 @@ export async function setUserActive(formData: FormData) {
   }
 
   await logPermissionAudit({
-    actorId: actor.id,
+    actorId: actor.userId,
     action: 'admin.user.set_active',
     targetUserId: userId,
     metadata: { is_active },
@@ -167,17 +157,17 @@ export async function setUserActive(formData: FormData) {
  * This does NOT delete other roles — enterprise safe.
  */
 export async function setUserRole(formData: FormData) {
-  const { user: actor } = await requireAdminAccess()
+  const actor = await requireStaffAccess()
   const service = getServiceClient()
 
   const userId = targetUserId(formData)
   const role = normRole(formData.get('role'))
   const is_active = activeFlag(formData)
-  if (userId === actor.id && role === 'admin' && !is_active) throw new Error('You cannot remove your own administrator role')
+  if (userId === actor.userId && role === 'admin' && !is_active) throw new Error('You cannot remove your own administrator role')
   await setGlobalRole(service, userId, role, is_active)
 
   await logPermissionAudit({
-    actorId: actor.id,
+    actorId: actor.userId,
     action: 'admin.user.set_role',
     targetUserId: userId,
     metadata: { role, is_active },
@@ -191,10 +181,8 @@ export async function setUserRole(formData: FormData) {
  * - User can still use "Forgot password" later
  */
 export async function resetUserPassword(formData: FormData) {
-  const { user: actor } = await requireAdminAccess()
-  const service = getServiceClient()
-
   const userId = targetUserId(formData)
+  const { actor, service } = await requireAccountAccess(userId)
   const newPassword = String(formData.get('new_password') || '').trim()
 
   if (!newPassword || newPassword.length < 8) throw new Error('Password must be at least 8 characters')
@@ -203,7 +191,7 @@ export async function resetUserPassword(formData: FormData) {
   if (error) throw new Error(error.message)
 
   await logPermissionAudit({
-    actorId: actor.id,
+    actorId: actor.userId,
     action: 'admin.user.reset_password',
     targetUserId: userId,
     metadata: { via: 'admin' },

@@ -34,10 +34,11 @@ function fixture(options = {}) {
         { id: 'role-actor', user_id: actorId, role: options.allowed === false ? 'customer' : 'admin', company_id: null, status: 'active', is_active: true },
         { id: 'role-target', user_id: targetId, role: 'customer', company_id: null, status: 'active', is_active: true },
       ],
-      admin_users: [], permission_audit: [],
+      admin_users: [], user_permissions: [], user_permission_overrides: [], company_memberships: [], permission_audit: [],
     },
   }
   const adminAllowed = options.allowed !== false
+  const granted = adminAllowed ? options.granted ?? ['admin.access', 'rbac.write'] : []
   const sessionUser = options.anonymous ? null : state.authUsers.get(actorId)
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [state.now])) }
@@ -174,10 +175,9 @@ function fixture(options = {}) {
       from(table) { return new Query(table, privileged) },
       async rpc(name) {
         state.rpcCalls.push({ name, privileged })
-        if (name === 'gridex_my_permissions_v1' || name === 'gridex_my_has_permission_v1') {
-          const allowed = Boolean(sessionUser && adminAllowed)
-          if (allowed) state.authorized = true
-          return { data: name === 'gridex_my_permissions_v1' ? allowed ? ['admin.access'] : [] : allowed, error: null }
+        if (name === 'gridex_my_permissions_v1') {
+          if (sessionUser && adminAllowed) state.authorized = true
+          return { data: granted, error: null }
         }
         assert.equal(name, 'admin_list_auth_users')
         if (!privileged && !options.allowSessionAuthList) {
@@ -452,4 +452,91 @@ test('a non-admin cannot create or activate accounts', async () => {
   assert.equal(f.state.serviceAccesses, 0)
   noMutations(f.state)
   noSuccess(f.state)
+})
+
+const passwordForm = (id = targetId) => form({ user_id: id, new_password: 'Synthetic456!' })
+const roleForm = (role, active = true, id = targetId) => form({ user_id: id, role, is_active: String(active) })
+const customerService = { granted: ['admin.access', 'customers.write'] }
+const otherRole = { id: 'role-other', user_id: targetId, company_id: null, status: 'active', is_active: true }
+// Each of these gives, or has given, an account more than an ordinary customer has.
+const staffMarks = {
+  'an active staff role': tables => tables.user_roles.push({ ...otherRole, role: 'super_admin' }),
+  'an earlier staff role': tables => tables.user_roles.push({ ...otherRole, role: 'staff', status: 'inactive', is_active: false }),
+  'a company role': tables => tables.user_roles.push({ ...otherRole, role: 'support', company_id: '44444444-4444-4444-8444-444444444444' }),
+  'a direct permission': tables => tables.user_permissions.push({ user_id: targetId }),
+  'a permission override': tables => tables.user_permission_overrides.push({ user_id: targetId }),
+  'a company membership': tables => tables.company_memberships.push({ user_id: targetId }),
+  'a legacy admin row': tables => tables.admin_users.push({ user_id: targetId }),
+  'no known role': tables => { tables.user_roles = tables.user_roles.filter(row => row.user_id !== targetId) },
+}
+async function rowControls(f, email) {
+  const row = nodes(await f.page()).find(node => node.type === 'tr' && text(node).includes(email))
+  return Object.fromEntries(nodes(row).filter(node => node.type === 'fieldset').map(node =>
+    [text(nodes(node).find(child => child.type === 'button')), !node.props.disabled]))
+}
+async function createControls(f) {
+  const createForm = nodes(await f.page()).find(node => node.type === 'form')
+  return { open: !nodes(createForm).find(node => node.type === 'fieldset').props.disabled,
+    roles: nodes(createForm).filter(node => node.type === 'option').map(node => node.props.value) }
+}
+
+test('console access alone never changes an account', async () => {
+  for (const granted of [['admin.access'], ['admin.access', 'support.access', 'rbac.read', 'rbac.manage', 'customers.read']]) {
+    const f = fixture({ granted })
+    // A legacy row used to be enough on its own.
+    f.state.tables.admin_users.push({ user_id: actorId, role: 'admin', is_active: true })
+    for (const attempt of [
+      () => f.actions.createUser(createForm()),
+      () => f.actions.setUserActive(toggleForm(false)),
+      () => f.actions.setUserRole(roleForm('admin', true, actorId)),
+      () => f.actions.resetUserPassword(passwordForm()),
+    ]) await assert.rejects(attempt, /Permission denied/)
+    assert.equal(f.state.serviceAccesses, 0)
+    noMutations(f.state)
+    noSuccess(f.state)
+    assert.deepEqual(await rowControls(f, 'existing@example.invalid'), { Aktivera: false, 'Spara roll': false, 'Återställ': false })
+    assert.equal((await createControls(f)).open, false)
+  }
+})
+
+test('customers.write covers ordinary customers but never roles', async () => {
+  const f = fixture(customerService)
+  assert.deepEqual(await rowControls(f, 'existing@example.invalid'), { Aktivera: true, 'Spara roll': false, 'Återställ': true })
+  assert.deepEqual(await createControls(f), { open: true, roles: ['customer'] })
+  await assert.rejects(() => f.actions.setUserRole(roleForm('admin')), /Permission denied/)
+  await assert.rejects(() => f.actions.createUser(form({ email: 'new@example.invalid', temp_password: 'Synthetic123!', role: 'admin' })), /Permission denied/)
+  noMutations(f.state)
+  await f.actions.setUserActive(toggleForm(true))
+  await f.actions.resetUserPassword(passwordForm())
+  await f.actions.createUser(createForm())
+  assert.deepEqual(f.state.authUpdates.map(update => Object.keys(update.input)), [['ban_duration'], ['password']])
+  assert.equal(f.state.authCreates.length, 1)
+})
+
+for (const [mark, apply] of Object.entries(staffMarks)) {
+  test(`customers.write cannot change an account with ${mark}`, async () => {
+    const f = fixture(customerService)
+    apply(f.state.tables)
+    await assert.rejects(() => f.actions.resetUserPassword(passwordForm()), /Permission denied/)
+    await assert.rejects(() => f.actions.setUserActive(toggleForm(false)), /Permission denied/)
+    noMutations(f.state)
+    noSuccess(f.state)
+    assert.deepEqual(await rowControls(f, 'existing@example.invalid'), { Aktivera: false, 'Spara roll': false, 'Återställ': false })
+  })
+}
+
+test('an unreadable role never opens an account to customers.write', async () => {
+  const f = fixture({ ...customerService, roleReadError: true })
+  await assert.rejects(() => f.actions.resetUserPassword(passwordForm()), /Synthetic global role read failure/)
+  noMutations(f.state)
+})
+
+test('rbac.write manages staff accounts and every role', async () => {
+  const f = fixture()
+  staffMarks['an active staff role'](f.state.tables)
+  assert.deepEqual(await rowControls(f, 'existing@example.invalid'), { Aktivera: true, 'Spara roll': true, 'Återställ': true })
+  assert.deepEqual(await createControls(f), { open: true, roles: ['admin', 'support', 'partner', 'customer'] })
+  await f.actions.resetUserPassword(passwordForm())
+  assert.deepEqual(f.state.authUpdates, [{ id: targetId, input: { password: 'Synthetic456!' } }])
+  assert.equal(f.state.tables.permission_audit.filter(row => row.action === 'admin.user.reset_password').length, 1)
 })

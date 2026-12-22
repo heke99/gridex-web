@@ -1,5 +1,6 @@
 // app/admin/users/page.tsx
 
+import { canManageCustomers, canManageStaff, loadCustomerAccountIds } from '@/lib/admin/accountAccess'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
 import { supabaseService } from '@/lib/supabase/service'
 import { createUser, resetUserPassword, setUserActive, setUserRole, type AdminUserRole } from './actions'
@@ -36,8 +37,13 @@ function fmt(iso: string) {
 }
 
 export default async function AdminUsersPage() {
-  await requireAdminPageAccess({ anyOf: ['admin.access'] })
+  const viewer = await requireAdminPageAccess({ anyOf: ['admin.access'] })
   const supabase = supabaseService
+
+  // The actions check the same rules again; this only decides which controls are open.
+  const staffAccess = canManageStaff(viewer)
+  const customerAccess = canManageCustomers(viewer)
+  const customerIds = customerAccess && !staffAccess ? await loadCustomerAccountIds(supabase) : new Set<string>()
 
   // 1️⃣ Auth users via RPC (admin_list_auth_users)
   const { data: rawUsers, error: authErr } = await supabase.rpc('admin_list_auth_users')
@@ -76,7 +82,8 @@ export default async function AdminUsersPage() {
         <h1 className="text-3xl font-bold">User management</h1>
         <p className="text-gray-400 mt-3">
           Skapa användare (direkt godkända), sätt roller, aktivera/inaktivera och återställ lösenord.
-          Alla admin-writes kör service role men access kontrolleras via <span className="font-mono">admin.access</span>.
+          Personal, roller och behörigheter kräver <span className="font-mono">rbac.write</span>. Vanliga kundkonton
+          kan även hanteras med <span className="font-mono">customers.write</span>.
         </p>
       </div>
 
@@ -88,55 +95,57 @@ export default async function AdminUsersPage() {
         </p>
 
         <form action={createUser} className="mt-4 grid gap-4 md:grid-cols-4">
-          <div className="md:col-span-2">
-            <label className="text-xs text-gray-400">Namn</label>
-            <input
-              name="full_name"
-              className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-              placeholder="Förnamn Efternamn"
-            />
-          </div>
+          <fieldset disabled={!customerAccess} className="contents">
+            <div className="md:col-span-2">
+              <label className="text-xs text-gray-400">Namn</label>
+              <input
+                name="full_name"
+                className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
+                placeholder="Förnamn Efternamn"
+              />
+            </div>
 
-          <div className="md:col-span-2">
-            <label className="text-xs text-gray-400">Email</label>
-            <input
-              name="email"
-              required
-              className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-              placeholder="name@domain.com"
-            />
-          </div>
+            <div className="md:col-span-2">
+              <label className="text-xs text-gray-400">Email</label>
+              <input
+                name="email"
+                required
+                className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
+                placeholder="name@domain.com"
+              />
+            </div>
 
-          <div className="md:col-span-2">
-            <label className="text-xs text-gray-400">Temporärt lösenord</label>
-            <input
-              name="temp_password"
-              required
-              className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-              placeholder="Minst 8 tecken"
-            />
-          </div>
+            <div className="md:col-span-2">
+              <label className="text-xs text-gray-400">Temporärt lösenord</label>
+              <input
+                name="temp_password"
+                required
+                className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
+                placeholder="Minst 8 tecken"
+              />
+            </div>
 
-          <div className="md:col-span-2">
-            <label className="text-xs text-gray-400">Roll (valfritt)</label>
-            <select
-              name="role"
-              defaultValue="customer"
-              className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-            >
-              {ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
+            <div className="md:col-span-2">
+              <label className="text-xs text-gray-400">Roll (valfritt)</label>
+              <select
+                name="role"
+                defaultValue="customer"
+                className="mt-2 w-full h-11 rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
+              >
+                {(staffAccess ? ROLES : (['customer'] as const)).map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <div className="md:col-span-4 flex justify-end">
-            <button className="h-11 rounded-xl bg-cyan-500 px-6 text-sm font-bold text-black hover:bg-cyan-400">
-              Skapa användare
-            </button>
-          </div>
+            <div className="md:col-span-4 flex justify-end">
+              <button className="h-11 rounded-xl bg-cyan-500 px-6 text-sm font-bold text-black hover:bg-cyan-400 disabled:opacity-60">
+                Skapa användare
+              </button>
+            </div>
+          </fieldset>
         </form>
       </div>
 
@@ -166,6 +175,7 @@ export default async function AdminUsersPage() {
                 const profile = profileMap.get(u.id)
                 const isActive = profile?.user_status !== 'inactive'
                 const roles = (roleMap.get(u.id) ?? []).filter((r) => r.is_active !== false)
+                const editable = staffAccess || customerIds.has(u.id)
 
                 return (
                   <tr key={u.id} className="border-t border-gray-800 align-top">
@@ -197,54 +207,60 @@ export default async function AdminUsersPage() {
                       <div className="space-y-3">
                         {/* Active toggle */}
                         <form action={setUserActive} className="flex items-center gap-2">
-                          <input type="hidden" name="user_id" value={u.id} />
-                          <input type="hidden" name="is_active" value={isActive ? 'false' : 'true'} />
-                          <button className="rounded-xl border border-gray-800 bg-black/40 px-3 py-2 text-xs text-gray-200 hover:border-cyan-500/40">
-                            {isActive ? 'Inaktivera' : 'Aktivera'}
-                          </button>
+                          <fieldset disabled={!editable} className="contents">
+                            <input type="hidden" name="user_id" value={u.id} />
+                            <input type="hidden" name="is_active" value={isActive ? 'false' : 'true'} />
+                            <button className="rounded-xl border border-gray-800 bg-black/40 px-3 py-2 text-xs text-gray-200 hover:border-cyan-500/40 disabled:opacity-60">
+                              {isActive ? 'Inaktivera' : 'Aktivera'}
+                            </button>
+                          </fieldset>
                         </form>
 
                         {/* Role set */}
                         <form action={setUserRole} className="flex flex-wrap items-center gap-2">
-                          <input type="hidden" name="user_id" value={u.id} />
-                          <select
-                            name="role"
-                            defaultValue="customer"
-                            className="h-9 rounded-lg border border-gray-800 bg-black/40 px-2 text-xs text-gray-200"
-                          >
-                            {ROLES.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
+                          <fieldset disabled={!staffAccess} className="contents">
+                            <input type="hidden" name="user_id" value={u.id} />
+                            <select
+                              name="role"
+                              defaultValue="customer"
+                              className="h-9 rounded-lg border border-gray-800 bg-black/40 px-2 text-xs text-gray-200"
+                            >
+                              {ROLES.map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
 
-                          <select
-                            name="is_active"
-                            defaultValue="true"
-                            className="h-9 rounded-lg border border-gray-800 bg-black/40 px-2 text-xs text-gray-200"
-                          >
-                            <option value="true">Aktivera roll</option>
-                            <option value="false">Inaktivera roll</option>
-                          </select>
+                            <select
+                              name="is_active"
+                              defaultValue="true"
+                              className="h-9 rounded-lg border border-gray-800 bg-black/40 px-2 text-xs text-gray-200"
+                            >
+                              <option value="true">Aktivera roll</option>
+                              <option value="false">Inaktivera roll</option>
+                            </select>
 
-                          <button className="h-9 rounded-lg border border-gray-800 bg-black/40 px-3 text-xs text-gray-200 hover:border-cyan-500/40">
-                            Spara roll
-                          </button>
+                            <button className="h-9 rounded-lg border border-gray-800 bg-black/40 px-3 text-xs text-gray-200 hover:border-cyan-500/40 disabled:opacity-60">
+                              Spara roll
+                            </button>
+                          </fieldset>
                         </form>
 
                         {/* Password reset */}
                         <form action={resetUserPassword} className="flex flex-wrap items-center gap-2">
-                          <input type="hidden" name="user_id" value={u.id} />
-                          <input
-                            name="new_password"
-                            placeholder="Nytt lösenord (min 8)"
-                            className="h-9 w-52 rounded-lg border border-gray-800 bg-black/40 px-3 text-xs text-gray-200"
-                            required
-                          />
-                          <button className="h-9 rounded-lg bg-cyan-500 px-3 text-xs font-bold text-black hover:bg-cyan-400">
-                            Återställ
-                          </button>
+                          <fieldset disabled={!editable} className="contents">
+                            <input type="hidden" name="user_id" value={u.id} />
+                            <input
+                              name="new_password"
+                              placeholder="Nytt lösenord (min 8)"
+                              className="h-9 w-52 rounded-lg border border-gray-800 bg-black/40 px-3 text-xs text-gray-200"
+                              required
+                            />
+                            <button className="h-9 rounded-lg bg-cyan-500 px-3 text-xs font-bold text-black hover:bg-cyan-400 disabled:opacity-60">
+                              Återställ
+                            </button>
+                          </fieldset>
                         </form>
                       </div>
                     </td>
