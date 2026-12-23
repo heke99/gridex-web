@@ -4,7 +4,7 @@ import { isChargingMonth, isChargingOverviewId } from './chargingOverview'
 export const chargingInvoiceStatusLabels = {open:'Öppen',paid:'Betald',uncollectible:'Bedömd som ej indrivningsbar'}
 
 type ChargingInvoiceDetails = {
-  issuer: 'Trafexa Nordic AB'
+  issuer: 'Trafexa Nordic AB' | 'Gridex El AB'
   invoiceNumber: string
   servicePeriod?: { startsAt: string; endsAt: string; amountMinor: string; discountMinor: string }
   status: keyof typeof chargingInvoiceStatusLabels
@@ -21,9 +21,11 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-export function parseChargingInvoiceDetails(invoice: Record<string, unknown>): ChargingInvoiceDetails {
-  const {issuer,invoiceNumber,status} = invoice
-  if (issuer !== 'Trafexa Nordic AB' || (status !== 'open' && status !== 'paid' && status !== 'uncollectible') ||
+export function parseChargingInvoiceDetails(invoice: Record<string, unknown>, expectedIssuer: ChargingInvoiceDetails['issuer'] = 'Trafexa Nordic AB'): ChargingInvoiceDetails {
+  const {invoiceNumber,status} = invoice
+  const issuer = expectedIssuer
+  if (invoice.issuer !== issuer || (issuer !== 'Trafexa Nordic AB' && issuer !== 'Gridex El AB') ||
+    (status !== 'open' && status !== 'paid' && status !== 'uncollectible') ||
     typeof invoiceNumber !== 'string' || invoiceNumber !== invoiceNumber.trim() || !invoiceNumber || invoiceNumber.length > 100 ||
     /[\u0000-\u001f\u007f]/.test(invoiceNumber)) throw new Error('Invalid charging invoice details')
   if (invoice.servicePeriod === undefined) return {issuer,invoiceNumber,status}

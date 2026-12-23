@@ -9,6 +9,7 @@ import { customerAppTarget, customerAppWebPath } from '@/packages/mobile-foundat
 import { formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 export const dynamic = 'force-dynamic'
+const kronor = new Intl.NumberFormat('sv-SE',{style:'currency',currency:'SEK'})
 export const metadata: Metadata = {
   title: 'Abonnemangets första laddfaktura – Mina sidor',
   robots: { index: false, follow: false },
@@ -60,6 +61,11 @@ export default async function ChargingInitialInvoicePage({ params, searchParams 
             </div>
             <div><dt>Fakturanummer</dt><dd>{invoice.invoiceNumber}</dd></div>
             <div><dt>Status</dt><dd>{chargingInvoiceStatusLabels[invoice.status]}</dd></div>
+            {invoice.vat && <>
+              <div><dt>Exklusive moms</dt><dd>{kronor.format(invoice.vat.netMinor / 100)}</dd></div>
+              <div><dt>Svensk moms 25 %</dt><dd>{kronor.format(invoice.vat.taxMinor / 100)}</dd></div>
+              <div className="font-semibold"><dt>Totalt inklusive moms</dt><dd>{kronor.format(invoice.vat.grossMinor / 100)}</dd></div>
+            </>}
           </dl>
           <p>{chargingServicePeriodLabel(invoice, false)}</p>
           <a href={invoice.pdfUrl} referrerPolicy="no-referrer"

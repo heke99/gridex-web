@@ -441,7 +441,20 @@ test('initial invoice navigation and SSR verify the paid order, issuer and posit
   assert.match(valid,/Tjänsteperiod/);
   assert.ok(valid.includes(`dateTime="${document.periodStartsAt}"`));
   assert.ok(valid.includes(`dateTime="${document.periodEndsAt}"`));
+  assert.doesNotMatch(valid,/Svensk moms/);
+  const vat={currency:'SEK',percent:25,netMinor:132800,taxMinor:33200,grossMinor:166000};
+  for(const [termsVersion,issuer] of [['privat-2026-12-11-v6','Trafexa Nordic AB'],['privat-v7','Gridex El AB'],['sandbox-private-v7','Gridex El AB']]){
+    const receipt=await render(InvoicePage,{payload:{...document,termsVersion,issuer,vat}});
+    assert.ok(receipt.includes(issuer));
+    assert.match(receipt,/Svensk moms 25 %/);
+    assert.match(receipt,/332,00/);
+    assert.match(receipt,/1\s328,00/);
+    assert.match(receipt,/1\s660,00/);
+  }
   for (const patch of [
+    {issuer:'Gridex El AB'}, {issuer:'Gridex El AB',termsVersion:'privat-v7'}, {termsVersion:'privat-v7',vat},
+    {issuer:'Gridex El AB',termsVersion:'privat-v7',vat:{...vat,taxMinor:33000,netMinor:133000}},
+    {issuer:'Gridex El AB',termsVersion:'privat-v7',vat:{...vat,currency:'EUR'}},
     {accountId:randomUUID()}, {orderId:randomUUID()}, {issuer:'Annan Utställare AB'}, {status:'open'},
     {periodEndsAt:document.periodStartsAt}, {periodEndsAt:'2026-11-10T20:53:34.000Z'},
     {periodStartsAt:'2026-11-31T20:53:34.000Z'}, {periodEndsAt:'2027-01-10T21:53:34.000+01:00'},

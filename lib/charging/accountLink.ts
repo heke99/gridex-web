@@ -250,7 +250,9 @@ export async function loadChargingInitialInvoice(subject: string, requested: {ac
   const query = new URLSearchParams({account:account.toLowerCase()})
   const target = `${chargingOrdersPath}/${order.toLowerCase()}/invoice?${query}`
   const invoice = record(await callChargingService(subject,'charging.read',target))
-  const details = chargingInvoiceDetails(invoice)
+  const v7 = invoice.termsVersion === 'privat-v7' || invoice.termsVersion === 'sandbox-private-v7'
+  const details = chargingInvoiceDetails(invoice,v7 ? 'Gridex El AB' : 'Trafexa Nordic AB')
+  const vat = initialInvoiceVat(invoice,v7)
   const pdfUrl = chargingInvoicePdfUrl(invoice.pdfUrl)
   const {periodStartsAt,periodEndsAt} = invoice
   if (invoice.accountId !== account.toLowerCase() || invoice.orderId !== order.toLowerCase() || details.status !== 'paid' ||
@@ -258,7 +260,23 @@ export async function loadChargingInitialInvoice(subject: string, requested: {ac
     (details.servicePeriod && (details.servicePeriod.startsAt !== periodStartsAt || details.servicePeriod.endsAt !== periodEndsAt))) {
     throw new ChargingServiceError(503,'charging_unavailable')
   }
-  return {...details,pdfUrl,periodStartsAt,periodEndsAt}
+  return {...details,pdfUrl,periodStartsAt,periodEndsAt,vat}
+}
+
+function initialInvoiceVat(invoice: Record<string,unknown>,v7:boolean) {
+  if (!v7 && invoice.vat === undefined) return null
+  const value = invoice.vat
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      (!v7 && invoice.termsVersion !== 'privat-2026-12-11-v6' && invoice.termsVersion !== 'sandbox-private-2026-12-11-v6')) {
+    throw new ChargingServiceError(503,'charging_unavailable')
+  }
+  const {currency,percent,grossMinor,netMinor,taxMinor} = value as Record<string,unknown>
+  const money = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+  if (currency !== 'SEK' || percent !== 25 || !money(grossMinor) || !money(netMinor) || !money(taxMinor) ||
+      netMinor + taxMinor !== grossMinor || Math.round(grossMinor / 5) !== taxMinor) {
+    throw new ChargingServiceError(503,'charging_unavailable')
+  }
+  return {netMinor,taxMinor,grossMinor}
 }
 
 function isInvoicePeriodDate(value: unknown): value is string {
@@ -272,9 +290,9 @@ function chargingInvoicePdfUrl(value: unknown) {
   return url && /^\/invoice\/(?:[A-Za-z0-9_-]+\/)+pdf$/.test(new URL(url).pathname) ? url : null
 }
 
-function chargingInvoiceDetails(invoice: Record<string, unknown>) {
+function chargingInvoiceDetails(invoice: Record<string, unknown>, issuer?: 'Trafexa Nordic AB' | 'Gridex El AB') {
   try {
-    return parseChargingInvoiceDetails(invoice)
+    return parseChargingInvoiceDetails(invoice,issuer)
   } catch {
     throw new ChargingServiceError(503, 'charging_unavailable')
   }
