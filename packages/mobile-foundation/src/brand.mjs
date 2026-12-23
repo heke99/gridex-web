@@ -1,10 +1,19 @@
+function publicUrl(value, label) {
+  let url;
+  try { url = new URL(value); } catch { throw new TypeError(`Invalid ${label} URL`); }
+  if (typeof value !== 'string' || value.length > 2048 || url.protocol !== 'https:' || url.username || url.password) {
+    throw new TypeError(`${label} URL must use HTTPS without credentials`);
+  }
+  return url.href;
+}
+
 /**
  * Public presentation configuration only. Never put tenant credentials here.
  * @param {import("./brand").MobileBrand} input
  * @returns {import("./brand").MobileBrand}
  */
 export function defineMobileBrand(input) {
-  const fields = ['id', 'displayName', 'supportUrl', 'theme'];
+  const fields = ['id', 'displayName', 'supportUrl', 'logoUrl', 'privacyUrl', 'theme'];
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || Object.keys(input).some(key => !fields.includes(key))) {
     throw new TypeError('Invalid public brand configuration');
@@ -12,13 +21,8 @@ export function defineMobileBrand(input) {
   if (typeof input.id !== 'string' || !/^[a-z][a-z0-9-]{1,47}$/.test(input.id)) {
     throw new TypeError('Invalid brand id');
   }
-  if (typeof input.displayName !== 'string' || !input.displayName.trim() || input.displayName.length > 100) {
+  if (typeof input.displayName !== 'string' || !input.displayName.trim() || input.displayName.length > 120) {
     throw new TypeError('Invalid display name');
-  }
-  let supportUrl;
-  try { supportUrl = new URL(input.supportUrl); } catch { throw new TypeError('Invalid support URL'); }
-  if (supportUrl.protocol !== 'https:' || supportUrl.username || supportUrl.password) {
-    throw new TypeError('Support URL must use HTTPS without credentials');
   }
   const tokens = ['canvas', 'surface', 'text', 'muted', 'accent', 'accentText'];
   if (!input.theme || typeof input.theme !== 'object' || Array.isArray(input.theme)
@@ -29,7 +33,9 @@ export function defineMobileBrand(input) {
   return Object.freeze({
     id: input.id,
     displayName: input.displayName.trim(),
-    supportUrl: supportUrl.href,
+    supportUrl: publicUrl(input.supportUrl, 'Support'),
+    ...(input.logoUrl === undefined ? {} : {logoUrl: publicUrl(input.logoUrl, 'Logo')}),
+    ...(input.privacyUrl === undefined ? {} : {privacyUrl: publicUrl(input.privacyUrl, 'Privacy')}),
     theme: Object.freeze({ ...input.theme }),
   });
 }

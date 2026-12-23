@@ -12,15 +12,47 @@ const backend = ['package.json','handler.mjs','projection.mjs','demo.mjs','READM
 const foundation = ['package.json','README.md','src/brand.mjs','src/brand.d.ts','src/ports.d.ts','src/customerDetails.ts', 'src/chargingOverview.ts','src/energyPlan.ts','src/useEnergyPlan.ts','src/retailPrices.ts', 'src/chargingInvoices.ts', 'src/customerDate.ts', 'src/contactPhone.ts', 'src/customerAppLink.ts', 'src/customerPush.ts', 'src/mobileConfig.ts', 'src/mobileVersion.ts', 'src/supportCategories.ts'];
 const defaultBrand = {id:'energy-demo',displayName:'Energy Demo',supportUrl:'https://example.com/support',theme:{canvas:'#08090b',surface:'#0f1115',text:'#f4f6f7',muted:'#a7afb8',accent:'#35c9d7',accentText:'#041113'}};
 
+// Keep the partner's logo unchanged. Lift only the text/button colour for dark app surfaces.
+function readableAccent(hex) {
+ const channels = hex.slice(1).match(/../g).map(pair=>Number.parseInt(pair,16));
+ const linear = value => value<=10 ? value/3294.6 : ((value/255+0.055)/1.055)**2.4;
+ while(channels.reduce((sum,c,i)=>sum+[0.2126,0.7152,0.0722][i]*linear(c),0)<0.21) {
+  for(let i=0;i<3;i++)channels[i]+=Math.ceil((255-channels[i])/10);
+ }
+ return '#'+channels.map(n=>n.toString(16).padStart(2,'0')).join('');
+}
+
+/** Project the public registry record onto the app. No credentials or customer records are accepted. */
+export function companyOptimizerProfile(company) {
+ const fields=['host','name','logoUrl','supportUrl','privacyUrl','accent','accountId'];
+ if(!company||typeof company!=='object'||Array.isArray(company)||Object.keys(company).length!==fields.length||
+    fields.some(field=>!Object.hasOwn(company,field)||typeof company[field]!=='string'||!company[field])) {
+  throw new Error('Invalid public company profile');
+ }
+ const {host,name,logoUrl,supportUrl,privacyUrl,accent,accountId}=company;
+ if(host.length>253||!host.includes('.')||!host.split('.').every(part=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))||
+    !/^#[a-f0-9]{6}$/i.test(accent)||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(accountId)) {
+  throw new Error('Invalid company host, accent or charging account');
+ }
+ const scope = {webOrigin:'https://'+host,accountId:accountId.toLowerCase()};
+ const id='partner-'+createHash('sha256').update(JSON.stringify(scope)).digest('hex').slice(0,24);
+ const brand=defineMobileBrand({id,displayName:name,logoUrl,supportUrl,privacyUrl,theme:{...defaultBrand.theme,accent:readableAccent(accent)}});
+ return {brand,scope};
+}
+
 /** Source-only transfer. A customer's database and backend are never exported. */
 export async function exportMobileApp(destination, options = {}) {
  if (!destination) throw new Error('A new destination directory is required');
- if (Object.keys(options).some(k=>!['brand','applicationId','scheme','variant'].includes(k))) throw new Error('Unknown export option');
+ if (Object.keys(options).some(k=>!['brand','applicationId','scheme','variant','company'].includes(k))) throw new Error('Unknown export option');
  if (options.variant !== undefined && options.variant !== 'charging-optimizer') throw new Error('Invalid export variant');
  const optimizer = options.variant === 'charging-optimizer';
+ if(options.company!==undefined && (!optimizer || options.brand!==undefined || !options.applicationId || !options.scheme)) {
+  throw new Error('A company requires an optimizer build, explicit app identity and no separate brand');
+ }
+ const partner = options.company===undefined ? null : companyOptimizerProfile(options.company);
  const sources = optimizer ? [...native, 'src/ChargingOptimizerApp.tsx', 'src/useMobileConfig.ts'] : native;
  const web = optimizer ? ['packages/charging-optimizer/ChargingOptimizer.tsx','packages/charging-optimizer/VehiclePlan.tsx'] : [];
- const brand=defineMobileBrand(options.brand??defaultBrand);
+ const brand=partner?.brand ?? defineMobileBrand(options.brand??defaultBrand);
  const applicationId=options.applicationId??'com.example.energyapp';
  const scheme=options.scheme??'energy-demo';
  if(typeof applicationId!=='string'||! /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,}$/.test(applicationId))throw new Error('Invalid application identifier');
@@ -42,12 +74,12 @@ export async function exportMobileApp(destination, options = {}) {
    await mkdir(dirname(join(target,file)),{recursive:true});await copyFile(component,join(target,file));copied.push(file);
   }
   const generated={
-   'apps/mobile/brands/active.mjs':`import { defineMobileBrand } from '../../../packages/mobile-foundation/src/brand.mjs';\nexport const activeBrand = defineMobileBrand(${JSON.stringify(brand,null,2)});\n`,
+   'apps/mobile/brands/active.mjs':`import { defineMobileBrand } from '../../../packages/mobile-foundation/src/brand.mjs';\nexport const activeBrand = defineMobileBrand(${JSON.stringify(brand,null,2)});\nexport const activeCompany = ${partner ? JSON.stringify(partner.scope) : 'undefined'};\n`,
    ...(optimizer ? {'charging.openapi.json':await readFile(await reviewedSource('docs/charging/mobile-v1.openapi.json'),'utf8')} : {}),
    'apps/mobile/App.tsx':optimizer ? `import React from 'react';
-import { activeBrand } from './brands/active.mjs';
+import { activeBrand, activeCompany } from './brands/active.mjs';
 import { ChargingOptimizerApp } from './src/ChargingOptimizerApp';
-export default function App() { return <ChargingOptimizerApp brand={activeBrand} />; }
+export default function App() { return <ChargingOptimizerApp brand={activeBrand} company={activeCompany} />; }
 ` : "import React from 'react';\nimport { SafeAreaProvider } from 'react-native-safe-area-context';\nimport { activeBrand } from './brands/active.mjs';\nimport { EnergyAppShell } from './src/EnergyAppShell';\nimport { CustomerAccess } from './src/CustomerAccess';\nimport { ContractActions } from './src/ContractActions';\nimport { MarketPrices } from './src/MarketPrices';\nexport default function App(){return <SafeAreaProvider><EnergyAppShell brand={activeBrand} pricePanel={<MarketPrices origin={process.env.EXPO_PUBLIC_PRICES_ORIGIN} theme={activeBrand.theme}/>} contractPanel={<ContractActions origin={process.env.EXPO_PUBLIC_CONTRACT_WEB_ORIGIN} theme={activeBrand.theme}/>} customerPanel={tab=><CustomerAccess brand={activeBrand} consumption={tab==='Förbrukning'}/>} /></SafeAreaProvider>;}\n",
    'apps/mobile/app.config.ts':`import type { ExpoConfig } from 'expo/config';\nconst config: ExpoConfig = ${JSON.stringify({name:brand.displayName,slug:brand.id,version:'0.1.0',orientation:'portrait',userInterfaceStyle:'dark',scheme,ios:{bundleIdentifier:applicationId},android:{package:applicationId},updates:{enabled:false},plugins:[['expo-secure-store',{faceIDPermission:false}]]},null,2)};\nexport default config;\n`,
    '.gitignore':'node_modules/\n.expo/\ndist-android/\ndist-ios/\n.env*\n*.tsbuildinfo\n',

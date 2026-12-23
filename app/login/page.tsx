@@ -45,16 +45,16 @@ export default async function LoginPage({ searchParams }: Props) {
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <div className="mx-auto grid min-h-screen max-w-6xl gap-10 px-6 py-12 md:grid-cols-[1.05fr_0.95fr] md:items-center md:py-20">
-        <section className="space-y-8">
+      <div className="mx-auto grid min-h-screen max-w-6xl gap-5 px-5 py-6 md:grid-cols-[1.05fr_0.95fr] md:items-center md:gap-10 md:px-6 md:py-20">
+        <section className="space-y-4 md:space-y-8">
           <div className="inline-flex items-center gap-3 rounded-full border border-cyan-500/20 bg-cyan-500/10 px-4 py-2 text-xs text-cyan-300">
             {admin ? 'Gridex • Personal' : 'Säker kundportal • Enkel inloggning • Gridex'}
           </div>
 
           <div>
-            <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl">
-              Logga in till
-              <br />
+            <h1 className="text-3xl font-bold tracking-tight text-white md:text-5xl">
+              Logga in till{' '}
+              <br className="hidden md:block" />
               {admin ? 'Gridex Admin' : 'Mina sidor'}
             </h1>
 
@@ -64,7 +64,7 @@ export default async function LoginPage({ searchParams }: Props) {
             </p>
           </div>
 
-          {!admin && <div className="grid gap-4 md:grid-cols-2">
+          {!admin && <div className="hidden gap-4 md:grid md:grid-cols-2">
             <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
               <div className="text-sm font-semibold text-white">
                 Säker inloggning
@@ -113,7 +113,7 @@ export default async function LoginPage({ searchParams }: Props) {
           </div>
         </section>
 
-        <section className="w-full max-w-md md:ml-auto">
+        <section className="mx-auto w-full max-w-md md:mr-0">
           <div className="rounded-3xl border border-white/10 bg-gradient-to-b from-white/10 to-white/5 p-6 shadow-[0_0_0_1px_rgba(255,255,255,0.05)] backdrop-blur-xl md:p-8">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -189,9 +189,10 @@ export default async function LoginPage({ searchParams }: Props) {
               </button>
             </form>
 
-            <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-gray-400">
-              Logga in med e-post och lösenord. När fler inloggningssätt är tillgängliga visas de här.
-            </div>
+            <Link href={admin ? '/login' : '/admin'} prefetch={false}
+              className="mt-4 inline-flex min-h-11 items-center text-sm text-cyan-300 underline underline-offset-4">
+              {admin ? 'Till kundinloggningen' : 'Personalinloggning för Gridex Admin'}
+            </Link>
 
             <div className="mt-6 text-xs leading-6 text-gray-500">
               Genom att använda tjänsten godkänner du våra{' '}

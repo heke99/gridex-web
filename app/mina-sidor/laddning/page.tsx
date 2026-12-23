@@ -85,6 +85,9 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
     return <div className="space-y-3"><p>Verifiera ditt befintliga laddkonto för att se din bil, ditt abonnemang och din laddhistorik här.</p><LinkForm /></div>
   }
   if (overview instanceof ChargingServiceError && overview.status === 403) {
+    if (searchParams.feedback === 'removed' && !options.account) {
+      return <div className="space-y-3"><p role="status">Kopplingen är borttagen. Ditt laddabonnemang påverkas inte.</p><LinkForm returning /></div>
+    }
     return <div className="space-y-3"><p role="status">Du har inte åtkomst till det här laddkontot.</p>
       {options.account ? <Link className="underline" href={path}>Visa mitt laddkonto</Link> : <><LinkForm returning /><RemoveLinkForm /></>}
       <p><Link className="underline" href="/kundservice">Kontakta kundservice</Link></p>
@@ -151,7 +154,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
         <section className="rounded-2xl border border-white/10 bg-[var(--gx-surface)] p-5">
           <h2 className="mb-3 text-xl font-semibold">Abonnemang</h2>
           {overview.subscriptions.length>0 && overview.accounts.find(a=>a.id===overview.accountId)?.kind==='personal' &&
-            <p className="mb-3">För uppsägning, öppna <a href="https://ladda.flexexa.com/" className="underline">Mina abonnemang i laddportalen</a> eller kontakta <a href="mailto:support@gridex.se" className="underline">support@gridex.se</a>.</p>}
+            <p className="mb-3">För att säga upp laddabonnemanget, skriv till <a href="mailto:support@gridex.se" className="underline">support@gridex.se</a>. Ange namn och registreringsnummer.</p>}
           {overview.subscriptionCursor && pageLink('Visa fler abonnemang',overview.subscriptionCursor)}
           {overview.subscriptions.length ? <ul className="space-y-2">{overview.subscriptions.map(subscription => {
             const cancellation = subscription.cancellation

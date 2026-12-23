@@ -1,5 +1,8 @@
 import Link from 'next/link'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { visibleServiceAreas } from '@/lib/admin/serviceAreas'
+import { activeSuperAdmin } from '@/lib/admin/paymentEvents'
+import { supabaseService } from '@/lib/supabase/service'
 
 export const dynamic = 'force-dynamic'
 
@@ -121,6 +124,7 @@ export default async function AdminDashboard() {
   const supabase = ctx.supabase
   const permissions = ctx.permissions
 
+  const areas = visibleServiceAreas(permissions,ctx.roles)
   const canAccessCommercial = permissions.includes('admin.access')
   const canManageSupport = hasAnyPermission(permissions, [
     'admin.access',
@@ -141,13 +145,13 @@ export default async function AdminDashboard() {
   ])
 
   const customersCountP = canAccessCommercial
-    ? safeExactCount(
-        supabase
+    ? activeSuperAdmin(ctx).then(verified => safeExactCount(
+        (verified ? supabaseService : supabase)
           .from('user_roles')
           .select('user_id', { count: 'exact', head: true })
           .eq('role', 'customer')
           .or('is_active.is.null,is_active.eq.true')
-      )
+      )).catch(() => null)
     : Promise.resolve<number | null>(null)
 
   const contractsTotalP = canAccessCommercial
@@ -199,45 +203,47 @@ export default async function AdminDashboard() {
 
   const spotCoverageP = canAccessCommercial
     ? (async () => {
-        const { data: activeSpot } = await supabase
+        const { data: activeSpot, error } = await supabase
           .from('contract_products')
           .select('id')
           .eq('contract_type', 'spot_hourly')
           .eq('is_active', true)
 
+        if (error || !activeSpot) return null
         const spotIds = (activeSpot ?? []).map((row: IdRow) => row.id)
         const expected = spotIds.length * AREAS.length
 
         if (!spotIds.length) return { expected: 0, actual: 0 }
 
-        const { count } = await supabase
+        const { count, error: countError } = await supabase
           .from('gridex_spot_area_settings')
           .select('contract_id', { count: 'exact', head: true })
           .in('contract_id', spotIds)
 
-        return { expected, actual: count ?? 0 }
+        return countError || count === null ? null : { expected, actual: count }
       })()
     : Promise.resolve<{ expected: number; actual: number } | null>(null)
 
   const portfolioCoverageP = canAccessCommercial
     ? (async () => {
-        const { data: activePortfolio } = await supabase
+        const { data: activePortfolio, error } = await supabase
           .from('contract_products')
           .select('id')
           .in('contract_type', ['portfolio_managed', 'fixed'])
           .eq('is_active', true)
 
+        if (error || !activePortfolio) return null
         const ids = (activePortfolio ?? []).map((row: IdRow) => row.id)
         const expected = ids.length * AREAS.length
 
         if (!ids.length) return { expected: 0, actual: 0 }
 
-        const { count } = await supabase
+        const { count, error: countError } = await supabase
           .from('gridex_portfolio_area_pricing')
           .select('contract_id', { count: 'exact', head: true })
           .in('contract_id', ids)
 
-        return { expected, actual: count ?? 0 }
+        return countError || count === null ? null : { expected, actual: count }
       })()
     : Promise.resolve<{ expected: number; actual: number } | null>(null)
 
@@ -294,93 +300,80 @@ export default async function AdminDashboard() {
   ])
 
   const publishStatus = publishedAny
-    ? `Publicerad ${new Date(publishedAny.valid_from).toLocaleDateString('sv-SE')}`
-    : 'Ingen publicerad version'
+    ? `Prisversion giltig från ${new Date(publishedAny.valid_from).toLocaleDateString('sv-SE', {timeZone:'Europe/Stockholm'})}`
+    : 'Ingen prispublicering bekräftad'
 
   const publishTrend = publishedAny
     ? { label: 'OK', tone: 'good' as const }
-    : { label: 'Saknas', tone: 'bad' as const }
+    : { label: 'Ej bekräftad', tone: 'warn' as const }
 
   return (
     <div className="space-y-8">
-      <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
-        <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
-          <div className="min-w-0">
-            <div className="text-xs uppercase tracking-[0.2em] text-cyan-300/80">
-              Gridex Admin
-            </div>
-            <h1 className="mt-3 text-3xl font-bold tracking-tight">
-              Översikt
-            </h1>
-            {ctx.roles.includes('super_admin') && ctx.permissions.includes('admin.access') && (
-              <div className="mt-4 flex flex-wrap gap-3 text-sm font-medium">
-                <Link href="/admin/billing" className="rounded-xl bg-cyan-300 px-4 py-3 text-black">Betalningar och händelser</Link>
-                <Link href="/admin/customers" className="rounded-xl border border-white/20 px-4 py-3">Sök kund</Link>
-              </div>
-            )}
-            <p className="mt-3 max-w-3xl text-sm text-white/60">
-              Samlad status för avtal, publicering, prissättning och
-              supportflöden. Dashboarden visar endast de block som den inloggade
-              användaren har rätt att se och arbeta med.
-            </p>
+      <section className="rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-widest text-cyan-300">Gridex Admin</p>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight">Översikt</h1>
           </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <div className="text-[11px] text-white/50">Behörighet</div>
-              <div className="mt-1 text-sm text-white/90">
-                {ctx.roles.length > 0 ? ctx.roles.join(', ') : 'Ingen roll'}
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <div className="text-[11px] text-white/50">Publicering</div>
-              <div className="mt-1 flex items-center gap-2 text-sm text-white/90">
-                <span
-                  className={[
-                    'inline-block h-2.5 w-2.5 rounded-full',
-                    publishedAny ? 'bg-emerald-400' : 'bg-rose-400',
-                  ].join(' ')}
-                />
-                <span>{publishStatus}</span>
-              </div>
-            </div>
-          </div>
+          {canAccessCommercial && (
+            <Link href="/admin/customers" prefetch={false}
+              className="inline-flex min-h-11 items-center rounded-xl bg-cyan-300 px-4 font-medium text-black hover:bg-cyan-200">
+              Sök kund
+            </Link>
+          )}
         </div>
+        {areas.length > 0 && (
+          <nav aria-label="Tjänster" className="mt-6 grid gap-3 lg:grid-cols-2">
+            {areas.map(area => (
+              <Link key={area.href} href={area.href} prefetch={false}
+                className="group flex min-w-0 items-center gap-3 rounded-2xl border border-white/15 bg-black/40 p-4 hover:border-cyan-300/70 focus-visible:outline-cyan-300">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
+                  className="size-10 shrink-0 rounded-xl bg-cyan-300/10 p-2 text-cyan-300">
+                  <path d={area.icon} />
+                </svg>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="block font-semibold">{area.label}</span>
+                  <span className="block text-sm text-white/70">{area.subtitle}</span>
+                </span>
+                <span aria-hidden="true" className="ml-auto text-white/55 group-hover:text-cyan-300">→</span>
+              </Link>
+            ))}
+          </nav>
+        )}
+        {canAccessCommercial && (
+          <p className="mt-5 text-sm text-white/70">
+            {publishStatus}
+            {latestAudit && <> · Senaste prisändring {new Date(latestAudit.performed_at).toLocaleString('sv-SE', {timeZone:'Europe/Stockholm'})}</>}
+          </p>
+        )}
+      </section>
 
-        {latestAudit ? (
-          <div className="mt-6 rounded-2xl border border-white/10 bg-black/30 px-4 py-3 text-xs text-white/60">
-            Senaste audit: <span className="text-white/85">{latestAudit.action}</span>{' '}
-            • {new Date(latestAudit.performed_at).toLocaleString('sv-SE')}
-          </div>
-        ) : null}
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 min-[390px]:grid-cols-2 xl:grid-cols-4">
         {canAccessCommercial ? (
           <>
-            <KpiCard label="Kunder" value={fmtInt(customersCount)} />
+            <KpiCard label="Kunder" value={fmtInt(customersCount)} hint="Aktiva kundroller" />
             <KpiCard
-              label="Avtal"
+              label="Avtalsprodukter"
               value={`${fmtInt(contractsActive)} / ${fmtInt(contractsTotal)}`}
               hint="Aktiva / totalt"
             />
             <KpiCard
-              label="Publish-status"
-              value={publishedAny ? 'LIVE' : 'OFF'}
+              label="Publicerade priser"
+              value={publishedAny ? 'Ja' : '—'}
               trend={publishTrend}
             />
             <KpiCard
-              label="SE1–SE4 coverage (Spot)"
+              label="Elområden för spotpris"
               value={
                 spotCoverage
                   ? `${fmtInt(spotCoverage.actual)}/${fmtInt(spotCoverage.expected)}`
                   : '—'
               }
-              hint="Aktiva spotkontrakt med area-inställningar"
+              hint="Inställda elområden av förväntat antal"
             />
             <KpiCard
-              label="SE1–SE4 coverage (Portfölj)"
+              label="Elområden för portfölj och fastpris"
               value={
                 portfolioCoverage
                   ? `${fmtInt(portfolioCoverage.actual)}/${fmtInt(
@@ -388,7 +381,7 @@ export default async function AdminDashboard() {
                     )}`
                   : '—'
               }
-              hint="Aktiva portfölj/fixed-kontrakt med area-pris"
+              hint="Elområden med pris av förväntat antal"
             />
           </>
         ) : null}
@@ -400,7 +393,7 @@ export default async function AdminDashboard() {
               value={fmtInt(supportOpen)}
               hint="Öppna + väntar"
               trend={
-                typeof supportOpen === 'number' && supportOpen > 0
+                supportOpen === null ? undefined : supportOpen > 0
                   ? { label: 'Behöver bevakning', tone: 'warn' }
                   : { label: 'Under kontroll', tone: 'good' }
               }
@@ -410,7 +403,7 @@ export default async function AdminDashboard() {
               value={fmtInt(supportUnassigned)}
               hint="Ej tilldelade ärenden"
               trend={
-                typeof supportUnassigned === 'number' && supportUnassigned > 0
+                supportUnassigned === null ? undefined : supportUnassigned > 0
                   ? { label: 'Kräver tilldelning', tone: 'bad' }
                   : { label: 'Tilldelade', tone: 'good' }
               }
@@ -418,7 +411,7 @@ export default async function AdminDashboard() {
             <KpiCard
               label="Support • lösta"
               value={fmtInt(supportResolved)}
-              hint="Status = resolved"
+              hint="Avslutade ärenden"
             />
           </>
         ) : null}
@@ -439,18 +432,18 @@ export default async function AdminDashboard() {
             <>
               <QuickAction
                 href="/admin/contracts"
-                title="Skapa / hantera avtal"
-                subtitle="contract_products • featured • sortering • publicering"
+                title="Hantera avtalsprodukter"
+                subtitle="Skapa, sortera och publicera elavtal"
               />
               <QuickAction
                 href="/admin/pricing"
                 title="Skapa prisversion"
-                subtitle="clone • write • publish • versionsflöde"
+                subtitle="Kopiera, ändra och publicera priser"
               />
               <QuickAction
                 href="/admin/calculator"
-                title="Kalkylator preview"
-                subtitle="validera kundspec och publicerad logik"
+                title="Förhandsgranska kalkyl"
+                subtitle="Kontrollera kundens prisberäkning"
               />
             </>
           ) : null}
@@ -458,8 +451,8 @@ export default async function AdminDashboard() {
           {canAccessSpot ? (
             <QuickAction
               href="/admin/spot-settings"
-              title="Spot Settings"
-              subtitle="area-inställningar och spotrelaterad konfiguration"
+              title="Spotinställningar"
+              subtitle="Ställ in spotpris per elområde"
             />
           ) : null}
 
@@ -467,15 +460,15 @@ export default async function AdminDashboard() {
             <QuickAction
               href="/admin/portfolio-pricing"
               title="Portfölj & fastpris"
-              subtitle="SE1–SE4 priser för portfolio/fixed"
+              subtitle="Visa priser för SE1–SE4"
             />
           ) : null}
 
           {canAccessCommercial ? (
             <QuickAction
               href="/admin/customer-spec"
-              title="Kundspec-preview"
-              subtitle="kontroll av kundens prisrad och flöde"
+              title="Kundspecifikation"
+              subtitle="Granska kundens prisrad"
             />
           ) : null}
 
@@ -483,67 +476,9 @@ export default async function AdminDashboard() {
             <QuickAction
               href="/admin/support-tickets"
               title="Supportärenden"
-              subtitle="inkommande ärenden • tilldelning • status • svar"
+              subtitle="Tilldela, följ upp och besvara ärenden"
             />
           ) : null}
-        </div>
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div className="rounded-3xl border border-white/10 bg-white/5 p-6">
-          <h2 className="text-lg font-semibold">Databasstatus</h2>
-          <div className="mt-4 space-y-3 text-sm text-white/70">
-            <div className="flex items-start justify-between gap-4 rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <span>Kontraktstabeller</span>
-              <span className="text-white/90">
-                {canAccessCommercial ? 'Kopplade' : 'Ej tillgängligt för din roll'}
-              </span>
-            </div>
-            <div className="flex items-start justify-between gap-4 rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <span>Pricing audit</span>
-              <span className="text-white/90">
-                {canAccessCommercial ? 'Aktiv läsning' : 'Ej tillgängligt för din roll'}
-              </span>
-            </div>
-            <div className="flex items-start justify-between gap-4 rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <span>Supporttabeller</span>
-              <span className="text-white/90">
-                {canManageSupport ? 'Aktiv läsning / hantering' : 'Ej tillgängligt för din roll'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-3xl border border-white/10 bg-white/5 p-6">
-          <h2 className="text-lg font-semibold">Arbetsyta</h2>
-          <div className="mt-4 space-y-3 text-sm text-white/70">
-            <div className="rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <div className="text-[11px] uppercase tracking-[0.14em] text-white/45">
-                Inloggad användare
-              </div>
-              <div className="mt-1 text-white/90">{ctx.email ?? '—'}</div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <div className="text-[11px] uppercase tracking-[0.14em] text-white/45">
-                Aktiva roller
-              </div>
-              <div className="mt-1 text-white/90">
-                {ctx.roles.length > 0 ? ctx.roles.join(', ') : '—'}
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-              <div className="text-[11px] uppercase tracking-[0.14em] text-white/45">
-                Behörigheter
-              </div>
-              <div className="mt-1 text-white/90">
-                {ctx.permissions.length > 0
-                  ? `${ctx.permissions.length} st laddade`
-                  : 'Inga behörigheter hittades'}
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </div>

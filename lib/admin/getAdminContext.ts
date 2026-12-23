@@ -67,7 +67,8 @@ export async function getAdminContext(): Promise<AdminContext> {
           roleData
             .filter(
               (row): row is RoleRow =>
-                row.is_active !== false && typeof row.role === 'string'
+                typeof row.role === 'string' &&
+                (row.role === 'super_admin' ? row.is_active === true : row.is_active !== false)
             )
             .map((row) => row.role)
         )

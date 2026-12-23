@@ -6,7 +6,7 @@ import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native'
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
   formatChargingSession, chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, homeSurchargeBasis, formatChargingFleetAmount, formatChargingFleetEnergy,
-  isActiveChargingSession, type ChargingHomeSettlements, type ChargingOverview,
+  isActiveChargingSession, isChargingOverviewId, type ChargingHomeSettlements, type ChargingOverview,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { chargingSessionTime, formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
@@ -69,9 +69,11 @@ function HomeSettlementPanel({account,subscription,theme,read,back}: {
   </View>;
 }
 
-export function ChargingPanel({optimizerOnly = false,modules,planEnergy,theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
+export function ChargingPanel({optimizerOnly = false,fixedAccount,webOrigin=customerWebOrigin,modules,planEnergy,theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
   readHomeSettlements,openSession,openOrder}: {
   optimizerOnly?:boolean;
+  fixedAccount?:string;
+  webOrigin?:string;
   modules?:import('../../../packages/mobile-foundation/src/mobileConfig').ChargingModules;
   planEnergy?:PlanCall; theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
   readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead; readFleetVehicleCosts:ChargingFleetVehicleCostsRead;
@@ -87,7 +89,8 @@ export function ChargingPanel({optimizerOnly = false,modules,planEnergy,theme,re
   const [result,setResult] = useState<{key:string; value:Awaited<ReturnType<ChargingRead>>} | null>(null);
   const [webError,setWebError] = useState(false);
   const [homeSettlement,setHomeSettlement] = useState<string | null>(null);
-  const key = JSON.stringify([selection,revision]);
+  const key = JSON.stringify([fixedAccount,selection,revision]);
+  const invalidCompany = fixedAccount !== undefined && !isChargingOverviewId(fixedAccount);
   const selectOverview = (next: typeof selection) => confirmDraftLoss(draftDirty,()=>{
     setHomeSettlement(null);
     setSelection(next);
@@ -104,43 +107,54 @@ export function ChargingPanel({optimizerOnly = false,modules,planEnergy,theme,re
     return result;
   },[readFleetUnassignedCosts,selection]);
   useEffect(() => {
+    if (invalidCompany) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => {
       controller.abort();
       setResult({key,value:{error:'unavailable'}});
     },15000);
-    void read(selection,controller.signal).then(value => {
-      if (!controller.signal.aborted) setResult({key,value});
+    const query = fixedAccount ? {...selection,account:fixedAccount} : selection;
+    void read(query,controller.signal).then(value => {
+      if (controller.signal.aborted) return;
+      if (fixedAccount && 'data' in value && (value.data.accountId !== fixedAccount ||
+        !value.data.accounts.some(item => item.id === fixedAccount && item.kind === 'business'))) {
+        setResult({key,value:{error:'denied'}});
+      } else setResult({key,value});
     }).catch(() => {
       if (!controller.signal.aborted) setResult({key,value:{error:'unavailable'}});
     }).finally(() => clearTimeout(timeout));
     return () => { controller.abort(); clearTimeout(timeout); };
-  },[key,read,selection]);
+  },[fixedAccount,invalidCompany,key,read,selection]);
 
   const openWeb = async () => {
     setWebError(false);
     try {
-      await Linking.openURL(chargingWebUrl(customerWebOrigin));
+      const url = new URL(chargingWebUrl(webOrigin));
+      if (fixedAccount) url.pathname = '/konto';
+      await Linking.openURL(url.href);
     } catch { setWebError(true); }
   };
+  if (invalidCompany) return <Text accessibilityRole="alert" style={{color:theme.text}}>Laddkontot saknas i företagets inställningar. Kontakta kundservice.</Text>;
   if (result?.key !== key) return <ActivityIndicator accessibilityLabel="Hämtar laddningen" color={theme.accent} />;
   const value = result.value;
   const text = {color:theme.text};
   if ('error' in value) {
-    const otherAccounts = value.error === 'denied' && selection.account !== undefined;
+    const otherAccounts = !fixedAccount && value.error === 'denied' && selection.account !== undefined;
     const invalidHistory = value.error === 'invalid_cursor';
     const retrySelection = invalidHistory ? {account:selection.account} : value.error === 'unavailable' ? selection : {};
     return <View style={{gap:8}}>
-      <Text accessibilityRole="alert" style={text}>{value.error === 'link' ? 'Koppla ditt befintliga laddkonto i Mina sidor.'
+      <Text accessibilityRole="alert" style={text}>{fixedAccount && (value.error === 'link' || value.error === 'denied')
+        ? 'Kontrollera att du har loggat in med rätt konto. Kontakta företagets kundservice om du saknar åtkomst.'
+        : value.error === 'link' ? 'Koppla ditt befintliga laddkonto i Mina sidor.'
         : value.error === 'denied' ? 'Du har inte åtkomst till det här laddkontot.'
         : invalidHistory ? 'Laddhistoriken har ändrats. Börja från första sidan.' : 'Laddningen kan inte hämtas just nu.'}</Text>
       {(value.error === 'link' || value.error === 'denied') && <Pressable accessibilityRole="link" style={action} onPress={() => void openWeb()}>
-        <Text style={{color:theme.accent}}>{value.error === 'link' ? 'Koppla ditt laddkonto' : 'Öppna Laddning på webben'}</Text>
+        <Text style={{color:theme.accent}}>{fixedAccount ? 'Kontrollera företagskontot' : value.error === 'link' ? 'Koppla ditt laddkonto' : 'Öppna Laddning på webben'}</Text>
       </Pressable>}
       <Pressable accessibilityRole="button" style={action} onPress={() => {selectOverview(retrySelection);}}>
         <Text style={{color:theme.accent}}>{otherAccounts ? 'Visa andra laddkonton' : invalidHistory ? 'Visa första sidan av laddhistoriken' : 'Försök igen'}</Text>
       </Pressable>
-      {webError && <Text accessibilityRole="alert" style={text}>Mina sidor kunde inte öppnas.</Text>}
+      {webError && <Text accessibilityRole="alert" style={text}>{fixedAccount ? 'Företagskontot kunde inte öppnas.' : 'Mina sidor kunde inte öppnas.'}</Text>}
     </View>;
   }
 
@@ -153,7 +167,7 @@ export function ChargingPanel({optimizerOnly = false,modules,planEnergy,theme,re
     ? modules?.planning === true && (account?.energyAccess === 'plan' || account?.energyAccess === 'next')
     : (modules?.planning ?? (process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true')) && account?.energyAccess !== 'none';
   const planningControls = <>
-    {overview.accounts.length > 1 && <View style={{gap:6}}>
+    {!fixedAccount && overview.accounts.length > 1 && <View style={{gap:6}}>
       <Text accessibilityRole="header" style={text}>Laddkonton</Text>
       {overview.accounts.map(item => <Pressable key={item.id} accessibilityRole="button" style={action}
         accessibilityState={{selected:item.id === overview.accountId}} onPress={() => selectOverview({account:item.id})}>

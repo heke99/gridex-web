@@ -15,7 +15,7 @@ const chargingPushStubs = {
 export async function resolve(specifier, context, next) {
   if (chargingPushView(context.parentURL)) {
     if (specifier === 'react-native') return { url: moduleUrl(`
-      export const ActivityIndicator='ActivityIndicator', InputAccessoryView='InputAccessoryView', Pressable='Pressable',
+      export const ActivityIndicator='ActivityIndicator', Image='Image', InputAccessoryView='InputAccessoryView', Pressable='Pressable',
         ScrollView='ScrollView', StatusBar='StatusBar', Text='Text', TextInput='TextInput', View='View';
       export const Alert={alert:(...args)=>globalThis.__energyAlert(...args)}, Keyboard={dismiss(){globalThis.__energyKeyboardDismiss?.()}}, Platform={OS:'ios'}, StyleSheet={create:styles=>styles};
       export const Linking={openURL:(url)=>globalThis.__customerAppLinkFixture.open(url)};

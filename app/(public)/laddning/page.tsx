@@ -96,7 +96,7 @@ export default function ChargingPage() {
         <div className="divide-y divide-white/10">
           <details className="py-4">
             <summary className="cursor-pointer font-semibold">Hur säger jag upp abonnemanget?</summary>
-            <p className="mt-2 leading-7 text-[var(--gx-text-muted)]">Begär uppsägning under Mina abonnemang i laddportalen. Följ villkoren för ditt avtal och kontrollera slutdatum före bekräftelse. Gridex elavtal avslutas separat.</p>
+            <p className="mt-2 leading-7 text-[var(--gx-text-muted)]">Skriv till <a className="underline" href="mailto:support@gridex.se">support@gridex.se</a> och ange namn och registreringsnummer. Be om bekräftelse med slutdatum. Gridex elavtal avslutas separat.</p>
           </details>
           <details className="py-4">
             <summary className="cursor-pointer font-semibold">Kan jag ångra ett köp?</summary>

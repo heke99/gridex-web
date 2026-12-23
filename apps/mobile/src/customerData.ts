@@ -73,6 +73,9 @@ export function parseCustomerRows(resource: Resource, body: unknown): CustomerRo
     ] : [];
     const keys = ['reference', ...fields[resource], ...contractFields, ...(resource === 'invoices' ? ['amount'] : [])];
     const projected = Object.fromEntries(keys.map(k => [k, row[k] ?? null])) as CustomerRow;
+    if (resource === 'invoices' && typeof row.issuer === 'string' && row.issuer.length <= 160 && row.issuer.trim()) {
+      projected.issuer = row.issuer.trim();
+    }
     return resource === 'invoices' ? {...projected,...electricityInvoicePeriod(row.periodStart,row.periodEnd)} : projected;
   });
 }

@@ -65,7 +65,7 @@ export async function POST(request: Request, {params}: {params:Promise<{action:s
     if (!user.email_confirmed_at || user.is_anonymous) throw new CustomerPortalAccessError()
     if (action === 'revoke') {
       await callChargingService(user.id,'link.revoke',prefix+'revoke',{})
-      return back()
+      return back('removed')
     }
 
     const {data} = await supabase.auth.getClaims()

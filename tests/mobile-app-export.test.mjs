@@ -6,7 +6,7 @@ import { join, dirname, resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash, X509Certificate } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { exportMobileApp } from '../scripts/export-mobile-app.mjs';
+import { companyOptimizerProfile, exportMobileApp } from '../scripts/export-mobile-app.mjs';
 const source = new URL('../',import.meta.url).pathname;
 const fixture={brand:{id:'other-energy',displayName:'Other Energy',supportUrl:'https://other.example/support',theme:{canvas:'#000000',surface:'#111111',text:'#ffffff',muted:'#aaaaaa',accent:'#22ccdd',accentText:'#000000'}},applicationId:'com.other.energy',scheme:'other-energy'};
 async function temporary(fn){const base=await mkdtemp(join(tmpdir(),'mobile-app-export-'));try{await fn(base);}finally{await rm(base,{recursive:true,force:true});}}
@@ -144,4 +144,30 @@ test('a dedicated partner optimizer exports its own entrypoint, configuration ho
    assert.ok(manifest.files.some(f=>f.path===path),path);
  }
  await assert.rejects(exportMobileApp(join(base,'typo'),{...fixture,variant:'charging-optimiser'}),/variant/);
+}));
+
+test('company optimizer exports a distinct app, logo and fixed account with no admin data',()=>temporary(async base=>{
+ const company={host:'norr.example',name:'Norr Energi',logoUrl:'https://norr.example/logo.png',accent:'#66E3BD',
+   supportUrl:'https://norr.example/hjalp',privacyUrl:'https://norr.example/integritet',accountId:'11111111-1111-4111-8111-111111111111'};
+ const options={variant:'charging-optimizer',company,applicationId:'se.norr.smartladdning',scheme:'norr-smart'};
+ const target=await exportMobileApp(join(base,'partner'),options);
+ const {activeBrand,activeCompany}=await import(pathToFileURL(join(target,'apps/mobile/brands/active.mjs')).href);
+ assert.deepEqual(activeCompany,{accountId:company.accountId,webOrigin:'https://norr.example'});
+ assert.equal(activeBrand.logoUrl,company.logoUrl);
+ assert.equal(activeBrand.privacyUrl,company.privacyUrl);
+ assert.equal(activeBrand.displayName,company.name);
+ assert.equal(activeBrand.theme.accent,company.accent.toLowerCase());
+ assert.notEqual(activeBrand.id,companyOptimizerProfile({...company,host:'syd.example'}).brand.id);
+ assert.notEqual(activeBrand.id,companyOptimizerProfile({...company,accountId:'22222222-2222-4222-8222-222222222222'}).brand.id);
+ assert.notEqual(companyOptimizerProfile({...company,accent:'#000000'}).brand.theme.accent,'#000000');
+ const app=await readFile(join(target,'apps/mobile/App.tsx'),'utf8');
+ assert.match(app,/company=\{activeCompany\}/);
+ assert.doesNotMatch(app,/gridex/i);
+ for(const profile of [{...company,host:'norr.example/x'},{...company,host:'user@norr.example'},{...company,accountId:''},
+   {...company,accountId:'not-a-uuid'},{...company,logoUrl:''},{...company,role:'admin'}]) {
+   await assert.rejects(exportMobileApp(join(base,'invalid'),{...options,company:profile}));
+ }
+ for(const override of [{brand:fixture.brand},{variant:undefined},{applicationId:undefined},{scheme:undefined}]){
+   await assert.rejects(exportMobileApp(join(base,'invalid'),{...options,...override}));
+ }
 }));

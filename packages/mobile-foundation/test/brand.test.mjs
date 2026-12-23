@@ -29,3 +29,14 @@ test('brand rejects unsafe links, malformed tokens and identifiers', () => {
   assert.throws(() => defineMobileBrand({ ...makeBrand('../invalid') }), TypeError);
   assert.throws(() => defineMobileBrand({ ...makeBrand('supplier'), theme: {} }), TypeError);
 });
+
+test('optional company logo and privacy links accept HTTPS without credentials only', () => {
+  const profile = {...makeBrand('partner'),logoUrl:'https://partner.test/logo.png',privacyUrl:'https://partner.test/privacy'};
+  assert.deepEqual(defineMobileBrand(profile).logoUrl,profile.logoUrl);
+  assert.equal(defineMobileBrand(profile).privacyUrl,profile.privacyUrl);
+  for (const field of ['logoUrl','privacyUrl']) {
+    for (const value of ['javascript:alert(1)','http://partner.test/logo','https://me:password@partner.test',null,'','data:image/png;base64,abc']) {
+      assert.throws(() => defineMobileBrand({...profile,[field]:value}));
+    }
+  }
+});

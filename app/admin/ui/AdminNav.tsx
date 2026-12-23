@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { mobileConfigPermissions } from '@/lib/admin/mobileConfigAccess'
 import { customerMessagePermissions } from '@/lib/admin/customerMessageAccess'
+import { visibleServiceAreas } from '@/lib/admin/serviceAreas'
 
 type AccessRule = {
   anyOf?: string[]
@@ -50,6 +51,13 @@ function NavItem({
   return (
     <Link
       href={href}
+      prefetch={false}
+      aria-current={active ? 'page' : undefined}
+      onClick={event => {
+        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          event.currentTarget.closest('details')?.removeAttribute('open')
+        }
+      }}
       className={[
         'group flex items-center justify-between gap-3 rounded-2xl border px-3 py-3 transition',
         active
@@ -92,12 +100,7 @@ export default function AdminNav({
       subtitle: 'Nyckeltal och driftstatus',
       rule: { anyOf: ['admin.access', 'support_tickets.manage'] },
     },
-    ...(roles.includes('super_admin') ? [{
-      href: '/admin/billing',
-      label: 'Betalningar och händelser',
-      subtitle: 'Stripe, testläge och laddkonton',
-      rule: { anyOf: ['admin.access'] },
-    }] : []),
+    ...visibleServiceAreas(permissions,roles),
     {
       href: '/admin/customers',
       label: 'Kunder',
@@ -118,14 +121,14 @@ export default function AdminNav({
     },
     {
       href: '/admin/contracts',
-      label: 'Avtal',
+      label: 'Avtalsprodukter',
       subtitle: 'Produkter och publicering',
       rule: { anyOf: ['contracts.read', 'contracts.write', 'admin.access'] },
     },
     {
       href: '/admin/pricing',
-      label: 'Pricing & versioner',
-      subtitle: 'versionsflöde, publicering, audit',
+      label: 'Prisversioner',
+      subtitle: 'Publicering och historik',
       rule: {
         anyOf: [
           'pricing.read',
@@ -138,8 +141,8 @@ export default function AdminNav({
     },
     {
       href: '/admin/spot-settings',
-      label: 'Spot Settings',
-      subtitle: 'SE1–SE4 och area-inställningar',
+      label: 'Spotinställningar',
+      subtitle: 'Priser i elområde SE1–SE4',
       rule: {
         anyOf: [
           'spot.read',
@@ -152,8 +155,8 @@ export default function AdminNav({
     },
     {
       href: '/admin/monthly-spot',
-      label: 'Månads-spot',
-      subtitle: 'aktiv spot-basis, publish och rollback',
+      label: 'Månadsspot',
+      subtitle: 'Visa och återställ månadspris',
       rule: {
         anyOf: [
           'spot.read',
@@ -167,7 +170,7 @@ export default function AdminNav({
     {
       href: '/admin/portfolio-pricing',
       label: 'Portfölj & fastpris',
-      subtitle: 'SE1–SE4 priser för portfolio/fixed',
+      subtitle: 'Elområdespriser för avtal',
       rule: {
         anyOf: [
           'portfolio.read',
@@ -180,31 +183,31 @@ export default function AdminNav({
     {
       href: '/admin/calculator',
       label: 'Kalkylator',
-      subtitle: 'preview och validering',
+      subtitle: 'Förhandsgranska och kontrollera',
       rule: { anyOf: ['admin.access'] },
     },
     {
       href: '/admin/customer-spec',
-      label: 'Kundspec-preview',
-      subtitle: 'kontroll av kundens prisrad',
+      label: 'Kundspecifikation',
+      subtitle: 'Kontrollera kundens prisrad',
       rule: { anyOf: ['admin.access'] },
     },
     {
       href: '/admin/rbac/roles',
-      label: 'RBAC • Roller',
-      subtitle: 'roller och role_permissions',
+      label: 'Roller',
+      subtitle: 'Behörigheter per roll',
       rule: { anyOf: ['rbac.write', 'admin.access'] },
     },
     {
       href: '/admin/rbac/permissions',
-      label: 'RBAC • Permissions',
-      subtitle: 'registry för access control',
+      label: 'Behörigheter',
+      subtitle: 'Förteckning över behörigheter',
       rule: { anyOf: ['rbac.write', 'admin.access'] },
     },
     {
       href: '/admin/support-tickets',
       label: 'Supportärenden',
-      subtitle: 'tilldelning, status, svar',
+      subtitle: 'Tilldelning, status och svar',
       rule: { anyOf: ['admin.access', 'support_tickets.manage'] },
     },
   ]
@@ -215,7 +218,7 @@ export default function AdminNav({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-3xl border border-white/10 bg-white/5 p-4">
+      <nav aria-label="Administration" className="rounded-3xl border border-white/10 bg-white/5 p-4">
         <div className="text-[11px] uppercase tracking-[0.16em] text-white/45">
           Navigation
         </div>
@@ -231,7 +234,7 @@ export default function AdminNav({
             />
           ))}
         </div>
-      </div>
+      </nav>
 
       <div className="rounded-3xl border border-white/10 bg-white/5 p-4">
         <div className="text-[11px] uppercase tracking-[0.16em] text-white/45">
@@ -260,7 +263,7 @@ export default function AdminNav({
           </div>
 
           <div>
-            <div className="text-[11px] text-white/45">Permissions</div>
+            <div className="text-[11px] text-white/45">Behörigheter</div>
             <div className="mt-2 text-xs text-white/75">
               {permissions.length > 0
                 ? `${permissions.length} st laddade`

@@ -1,3 +1,4 @@
+import { chargingReport } from './chargingReader'
 import type { AdminContext } from './getAdminContext'
 
 export const states = ['all','failed','pending','done'] as const
@@ -41,20 +42,7 @@ export async function activeSuperAdmin(ctx: AdminContext) {
 
 export async function paymentEvents(ctx: AdminContext,test: boolean,status: Filter) {
   if (!await activeSuperAdmin(ctx)) return {allowed:false} as const
-  let feed: PaymentFeed | null = null
-  const reader = process.env.GRIDEX_CHARGING_READER
-  const key = process.env.GRIDEX_CHARGING_PUBLISHABLE_KEY
-  const host = process.env.GRIDEX_CHARGING_AUTH_URL
-  if (reader && key && host && /^https:\/\/[a-z0-9]+\.supabase\.co$/.test(host)) {
-    try {
-      const result = await fetch(host+'/rest/v1/rpc/gridex_portal_events_v1',{
-        method:'POST', cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6000),
-        headers:{apikey:key,'x-gridex-reader':reader,'content-type':'application/json'},
-        body:JSON.stringify({test_mode:test,event_status:status}),
-      })
-      const data = result.ok ? await result.json() : null
-      if (validFeed(data,test,status)) feed = data
-    } catch { /* An unavailable feed must never be shown as an empty queue. */ }
-  }
+  const data = await chargingReport('gridex_portal_events_v1',{test_mode:test,event_status:status})
+  const feed = validFeed(data,test,status) ? data : null
   return {allowed:true,feed} as const
 }

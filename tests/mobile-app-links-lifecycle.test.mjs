@@ -548,3 +548,85 @@ test('partner optimizer loads and previews a car without commerce, and drops the
   assert.doesNotMatch(content(), /DEMO11|Visa förslag/);
   assert.equal(requests.length,4);
 });
+
+test('company login, logo, support, account handoff, retry and logout stay with the selected company', async t => {
+  await setup(t);
+  const { ChargingOptimizerApp } = await import('../apps/mobile/src/ChargingOptimizerApp.tsx');
+  const { companyOptimizerProfile } = await import('../scripts/export-mobile-app.mjs');
+  const profile = (name,accountId) => companyOptimizerProfile({
+    name,host:name+'.example',accountId,accent:'#54dbcc',logoUrl:'https://'+name+'.example/logo.png',
+    supportUrl:'https://'+name+'.example/help',privacyUrl:'https://'+name+'.example/privacy',
+  });
+  const north = profile('norr','22222222-2222-4222-8222-222222222222');
+  const south = profile('syd','33333333-3333-4333-8333-333333333333');
+  const fixture = globalThis.__customerAppLinkFixture;
+  const config = {charging:'available',chargingModules:{planning:true}};
+  const opened = [], accounts = [];
+  fixture.open = async url => opened.push(url);
+  fixture.mobileConfig = {config};
+  t.after(() => { delete fixture.mobileConfig; delete fixture.open; });
+  let mode='unlinked';
+  stub = url => {
+    const accountId=new URL(url).searchParams.get('account');
+    accounts.push(accountId);
+    if (mode==='unlinked') return Response.json({},{status:409});
+    if (mode==='denied') return Response.json({},{status:403});
+    return Response.json({data:{charging:{
+      accountId:mode==='wrong' ? north.scope.accountId : accountId,
+      accounts:[north,south].map(({brand,scope})=>({id:scope.accountId,name:brand.displayName,kind:mode==='personal'?'personal':'business',energyAccess:'plan'})),
+      vehicles:[{id:'44444444-4444-4444-8444-444444444444',plate:mode==='wrong'?'WRONG1':accountId===north.scope.accountId?'NOR111':'SYD222',verified:true}],
+      subscriptions:[],sessions:[],page:{hasMore:false,nextCursor:null},
+    }}});
+  };
+  const render = ({brand,scope}) => React.createElement(ChargingOptimizerApp,{brand,company:scope});
+  const content = () => view.root.findAllByType('Text').map(node=>node.children.join('')).join(' ');
+  const logo = () => view.root.findByType('Image');
+  await act(async () => { view = Renderer.create(render(north)); });
+  assert.equal(logo().props.source.uri,north.brand.logoUrl);
+  assert.equal(requests.length,0);
+  await tap('Glömt lösenord? Återställ på hemsidan');
+  await tap('Kundservice');
+  await tap('Integritetspolicy');
+  assert.deepEqual(opened,['https://norr.example/auth/recovery',north.brand.supportUrl,north.brand.privacyUrl]);
+  await act(async () => {
+    view.root.findByProps({accessibilityLabel:'E-post'}).props.onChangeText('test@example.invalid');
+    view.root.findByProps({accessibilityLabel:'Lösenord'}).props.onChangeText('synthetic-password');
+  });
+  await tap('Logga in');
+  await tap('Kontrollera företagskontot');
+  assert.equal(opened.at(-1),'https://norr.example/konto');
+  mode='ok';
+  await tap('Försök igen');
+  assert.match(content(),/NOR111/);
+  assert.doesNotMatch(content(),/Gridex|syd|SYD222|Laddkonton/i);
+  assert.deepEqual(accounts,[north.scope.accountId,north.scope.accountId]);
+  assert.ok(requests.every(r=>r.auth==='Bearer session-for-customer-a'));
+  mode='denied';
+  await act(async()=>view.update(render(south)));
+  assert.equal(logo().props.source.uri,south.brand.logoUrl);
+  assert.match(content(),/Kontakta företagets kundservice/);
+  await tap('Kontrollera företagskontot');
+  assert.equal(opened.at(-1),'https://syd.example/konto');
+  assert.doesNotMatch(content(),/NOR111|norr|andra laddkonton/i);
+  mode='wrong';
+  await tap('Försök igen');
+  assert.doesNotMatch(content(),/NOR111|norr|WRONG1/i);
+  mode='personal';
+  await tap('Försök igen');
+  assert.match(content(),/Kontakta företagets kundservice/);
+  assert.doesNotMatch(content(),/NOR111|norr|SYD222/i);
+  mode='ok';
+  await tap('Försök igen');
+  assert.match(content(),/SYD222/);
+  assert.deepEqual(accounts.slice(2),Array(4).fill(south.scope.accountId));
+  await act(async()=>logo().props.onError());
+  assert.equal(view.root.findAllByType('Image').length,0);
+  assert.match(content(),/syd/);
+  fixture.mobileConfig={config,update:{status:'required',storeUrl:'https://apps.apple.com/se/app/id12345678'}};
+  await act(async()=>view.update(render(south)));
+  assert.doesNotMatch(content(),/Gridex|SYD222|Laddkonton/i);
+  await tap('Hämta uppdateringen');
+  assert.equal(opened.at(-1),fixture.mobileConfig.update.storeUrl);
+  await tap('Logga ut');
+  assert.equal(session,null);
+});

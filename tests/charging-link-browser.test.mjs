@@ -862,7 +862,7 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
   const revoked = first.page.waitForResponse(response => response.url() === sites.webOrigin + link + 'revoke');
   await first.page.getByRole('button', { name: 'Ta bort kopplingen' }).click();
   assert.equal((await revoked).status(), 303);
-  await first.page.waitForURL(sites.webOrigin + overview);
+  await first.page.waitForURL(sites.webOrigin + overview + '?feedback=removed');
   assert.equal((await browserRequest(first.page, '/fixture/web/overview')).status, 403);
   if (planEnabled) assert.equal((await planRequest('load')).status,403);
   assert.equal((await browserRequest(first.page, mobile + 'orders/' + chargingOnly.order, chargingOnly.webSession)).status, 403);

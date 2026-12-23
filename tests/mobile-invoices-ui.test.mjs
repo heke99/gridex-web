@@ -27,6 +27,18 @@ const press = (view,caption) => act(async () => {
   await button.props.onPress();
 });
 
+test('a partner does not substitute a brand for a missing legal issuer', async t => {
+  let view;
+  const props={electricity,electricityIssuer:null,electricityHasMore:false,busy:false,theme:gridexBrand.theme};
+  await act(async()=>{view=Renderer.create(React.createElement(CustomerInvoiceList,props))});
+  t.after(()=>act(async()=>view.unmount()));
+  assert.match(text(view),/EL-205\nElfaktura\n/);
+  assert.doesNotMatch(text(view),/Gridex/);
+  const withIssuer=parseCustomerRows('invoices',{data:{invoices:[{...electricity[0],issuer:' Faktura AB '}]}});
+  await act(async()=>view.update(React.createElement(CustomerInvoiceList,{...props,electricity:withIssuer})));
+  assert.match(text(view),/Elfaktura · Faktura AB/);
+});
+
 test('native invoices share search and keep document links and pagination scoped to their issuer', async () => {
   const queries = [], opened = [], electricActions = [];
   globalThis.__customerAppLinkFixture = {open: async url => opened.push(url)};

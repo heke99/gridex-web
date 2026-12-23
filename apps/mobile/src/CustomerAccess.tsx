@@ -34,7 +34,11 @@ export type CustomerPushControls = {
 };
 
 const labels: Record<Resource, string> = { contracts: 'Avtal', sites: 'Anläggningar', invoices: 'Fakturor', support: 'Support', profile:'Profil', notifications:'Meddelanden', documents:'Dokument', powers:'Fullmakter', acceptances:'Godkännanden' };
-export function CustomerAccess({ brand, consumption = false, charging = false, config, customerLinks, push, signedOutNotice }: { brand: MobileBrand; consumption?: boolean; charging?: boolean | 'optimizer'; config?: MobileConfig | null; customerLinks?: CustomerAppLinkState; push?: CustomerPushControls; signedOutNotice?: React.ReactNode }) {
+export function CustomerAccess({ brand, consumption = false, charging = false, company, config, customerLinks, push, signedOutNotice }: {
+  brand: MobileBrand; consumption?: boolean; charging?: boolean | 'optimizer'; config?: MobileConfig | null;
+  company?: {accountId: string; webOrigin: string};
+  customerLinks?: CustomerAppLinkState; push?: CustomerPushControls; signedOutNotice?: React.ReactNode;
+}) {
   const a = useCustomerAccount(brand.id, consumption || !!charging, charging ? undefined : customerLinks);
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [linkError, setLinkError] = useState('');
@@ -128,7 +132,11 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
   if (!a.active) return <Text style={{ color: t.muted }}>Kunduppgifterna är dolda när appen är inaktiv.</Text>;
   const openRecovery = async () => {
     setPassword(''); setLinkError('');
-    try { await Linking.openURL(recoveryUrl(customerWebOrigin!)); }
+    try {
+      const url = company ? new URL('/auth/recovery', customerEndpoint(company.webOrigin, 'contracts')).href
+        : recoveryUrl(customerWebOrigin!);
+      await Linking.openURL(url);
+    }
     catch { setLinkError('Kunde inte öppna lösenordsåterställningen. Försök igen.'); }
   };
   return <View testID={`customer-${consumption ? 'consumption' : a.resource}-${a.busy ? 'loading' : 'idle'}`} style={{ gap: 14, backgroundColor: t.surface, padding: 20, borderRadius: 20 }}>
@@ -139,8 +147,8 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
         <Text style={{ color: t.accentText, textAlign: 'center' }}>Försök igen</Text>
       </Pressable>
     </> : !a.authenticated ? <>
-      <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>Logga in på Mina sidor</Text>
-      <Text style={{ color: t.muted }}>Använd samma konto som på hemsidan.</Text>
+      <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>{company ? 'Logga in på laddkontot' : 'Logga in på Mina sidor'}</Text>
+      <Text style={{ color: t.muted }}>{company ? 'Använd kontot som är kopplat till företaget.' : 'Använd samma konto som på hemsidan.'}</Text>
       {a.signedOut && !a.busy && !password && !customerLinks?.pending && !pendingPush && signedOutNotice}
       {customerLinks?.pending && <Text style={{ color: t.muted }}>Logga in för att öppna länken.</Text>}
       <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel="E-post" placeholder="E-post" placeholderTextColor={t.muted} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" textContentType="username" value={email} onChangeText={setEmail} editable={!a.busy} style={input} />
@@ -150,7 +158,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       </Pressable>
       <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openRecovery()} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: t.accent }}>Glömt lösenord? Återställ på hemsidan</Text></Pressable>
     </> : <>
-      <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>Mina sidor</Text>
+      <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20 }}>{company ? 'Mitt laddkonto' : 'Mina sidor'}</Text>
       {!charging && a.bindingProblem && <View style={{ gap: 8 }}>
         <Text accessibilityRole="alert" style={{ color: t.text }}>{customerBindingMessage(a.bindingProblem)}</Text>
         {customerWebOrigin && a.bindingProblem === 'customer_binding_required' && <Pressable accessibilityRole="link" style={button} onPress={() => void openBindingWeb('/aktivera-kundkonto')}>
@@ -176,6 +184,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
             ? <ChargingDetailPanel key={`${a.account}:${chargingLinkSequence}`} target={chargingTarget} theme={t} read={a.readChargingDetail} back={dismissChargingTarget} />
             : <ActivityIndicator accessibilityLabel="Verifierar kundkontot" color={t.accent} />
       ) : <ChargingPanel optimizerOnly={optimizerOnly} modules={modules} planEnergy={a.planEnergy} key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
+        fixedAccount={optimizerOnly ? company?.accountId : undefined} webOrigin={company?.webOrigin}
         readVehicles={a.readChargingVehicles} readFleetCosts={a.readChargingFleetCosts} readFleetVehicleCosts={a.readChargingFleetVehicleCosts}
         readFleetUnassignedCosts={a.readChargingFleetUnassignedCosts}
         readHomeSettlements={a.readChargingHomeSettlements}
@@ -191,6 +200,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
         <Pressable accessibilityRole="button" accessibilityState={{ selected: unread }} onPress={() => setUnread(true)} style={button}><Text style={{ color: t.accentText }}>Olästa</Text></Pressable>
       </View>}
       {a.resource === 'invoices' && a.account && <CustomerInvoiceList key={a.account}
+        electricityIssuer={brand.id === 'gridex' ? 'Gridex El AB' : null}
         electricity={visibleRows ?? null} electricityHasMore={Boolean(a.nextCursor)} busy={a.busy} theme={t}
         read={config?.charging === 'available' ? a.readChargingInvoices : undefined} webOrigin={customerWebOrigin}
         loadMore={() => void a.loadMore()} reloadElectricity={() => void a.retry()}

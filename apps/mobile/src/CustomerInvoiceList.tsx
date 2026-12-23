@@ -50,8 +50,9 @@ function useChargingInvoices(read?: ChargingInvoicesRead) {
   return {query,result:current && read ? view.result : null,load};
 }
 
-export function CustomerInvoiceList({ electricity, electricityHasMore, busy, theme, read, webOrigin, loadMore, reloadElectricity, openElectricity }: {
+export function CustomerInvoiceList({ electricity, electricityIssuer = 'Gridex El AB', electricityHasMore, busy, theme, read, webOrigin, loadMore, reloadElectricity, openElectricity }: {
   electricity: CustomerRow[] | null;
+  electricityIssuer?: string | null;
   electricityHasMore: boolean;
   busy: boolean;
   theme: MobileTheme;
@@ -67,7 +68,7 @@ export function CustomerInvoiceList({ electricity, electricityHasMore, busy, the
   const notice = result && 'error' in result ? result.error : null;
   const chargingAccount = page?.accountId;
   const chargingRows = new Map((page?.items ?? []).map(item => [`laddfaktura:${item.subscriptionId}:${item.month}`,item]));
-  const rows = [...(electricity ?? []).map(row => ({...row,issuer:'Gridex El AB'})),...Array.from(chargingRows,([reference,item]) => ({
+  const rows = [...(electricity ?? []).map(row => ({...row,issuer:row.issuer ?? electricityIssuer})),...Array.from(chargingRows,([reference,item]) => ({
     reference,number:item.invoiceNumber,status:item.status,invoiceSource:'charging',
     periodStart:item.month+'-01',issuer:item.issuer,
   }))];
@@ -102,7 +103,7 @@ export function CustomerInvoiceList({ electricity, electricityHasMore, busy, the
       const periodEnd = formatCustomerDate(typeof row.periodEnd === 'string' ? row.periodEnd : null);
       return <View style={{gap:6,paddingVertical:10}}>
         <Text style={{...text,fontWeight:'600'}}>{String(row.number ?? row.reference)}</Text>
-        <Text style={muted}>Elfaktura · Gridex El AB</Text>
+        <Text style={muted}>Elfaktura{typeof row.issuer === 'string' && row.issuer ? ' · '+row.issuer : ''}</Text>
         {periodStart !== '—' && periodEnd !== '—' && <Text style={muted}>Period {periodStart} – {periodEnd}</Text>}
         {periodStart !== '—' && periodEnd === '—' && <Text style={muted}>Periodstart {periodStart}</Text>}
         {periodStart === '—' && periodEnd !== '—' && <Text style={muted}>Periodslut {periodEnd}</Text>}

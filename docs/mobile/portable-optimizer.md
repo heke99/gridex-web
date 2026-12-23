@@ -4,6 +4,20 @@ Varianten `charging-optimizer` innehåller en Expo-app och en React-komponent f�
 
 ## Skapa ett eget paket
 
+För ett företag i white label-registret använder du mallen `docs/mobile/optimizer.company.example.json`.
+Kopiera fälten i `company` från företagets profil och välj ett eget app-id och URL-schema.
+Använd en offentlig, beständig PNG- eller JPEG-logga över HTTPS. Om bilden inte kan hämtas visas namnet.
+Mörka accentfärger anpassas för läsbarhet i appens mörka tema. Loggan ändras inte.
+Varje företag får en separat appkonfiguration och lokal sessionslagring. Efter en profiländring behöver mobilpaketet byggas om.
+
+```sh
+node scripts/export-mobile-app.mjs ../partnerapp docs/mobile/optimizer.company.example.json
+```
+
+`host` är företagets domän utan protokoll eller sökväg. Företagsportalen använder `/auth/recovery` för återställning med `VITE_PASSWORD_RECOVERY_ENABLED=true`. Sidan `/konto` visar medlemskapet. Saknat medlemskap hanteras via företagets kundservice.
+`accountId` är företagets laddkonto. Mobilappen frågar efter just det kontot och erbjuder ingen växling till andra konton. Ett personligt laddkonto kan inte användas som företagskonto.
+Servern kontrollerar kundens medlemskap och varje begäran om åtkomst. Den exporterade konfigurationen innehåller endast publika uppgifter.
+
 Kopiera `docs/mobile/optimizer.example.json` i Gridex Web och byt namn, färger, supportadress, varumärkes-id, app-id och URL-schema. Ge varje installation en egen identitet och en egen konfiguration. Kör från källprojektet med Node 22.
 
 ```sh
@@ -19,7 +33,7 @@ Varje export kräver en ny katalog utanför källprojektet. Utan variant behåll
 
 ## Mobil
 
-Ange egna publika värden för `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` och `EXPO_PUBLIC_CUSTOMER_API_URL`. Ange även `EXPO_PUBLIC_CONTRACT_WEB_ORIGIN` för återställning av lösenord och koppling av laddkonto via webbplatsens `/login/forgot-password` och `/mina-sidor/laddning`. Adresserna ska vara HTTPS-ursprung utan sökväg. Kund-API har som standard prefixet `/api/mobile/customer`. Det kan bytas med `EXPO_PUBLIC_CUSTOMER_API_PATH`. Det separata konfigurationsanropet använder alltid `/api/mobile/config`.
+Ange egna publika värden för `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` och `EXPO_PUBLIC_CUSTOMER_API_URL`. För en fristående profil utan `company` används `EXPO_PUBLIC_CONTRACT_WEB_ORIGIN` för återställning av lösenord och koppling av laddkonto via webbplatsens `/login/forgot-password` och `/mina-sidor/laddning`. Adresserna ska vara HTTPS-ursprung utan sökväg. Kund-API har som standard prefixet `/api/mobile/customer`. Det kan bytas med `EXPO_PUBLIC_CUSTOMER_API_PATH`. Det separata konfigurationsanropet använder alltid `/api/mobile/config`.
 
 Appen behöver en aktiv konfiguration enligt `packages/mobile-foundation/src/mobileConfig.ts`, med `charging: "available"` och `chargingModules: { version: 1, planning: true }`. Den döljer redigeraren vid paus, konfigurationsfel eller obligatorisk uppdatering. Utloggning är fortfarande tillgänglig. Övriga kundvyer, abonnemangsköp, fakturor, familjedelning och batteriprov ingår inte i den här vyn. Delade källfiler innehåller även andra kundfunktioner. Paketet är avsett för intern integration och kräver en genomgång före extern källkodsdistribution.
 
@@ -31,9 +45,9 @@ Använd React 19 och Tailwind CSS 4. Inkludera `packages/charging-optimizer` i T
 
 ```tsx
 import { ChargingOptimizer } from './packages/charging-optimizer/ChargingOptimizer'
-import { activeBrand } from './apps/mobile/brands/active.mjs'
+import { activeBrand, activeCompany } from './apps/mobile/brands/active.mjs'
 
-<ChargingOptimizer brand={activeBrand} account={account.id} cars={cars}
+<ChargingOptimizer brand={activeBrand} company={activeCompany} account={account.id} cars={cars}
   access={account.energyAccess ?? 'none'} call={requestPlan} />
 ```
 
