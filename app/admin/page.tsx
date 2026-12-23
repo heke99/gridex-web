@@ -312,6 +312,12 @@ export default async function AdminDashboard() {
             <h1 className="mt-3 text-3xl font-bold tracking-tight">
               Översikt
             </h1>
+            {ctx.roles.includes('super_admin') && ctx.permissions.includes('admin.access') && (
+              <div className="mt-4 flex flex-wrap gap-3 text-sm font-medium">
+                <Link href="/admin/billing" className="rounded-xl bg-cyan-300 px-4 py-3 text-black">Betalningar och händelser</Link>
+                <Link href="/admin/customers" className="rounded-xl border border-white/20 px-4 py-3">Sök kund</Link>
+              </div>
+            )}
             <p className="mt-3 max-w-3xl text-sm text-white/60">
               Samlad status för avtal, publicering, prissättning och
               supportflöden. Dashboarden visar endast de block som den inloggade

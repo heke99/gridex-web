@@ -88,9 +88,21 @@ export default function AdminNav({
   const operationsItems: NavItemConfig[] = [
     {
       href: '/admin',
-      label: 'Dashboard',
-      subtitle: 'Översikt, KPI:er och status',
+      label: 'Översikt',
+      subtitle: 'Nyckeltal och driftstatus',
       rule: { anyOf: ['admin.access', 'support_tickets.manage'] },
+    },
+    ...(roles.includes('super_admin') ? [{
+      href: '/admin/billing',
+      label: 'Betalningar och händelser',
+      subtitle: 'Stripe, testläge och laddkonton',
+      rule: { anyOf: ['admin.access'] },
+    }] : []),
+    {
+      href: '/admin/customers',
+      label: 'Kunder',
+      subtitle: 'Sök kund, se avtal och aktivitet',
+      rule: { anyOf: ['admin.access', 'agreements.read', 'agreements.write'] },
     },
     {
       href: '/admin/mobile-config',
@@ -107,7 +119,7 @@ export default function AdminNav({
     {
       href: '/admin/contracts',
       label: 'Avtal',
-      subtitle: 'contract_products, publish, sortering',
+      subtitle: 'Produkter och publicering',
       rule: { anyOf: ['contracts.read', 'contracts.write', 'admin.access'] },
     },
     {
@@ -195,12 +207,6 @@ export default function AdminNav({
       subtitle: 'tilldelning, status, svar',
       rule: { anyOf: ['admin.access', 'support_tickets.manage'] },
     },
-    {
-      href: '/admin/billing',
-      label: 'Fakturering',
-      subtitle: 'betalningar, ekonomi och CIS-flöden',
-      rule: { anyOf: ['admin.access'] },
-    },
   ]
 
   const visibleOperations = operationsItems.filter((item) =>
@@ -242,7 +248,7 @@ export default function AdminNav({
                     key={role}
                     className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-[11px] text-white/75"
                   >
-                    {role}
+                    {role === 'super_admin' ? 'Superadmin' : role}
                   </span>
                 ))
               ) : (
@@ -258,13 +264,12 @@ export default function AdminNav({
             <div className="mt-2 text-xs text-white/75">
               {permissions.length > 0
                 ? `${permissions.length} st laddade`
-                : 'Inga permissions hittades'}
+                : 'Inga behörigheter hittades'}
             </div>
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-black/30 p-3 text-[11px] leading-5 text-white/55">
-            Menyn byggs dynamiskt från användarens permissions. Det gör att
-            endast relevanta adminmoduler exponeras för rätt roll.
+            Menyn visar de funktioner du har behörighet att använda.
           </div>
         </div>
       </div>

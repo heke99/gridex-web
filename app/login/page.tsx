@@ -23,6 +23,7 @@ export default async function LoginPage({ searchParams }: Props) {
   const status = readParam(sp.status)
   const portalLinkPending = readParam(sp.portal_link) === 'pending'
   const next = safeRedirectPath(readParam(sp.next), '/mina-sidor')
+  const admin = next === '/admin' || next.startsWith('/admin/')
 
   let banner = ''
 
@@ -47,23 +48,23 @@ export default async function LoginPage({ searchParams }: Props) {
       <div className="mx-auto grid min-h-screen max-w-6xl gap-10 px-6 py-12 md:grid-cols-[1.05fr_0.95fr] md:items-center md:py-20">
         <section className="space-y-8">
           <div className="inline-flex items-center gap-3 rounded-full border border-cyan-500/20 bg-cyan-500/10 px-4 py-2 text-xs text-cyan-300">
-            Säker kundportal • Enkel inloggning • Gridex
+            {admin ? 'Gridex • Personal' : 'Säker kundportal • Enkel inloggning • Gridex'}
           </div>
 
           <div>
             <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl">
               Logga in till
               <br />
-              Mina sidor
+              {admin ? 'Gridex Admin' : 'Mina sidor'}
             </h1>
 
             <p className="mt-4 max-w-xl text-base leading-relaxed text-gray-300">
-              Här kan du följa ditt avtal, hantera dina uppgifter och få tillgång
-              till din kundportal hos Gridex.
+              {admin ? 'Använd ditt personalkonto. Din roll avgör vilka kunder, händelser och funktioner du får se.'
+                : 'Här kan du följa ditt avtal, hantera dina uppgifter och få tillgång till din kundportal hos Gridex.'}
             </p>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          {!admin && <div className="grid gap-4 md:grid-cols-2">
             <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
               <div className="text-sm font-semibold text-white">
                 Säker inloggning
@@ -99,7 +100,7 @@ export default async function LoginPage({ searchParams }: Props) {
                 Behöver du hjälp finns kundservice alltid nära till hands.
               </div>
             </div>
-          </div>
+          </div>}
 
           <div className="text-sm text-gray-400">
             Behöver du gå tillbaka?{' '}
@@ -172,12 +173,12 @@ export default async function LoginPage({ searchParams }: Props) {
                   Glömt lösenord?
                 </Link>
 
-                <Link
+                {!admin && <Link
                   href="/register"
                   className="underline decoration-white/20 underline-offset-4 hover:text-white"
                 >
                   Skapa konto
-                </Link>
+                </Link>}
               </div>
 
               <button

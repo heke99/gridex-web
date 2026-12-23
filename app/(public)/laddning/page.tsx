@@ -16,6 +16,7 @@ export const metadata: Metadata = publicMetadata({
 export default function ChargingPage() {
   const signIn = qualifiedPublicChargingPortalHref('signIn')
   const orders = qualifiedPublicChargingPortalHref('orders')
+  const canLink = process.env.GRIDEX_CHARGING_LINK_ENABLED === 'true'
 
   return (
     <div className="mx-auto max-w-6xl px-6 pb-12">
@@ -25,7 +26,8 @@ export default function ChargingPage() {
           <h1 className="max-w-[13ch] text-5xl font-semibold tracking-tight sm:text-6xl">Ladda hemma och på vägen</h1>
           <p className="mt-5 max-w-lg text-lg leading-8 text-[var(--gx-text-muted)]">Vi förbereder ett laddabonnemang för din bil. Nya köp är stängda. Inga publika stationer eller hemmaladdare är ännu godkända för tjänsten.</p>
           <a className="mt-7 inline-flex min-h-12 items-center rounded-lg bg-[var(--gx-accent)] px-5 font-semibold text-[var(--gx-accent-ink)] hover:bg-[var(--gx-accent-hover)]" href={signIn ? '#abonnemang' : '#sa-fungerar-laddningen'}>{signIn ? 'Jämför laddabonnemangen' : 'Så fungerar laddningen'}</a>
-          <div className="mt-1">
+          <div className="mt-1 flex flex-wrap gap-x-5">
+            {canLink && <Link href="/mina-sidor/laddning" prefetch={false} className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4">Koppla mitt laddkonto</Link>}
             <Link href="/laddning/inbjudan" className="inline-flex min-h-11 items-center text-[var(--gx-accent)] underline underline-offset-4">Jag har en laddinbjudan</Link>
           </div>
         </div>
@@ -69,7 +71,12 @@ export default function ChargingPage() {
         </div>
         <div className="mt-7">
           <h3 className="text-lg font-semibold">Har du redan ett laddabonnemang?</h3>
+          {canLink && <p className="mt-2 text-[var(--gx-text-muted)]">
+            Logga in på Mina sidor och bekräfta kopplingen med ditt laddkonto. Du behöver godkänd åtkomst till laddning.
+          </p>}
           <div className="mt-1 flex flex-wrap gap-x-6 text-[var(--gx-accent)]">
+            {canLink && <Link className="inline-flex min-h-11 items-center underline underline-offset-4" href="/mina-sidor/laddning" prefetch={false}>Visa laddning på Mina sidor</Link>}
+            {canLink && !orders && <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://ladda.gridex.se/bestallningar">Mina beställningar</a>}
             {signIn
               ? <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={signIn}>Logga in i laddportalen</a>
               : (

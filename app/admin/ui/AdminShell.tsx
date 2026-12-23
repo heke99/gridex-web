@@ -5,7 +5,7 @@ import LogoutButton from './LogoutButton'
 
 function formatRoleLabel(roles: string[]) {
   if (!roles.length) return 'Ingen roll'
-  return roles.join(', ')
+  return roles.map(role => role === 'super_admin' ? 'Superadmin' : role).join(', ')
 }
 
 export default function AdminShell({
@@ -29,7 +29,7 @@ export default function AdminShell({
               <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-cyan-200">
                 Gridex
               </span>
-              <span className="text-white">Admin</span>
+              <span className="text-white">{ctx.roles.includes('super_admin') ? 'Superadmin' : 'Admin'}</span>
             </Link>
 
             <div className="mt-1 hidden text-xs text-white/60 md:block">
@@ -53,77 +53,19 @@ export default function AdminShell({
 
       <div className="mx-auto w-full max-w-7xl px-4 py-5 sm:px-6">
         <div className="mb-5 space-y-4 md:hidden">
-          <div className="rounded-3xl border border-white/10 bg-white/5 p-4">
-            <div className="flex flex-col gap-3">
-              <div>
-                <div className="text-[11px] uppercase tracking-[0.16em] text-white/45">
-                  Inloggad som
-                </div>
-                <div className="mt-1 truncate text-sm text-white/90">
-                  {ctx.email ?? '—'}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {ctx.roles.length > 0 ? (
-                  ctx.roles.map((role) => (
-                    <span
-                      key={role}
-                      className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-[11px] text-white/75"
-                    >
-                      {role}
-                    </span>
-                  ))
-                ) : (
-                  <span className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-[11px] text-white/60">
-                    Ingen roll
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <Link
-                  href="/"
-                  className="inline-flex h-10 items-center justify-center rounded-2xl border border-white/10 bg-black/30 px-4 text-xs font-medium text-white/80 transition hover:bg-white/5"
-                >
-                  Publik sida
-                </Link>
-                <LogoutButton fullWidth />
-              </div>
+          <details className="rounded-2xl border border-white/10">
+            <summary className="cursor-pointer p-4 text-sm font-medium">Adminmeny</summary>
+            <div className="flex items-center justify-between gap-3 px-4 pb-4 text-xs text-white/75">
+              <span className="truncate">{ctx.email ?? '—'}</span>
+              <Link href="/" className="shrink-0 underline">Publik sida</Link>
             </div>
-          </div>
-
-          <AdminNav permissions={ctx.permissions} roles={ctx.roles} />
+            <AdminNav permissions={ctx.permissions} roles={ctx.roles} />
+          </details>
         </div>
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-[280px_minmax(0,1fr)]">
           <aside className="hidden md:block">
-            <div className="sticky top-[92px] space-y-4">
-              <div className="rounded-3xl border border-white/10 bg-white/5 p-4">
-                <div className="text-[11px] uppercase tracking-[0.16em] text-white/45">
-                  Admin-session
-                </div>
-                <div className="mt-2 truncate text-sm text-white/90">
-                  {ctx.email ?? '—'}
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {ctx.roles.length > 0 ? (
-                    ctx.roles.map((role) => (
-                      <span
-                        key={role}
-                        className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-[11px] text-white/75"
-                      >
-                        {role}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-[11px] text-white/60">
-                      Ingen roll
-                    </span>
-                  )}
-                </div>
-              </div>
-
+            <div className="sticky top-[92px] max-h-[calc(100dvh-110px)] space-y-4 overflow-y-auto">
               <AdminNav permissions={ctx.permissions} roles={ctx.roles} />
             </div>
           </aside>
