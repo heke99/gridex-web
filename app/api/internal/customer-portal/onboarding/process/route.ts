@@ -41,7 +41,9 @@ export async function POST(request: Request) {
   const completed = results.every(result => result.status === 'fulfilled')
   const failedJobs = results.reduce((count, result) => count + (result.status === 'fulfilled' ? result.value?.failed ?? 0 : 0), 0)
   const ok = completed && failedJobs === 0
-  return NextResponse.json({ ok, run_status: !completed ? 'failed' : ok ? 'complete' : 'partial', failed_jobs: failedJobs, ...outcomes }, {
+  const runStatus = !completed ? 'failed' : ok ? 'complete' : 'partial'
+  if (completed) console.info('[customer portal onboarding] processed batch', { runStatus, failedJobs })
+  return NextResponse.json({ ok, run_status: runStatus, failed_jobs: failedJobs, ...outcomes }, {
     status: !completed ? 500 : ok ? 200 : 503,
     headers: { 'Cache-Control': 'private, no-store' },
   })

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { User } from '@supabase/supabase-js'
+import { retryIdempotentQueueQuery } from '@/lib/ops/httpSafety'
 import {
   submitOpsCustomerPortalSync,
   isOpsError,
@@ -427,20 +428,23 @@ async function queueJob(
 
 async function recoverStalePortalOnboardingJobs(
   supabase: SupabaseServiceClient,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const cutoff = new Date(Date.now() - 15 * 60_000).toISOString()
-  const { error } = await supabase
+  // Keep the cutoff and patch fixed. Already released or newly claimed jobs no longer match.
+  const now = new Date()
+  const cutoff = new Date(now.getTime() - 15 * 60_000).toISOString()
+  const { error, status } = await retryIdempotentQueueQuery(() => supabase
     .from('portal_onboarding_jobs')
     .update({
       status: 'retryable_failure',
-      next_attempt_at: new Date().toISOString(),
+      next_attempt_at: now.toISOString(),
       last_error: 'Recovered stale processing lock after worker interruption.',
       locked_at: null,
-      updated_at: new Date().toISOString(),
+      updated_at: now.toISOString(),
     })
     .eq('status', 'processing')
-    .lt('locked_at', cutoff)
-  if (error) throw new Error(`Portal onboarding stale-lock recovery failed: ${error.message}`)
+    .lt('locked_at', cutoff), signal)
+  if (error) throw new Error(`Portal onboarding stale-lock recovery failed (HTTP ${status})`)
 }
 
 
@@ -689,7 +693,7 @@ export async function processPortalOnboardingJobs(limit = 25, signal?: AbortSign
 }> {
   signal?.throwIfAborted()
   const supabase = await loadServiceClient(signal)
-  await recoverStalePortalOnboardingJobs(supabase)
+  await recoverStalePortalOnboardingJobs(supabase, signal)
   const selectedAt = Date.now()
   const { data, error } = await supabase
     .from('portal_onboarding_jobs')

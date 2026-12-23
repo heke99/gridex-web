@@ -61,6 +61,11 @@ class Query {
   single() { return this.execute(true) }
   then(resolve, reject) { return this.execute(false).then(resolve, reject) }
   async execute(single) {
+    if (this.patch?.last_error?.startsWith('Recovered stale processing lock') && this.fixture.lockResponses) {
+      this.fixture.lockAttempts.push(this.patch)
+      const status = this.fixture.lockResponses.shift()
+      if (status) return { data: null, error: { message: '<html>gateway response</html>' }, status }
+    }
     const table = this.fixture.tables[this.table]
     assert.ok(table, 'Unexpected table ' + this.table)
     let rows
@@ -623,6 +628,26 @@ test('a failed first reservation leaves that job retryable and lets the second j
   assert.equal(first.locked_at, null)
   assert.equal(first.attempt_count, 0)
   assert.equal(second.status, 'completed')
+})
+
+test('only the stale lock query repeats once on a transient gateway response', async () => {
+  for (const [responses, attempts] of [[[502], 2], [[503, 504], 2], [[400], 1]]) {
+    const f = fixture()
+    f.lockAttempts = []
+    f.lockResponses = [...responses]
+    if (responses[0] === 502) {
+      assert.equal((await onboarding.processPortalOnboardingJobs()).processed, 0)
+    } else {
+      await assert.rejects(onboarding.processPortalOnboardingJobs(), error => {
+        assert.match(error.message, new RegExp('HTTP ' + responses.at(-1)))
+        assert.doesNotMatch(error.message, /html|gateway response/)
+        return true
+      })
+    }
+    assert.equal(f.lockAttempts.length, attempts)
+    assert.deepEqual(f.lockAttempts[0], f.lockAttempts.at(-1))
+    assert.equal(f.invites, 0)
+  }
 })
 
 test('reading a completed checkout never recovers an unrelated stale lock', async () => {

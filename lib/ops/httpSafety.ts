@@ -14,6 +14,20 @@ export function retryAfterMilliseconds(value: string | null, now = Date.now()): 
   return Number.isFinite(timestamp) ? Math.max(0, timestamp - now) : null
 }
 
+/** Only for reads and conditional updates that are safe after a lost response. */
+export async function retryIdempotentQueueQuery<T extends { status: number; error: unknown }>(
+  query: () => PromiseLike<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  signal?.throwIfAborted()
+  const result = await query()
+  if (!result.error || ![502, 503, 504, 520, 521, 522, 523, 524].includes(result.status)) return result
+  signal?.throwIfAborted()
+  await new Promise<void>(resolve => setTimeout(resolve, 250))
+  signal?.throwIfAborted()
+  return await query()
+}
+
 export function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason ?? new Error('Request aborted'))

@@ -1,4 +1,5 @@
 import { supabaseService } from '@/lib/supabase/service'
+import { retryIdempotentQueueQuery } from '@/lib/ops/httpSafety'
 
 type Receipt = {
   operation_id: string; recipient: string; body: string; claim_token: string;
@@ -64,14 +65,15 @@ export async function processPublicSupportReceipts(limit = 25, sendDeadline?: Ab
 }
 
 export async function oldestWaitingSupportReceiptAge(): Promise<number | null> {
-  const { data, error } = await supabaseService
+  const deadline = AbortSignal.timeout(3_000)
+  const { data, error } = await retryIdempotentQueueQuery(() => supabaseService
     .from('public_support_receipts')
     .select('created_at')
     .in('status', ['pending', 'failed'])
     .order('created_at', { ascending: true })
     .limit(1)
-    .abortSignal(AbortSignal.timeout(3_000))
-    .maybeSingle<{ created_at: string }>()
+    .abortSignal(deadline)
+    .maybeSingle<{ created_at: string }>(), deadline)
   if (error) throw new Error('Public receipt queue age is unavailable.')
   if (!data) return null
   const createdAt = Date.parse(data.created_at)

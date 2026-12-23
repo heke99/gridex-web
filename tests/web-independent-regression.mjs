@@ -39,7 +39,7 @@ const display=harness('lib/customerPortal/display.ts',{
 }).exports;
 const writes=harness('lib/customerPortal/writeResponse.ts').exports;
 const { NextResponse } = await import('next/server.js');
-const httpSafety=harness('lib/ops/httpSafety.ts',{}, {AbortSignal}).exports;
+const httpSafety=harness('lib/ops/httpSafety.ts',{}, {AbortSignal,setTimeout}).exports;
 const webBoundary=harness('lib/api/webBoundary.ts',{'next/server':{NextResponse},'../ops/httpSafety':httpSafety},{Headers,Response,TextDecoder,AbortSignal,URL}).exports;
 const memory=()=>{const map=new Map();return {map,getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}};
 const props={site:null,moveOutSites:[],userId:'test-user',latestUnreadNotificationId:'test-notification'};
@@ -288,6 +288,7 @@ test('scheduled job routes accept Vercel bearer with or without an independent m
       const process = { env }
       const auth = harness('lib/integrations/auth.ts', { 'node:crypto': nodeCrypto }, { Buffer, process }).exports
       let calls = 0
+      const summaries = []
       const work = async () => { calls++; return {} }
       const route = harness(`app/api/internal/${path}/route.ts`, {
         'next/server': { NextResponse },
@@ -303,13 +304,16 @@ test('scheduled job routes accept Vercel bearer with or without an independent m
           return { select() { return this }, is() { return this }, eq() { return this }, or() { return this },
             order() { return this }, async limit() { calls++; return { data: [], error: null } } }
         } }) },
-      }, { process, AbortSignal, console: { error() {} } }).exports
+      }, { process, AbortSignal, console: { error() {}, info(_, summary) { summaries.push({ ...summary }) } } }).exports
       const request = headers => new Request(`https://example.invalid/api/internal/${path}`, { headers })
       assert.equal((await route.GET(request({}))).status, 401)
       assert.equal((await route.GET(request({ authorization: 'Bearer wrong' }))).status, 401)
       assert.equal(calls, 0)
       assert.equal((await route.GET(request({ authorization: 'Bearer synthetic-cron-secret' }))).status, 200)
       assert.ok(calls > 0)
+      if (path === 'customer-portal/onboarding/process') {
+        assert.deepEqual(summaries, [{ runStatus: 'complete', failedJobs: 0 }])
+      }
       if (manual) assert.equal((await route.GET(request({ 'x-cron-secret': manual }))).status, 200)
     }
   }
@@ -955,6 +959,19 @@ test('submission preparation and atomic lock use three storage operations and pr
   assert.equal(calls.length, lookupCount, 'stored or unbound receipts must not cause another lookup')
 })
 
+test('a queue deadline prevents retrying a transient failure after cancellation', async () => {
+  const controller = new AbortController()
+  let attempts = 0
+  const result = httpSafety.retryIdempotentQueueQuery(async () => {
+    attempts++
+    return { status: 503, error: { message: 'gateway unavailable' } }
+  }, controller.signal)
+  await Promise.resolve()
+  controller.abort(new Error('batch ended'))
+  await assert.rejects(result, /batch ended/)
+  assert.equal(attempts, 1)
+})
+
 test('onboarding cron reports each outcome after the independent queue branches settle', async () => {
   const pending = Promise.withResolvers()
   const calls = []
@@ -1306,7 +1323,7 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
     created_at: new Date(now - 600_000 + index * 1000).toISOString(),
   }))
   const sends = []
-  let ageError = false
+  let ageError = false, ageReads = 0
   let alertFailure = false
   let writeFailure
   const providerErrors = new Map()
@@ -1350,6 +1367,7 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
             limit(value) { assert.equal(value, 1); return this },
             abortSignal(signal) { assert.ok(signal instanceof AbortSignal); return this },
             async maybeSingle() {
+              if (++ageReads === 1) return { data: null, status: 502, error: { message: 'gateway' } }
               return ageError
                 ? { data: null, error: { message: 'Synthetic metric failure' } }
                 : { data: operations.find(row => row.status === 'pending') ?? null, error: null }
@@ -1359,7 +1377,7 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
       }
     },
   }
-  const receipts = harness('lib/customerPortal/publicSupportReceipts.ts', { '@/lib/supabase/service': { supabaseService: db } }, {
+  const receipts = harness('lib/customerPortal/publicSupportReceipts.ts', { '@/lib/supabase/service': { supabaseService: db }, '@/lib/ops/httpSafety': httpSafety }, {
     process: { env: { GRIDEX_SUPPORT_RECEIPT_RESEND_KEY: 'synthetic-key', GRIDEX_SUPPORT_RECEIPT_FROM: 'synthetic@example.invalid' } },
     Date: class extends Date { static now() { return now } },
     AbortSignal,
@@ -1385,10 +1403,12 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
   const first = await route.GET(request())
   assert.equal(first.status, 200)
   assert.deepEqual(await first.json(), { ok: true, processed: 4, sent: 4, failed: 0, oldestWaitingAgeMs: 596_000, staffAlerted: 0 })
+  assert.equal(ageReads, 2)
   ageError = true
   const second = await route.GET(request())
   assert.equal(second.status, 200)
   assert.deepEqual(await second.json(), { ok: true, processed: 1, sent: 1, failed: 0, oldestWaitingAgeMs: null, staffAlerted: 0 })
+  assert.equal(ageReads, 3)
   assert.deepEqual(sends, operations.map(row => `public-support-receipt:${row.operation_id}`))
   for (const row of operations.slice(0, 4)) {
     row.status = 'pending'
@@ -1433,7 +1453,7 @@ test('support receipt cron returns before its host deadline and a late claim can
   const stalled = Promise.withResolvers()
   let sends = 0
   const db = { rpc: () => ({ abortSignal: () => stalled.promise }) }
-  const receipts = harness('lib/customerPortal/publicSupportReceipts.ts', { '@/lib/supabase/service': { supabaseService: db } }, {
+  const receipts = harness('lib/customerPortal/publicSupportReceipts.ts', { '@/lib/supabase/service': { supabaseService: db }, '@/lib/ops/httpSafety': httpSafety }, {
     process: { env: { GRIDEX_SUPPORT_RECEIPT_RESEND_KEY: 'synthetic-key', GRIDEX_SUPPORT_RECEIPT_FROM: 'synthetic@example.invalid' } },
     AbortSignal, fetch: async () => { sends++; return Response.json({ id: 'late' }) },
   }).exports
