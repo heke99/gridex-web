@@ -1,24 +1,18 @@
-import { NextResponse } from 'next/server'
+import { safeRedirectPath } from '@/lib/auth/safeRedirectPath'
 import { createSupabaseServerActionClient } from '@/lib/supabase/server'
 
-function getRedirectToFromRequest(req: Request): string {
-  const url = new URL(req.url)
-  const redirectTo = url.searchParams.get('redirectTo') || '/login'
-
-  if (!redirectTo.startsWith('/')) return '/login'
-  if (redirectTo.startsWith('//')) return '/login'
-
-  return redirectTo
-}
-
-async function performLogout(req: Request) {
+export async function POST(req: Request) {
   const supabase = await createSupabaseServerActionClient()
   await supabase.auth.signOut()
+  const redirectTo = safeRedirectPath(new URL(req.url).searchParams.get('redirectTo'), '/login')
 
-  const redirectTo = getRedirectToFromRequest(req)
-  return NextResponse.redirect(new URL(redirectTo, req.url))
-}
-
-export async function POST(req: Request) {
-  return performLogout(req)
+  // Use the browser's origin even when the application is behind a reverse proxy.
+  // A 303 navigates to the login page with GET after the sign-out POST.
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: redirectTo.startsWith('//') ? '/login' : redirectTo,
+      'Cache-Control': 'no-store',
+    },
+  })
 }

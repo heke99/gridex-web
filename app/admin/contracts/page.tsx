@@ -1,6 +1,7 @@
+import { contractsRead, pricingRead } from '@/app/admin/pricing/access'
 import Link from 'next/link'
 import { createClient } from '@supabase/supabase-js'
-import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { canAccessByRule, requireAdminPageAccess } from '@/lib/admin/guards'
 import {
   createContract,
   setContractActive,
@@ -84,9 +85,10 @@ function contractTypeLabel(type: ContractType) {
 }
 
 export default async function AdminContractsPage() {
-  await requireAdminPageAccess({
-    anyOf: ['contracts.read', 'contracts.write', 'admin.access'],
-  })
+  const ctx = await requireAdminPageAccess(contractsRead)
+  const canWrite = ctx.permissions.includes('contracts.write')
+  const canCreate = canWrite && ctx.permissions.includes('pricing.write')
+  const showPricing = canAccessByRule(ctx, pricingRead)
 
   const service = getServiceClient()
   const nowIso = new Date().toISOString()
@@ -160,7 +162,7 @@ export default async function AdminContractsPage() {
     <div className="space-y-10">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Elavtal</h1>
+          <h1 className="text-3xl font-bold">Elprodukter</h1>
           <p className="mt-2 text-gray-400">
             Skapa, namnge och sortera avtalsprodukter för spot, portfölj och
             fastpris. Listan används internt. Det kunderna ser på gridex.se
@@ -168,14 +170,15 @@ export default async function AdminContractsPage() {
           </p>
         </div>
 
-        <Link
+        {showPricing && <Link
           href="/admin/pricing"
           className="inline-flex h-11 items-center justify-center rounded-xl bg-cyan-500 px-4 text-sm font-bold text-black"
         >
           Till prishantering
-        </Link>
+        </Link>}
       </div>
 
+      {canCreate && (
       <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
         <div className="text-lg font-semibold">Skapa nytt avtal</div>
 
@@ -266,6 +269,7 @@ export default async function AdminContractsPage() {
           att avtalet ska gå LIVE.
         </div>
       </div>
+      )}
 
       <div className="space-y-4">
         {contracts.map((contract) => {
@@ -353,6 +357,7 @@ export default async function AdminContractsPage() {
                 </div>
               </div>
 
+              {canWrite && (
               <div className="mt-5 grid gap-6 xl:grid-cols-[1.5fr_0.5fr]">
                 <form action={updateContractMetadata} className="grid gap-4 md:grid-cols-6">
                   <input type="hidden" name="id" value={contract.id} />
@@ -417,12 +422,12 @@ export default async function AdminContractsPage() {
                     </label>
 
                     <div className="flex flex-wrap gap-3">
-                      <Link
+                      {showPricing && <Link
                         href={`/admin/pricing/${contract.slug}`}
                         className="inline-flex h-11 items-center justify-center rounded-xl border border-white/10 px-4 text-sm font-medium text-gray-200 hover:border-cyan-500/40 hover:bg-white/5"
                       >
                         Prissättning
-                      </Link>
+                      </Link>}
 
                       <button className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90">
                         Spara metadata
@@ -458,13 +463,14 @@ export default async function AdminContractsPage() {
                   </p>
                 </div>
               </div>
+              )}
             </div>
           )
         })}
 
         {contracts.length === 0 && (
           <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6 text-sm text-gray-400">
-            Inga avtalsprodukter hittades ännu. Skapa första avtalet ovan.
+            Inga avtalsprodukter hittades ännu.
           </div>
         )}
       </div>

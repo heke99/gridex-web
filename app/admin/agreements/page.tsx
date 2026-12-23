@@ -1,272 +1,111 @@
+import { agreementAccess, agreementExportAccess } from '@/lib/admin/serviceAreas'
 import Link from 'next/link'
 import { AGREEMENT_EXPORT_LIMIT } from '@/lib/admin/agreementExport'
-import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { hasLocalPdf, listAgreements, PAGE_SIZE } from '@/lib/admin/agreementReader'
+import { canAccessByRule, requireAdminPageAccess } from '@/lib/admin/guards'
+import { button, date, fullName, method, primary, signedAt, status } from './format'
 
 export const dynamic = 'force-dynamic'
 
-type AgreementRow = {
-  id: string
-  user_id: string | null
-  first_name: string | null
-  last_name: string | null
-  email: string | null
-  status: string | null
-  created_at: string
-  contract_pdf_path: string | null
-  welcome_email_sent_at: string | null
-  sign_method: string | null
-  email_signed_at: string | null
-  bankid_completed_at: string | null
-  activated_at: string | null
-  customer_number: string | null
-  agreement_reference: string | null
-  contract_slug: string | null
-  personal_number: string | null
-}
+type Query = { q?: string | string[]; page?: string | string[] }
 
-export default async function AgreementsPage({
-  searchParams,
-}: {
-  searchParams?: Promise<{ q?: string }>
-}) {
-  const ctx = await requireAdminPageAccess({ anyOf: ['agreements.read', 'agreements.write', 'admin.access'] })
-  const supabase = ctx.supabase
-  const resolvedSearchParams = (await searchParams) ?? {}
-  const q = resolvedSearchParams.q?.trim() ?? ''
-
-  const { data, error } = await supabase
-    .from('contract_agreements')
-    .select(`
-      id,
-      user_id,
-      first_name,
-      last_name,
-      email,
-      status,
-      created_at,
-      contract_pdf_path,
-      welcome_email_sent_at,
-      sign_method,
-      email_signed_at,
-      bankid_completed_at,
-      activated_at,
-      customer_number,
-      agreement_reference,
-      contract_slug,
-      personal_number
-    `)
-    .order('created_at', { ascending: false })
-
-  if (error) {
-    console.error('[agreements.page] error', error)
-    throw new Error(error.message)
-  }
-
-  const agreements = ((data ?? []) as AgreementRow[]).filter((item) => {
-    if (!q) return true
-    const haystack = [
-      item.first_name,
-      item.last_name,
-      item.email,
-      item.personal_number,
-      item.contract_slug,
-      item.customer_number,
-      item.agreement_reference,
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-
-    return haystack.includes(q.toLowerCase())
-  })
-
-  const total = agreements.length
-  const finalized = agreements.filter((a) => a.status === 'finalized').length
-  const signed = agreements.filter(
-    (a) => a.email_signed_at !== null || a.bankid_completed_at !== null
-  ).length
-  const activated = agreements.filter((a) => a.activated_at !== null).length
+export default async function AgreementsPage({ searchParams }: { searchParams?: Promise<Query> }) {
+  const ctx = await requireAdminPageAccess(agreementAccess)
+  const params = await searchParams
+  const q = typeof params?.q === 'string' ? params.q.trim().slice(0, 100) : ''
+  const page = typeof params?.page === 'string' && /^[1-9]\d{0,7}$/.test(params.page) ? Number(params.page) : 1
+  const canExport = canAccessByRule(ctx, agreementExportAccess)
+  const canViewProducts = canAccessByRule(ctx, { anyOf: ['contracts.read', 'contracts.write'] })
+  const pageLink = (n: number) => '/admin/agreements?' + new URLSearchParams({ ...(q ? { q } : {}), page: String(n) })
+  const result = await listAgreements(ctx, q, page).catch(() => null)
+  const start = (page - 1) * PAGE_SIZE
 
   return (
-    <div className="space-y-8">
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-8">
-        <h1 className="text-3xl font-bold">Avtalsadministration</h1>
-        <p className="mt-3 text-gray-400">
-          Full juridisk spårbarhet • Signering • Aktivering • PDF • Mail • Kundkort
+    <div className="space-y-5">
+      <header className="rounded-3xl border border-white/10 bg-gray-950 p-5 sm:p-7">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-300">Gridex El</p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-3xl font-semibold">Elavtal</h1>
+          {canViewProducts && <Link href="/admin/contracts" className={button}>Elprodukter</Link>}
+        </div>
+        <p className="mt-3 text-sm leading-6 text-gray-300">
+          Här visas avtal i Gridex webbregister. Nya avtal och avtalsmejl hanteras i OPS.
         </p>
-      </div>
+      </header>
 
-      <div className="grid gap-6 md:grid-cols-4">
-        <KPI label="Totalt" value={total} />
-        <KPI label="Signerade" value={signed} />
-        <KPI label="Aktiverade" value={activated} />
-        <KPI label="Finalized" value={finalized} />
-      </div>
+      <form action="/admin/agreements" method="get" role="search" className="flex flex-wrap items-end gap-3">
+        <label className="min-w-0 grow basis-72 text-sm text-gray-200">
+          Sök på namn, e-post, kundnummer, produkt eller avtalsreferens
+          <input type="search" name="q" maxLength={100} defaultValue={q} autoComplete="off"
+            className="mt-2 block h-11 w-full rounded-xl border border-white/20 bg-gray-950 px-4 text-base text-white focus-visible:outline-cyan-300" />
+        </label>
+        <button type="submit" className={primary}>Sök</button>
+        {(q || page > 1) && <Link href="/admin/agreements" className={button}>Rensa</Link>}
+      </form>
 
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-        <form className="grid gap-4 md:grid-cols-[1fr_auto_auto]">
-          <input
-            type="text"
-            name="q"
-            defaultValue={q}
-            placeholder="Sök namn, e-post, personnummer eller avtalsreferens"
-            className="h-11 rounded-2xl border border-gray-800 bg-black/40 px-4 text-sm outline-none placeholder:text-gray-500"
-          />
-          <button className="rounded-2xl border border-white/10 bg-white/10 px-4 text-sm font-medium hover:bg-white/15">
-            Sök
-          </button>
-          <Link
-            href="/admin/agreements"
-            className="inline-flex items-center justify-center rounded-2xl border border-white/10 bg-black/30 px-4 text-sm font-medium hover:bg-white/5"
-          >
-            Rensa
-          </Link>
-        </form>
-      </div>
-
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 overflow-hidden">
-        <div className="border-b border-gray-800 p-6 flex items-center justify-between">
-          <div>
-            <div className="text-lg font-semibold">Avtalslista</div>
-            <div className="mt-1 text-xs text-gray-500">
-              Kundnummer • Referens • Signmetod • Status • Kundkort
-            </div>
+      {!result ? (
+        <section role="alert" className="space-y-4 rounded-2xl border border-amber-400/40 p-5">
+          <h2 className="font-semibold">Elavtalen kunde inte hämtas</h2>
+          <a href={pageLink(page)} className={button}>Försök igen</a>
+        </section>
+      ) : (
+        <section className="rounded-3xl border border-white/10 bg-gray-950">
+          <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+            <h2 className="text-lg font-semibold">
+              {q ? 'Sökresultat' : 'Alla elavtal'} ({result.total.toLocaleString('sv-SE')})
+            </h2>
+            {canExport && (
+              <div>
+                <a href="/api/admin/agreements/export" download className={button}>Exportera elavtal (CSV)</a>
+                <p className="mt-1 text-xs text-gray-400">
+                  De {AGREEMENT_EXPORT_LIMIT.toLocaleString('sv-SE')} senaste avtalen, oavsett sökning.
+                </p>
+              </div>
+            )}
           </div>
-
-          <a
-            href="/api/admin/agreements/export"
-            className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-xs hover:bg-white/10 transition"
-          >
-            Exportera senaste avtalen (CSV, max {AGREEMENT_EXPORT_LIMIT.toLocaleString('sv-SE')})
-          </a>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-gray-800 text-xs text-gray-400">
-              <tr>
-                <th className="p-4">Kund</th>
-                <th className="p-4">Referens</th>
-                <th className="p-4">Status</th>
-                <th className="p-4">Signering</th>
-                <th className="p-4">PDF</th>
-                <th className="p-4">Mail</th>
-                <th className="p-4">Skapad</th>
-                <th className="p-4"></th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {agreements.map((a) => {
-                const fullName = `${a.first_name ?? ''} ${a.last_name ?? ''}`.trim() || '—'
-                const signedAt = a.bankid_completed_at ?? a.email_signed_at
-
-                return (
-                  <tr key={a.id} className="border-t border-gray-800">
-                    <td className="p-4">
-                      <div className="font-medium text-gray-200">{fullName}</div>
-                      <div className="text-xs text-gray-500">{a.email ?? ''}</div>
-                      <div className="mt-1 text-[10px] text-gray-600">
-                        Personnummer: {a.personal_number ?? '—'}
-                      </div>
-                      {a.customer_number && (
-                        <div className="mt-1 text-[10px] text-gray-600">Kundnr: {a.customer_number}</div>
-                      )}
-                    </td>
-
-                    <td className="p-4 text-xs text-gray-400">
-                      <div>{a.agreement_reference ?? '—'}</div>
-                      <div className="mt-1 text-[10px] text-gray-500">{a.contract_slug ?? '—'}</div>
-                    </td>
-
-                    <td className="p-4">
-                      <StatusBadge status={a.status} />
-                      {a.activated_at && (
-                        <div className="mt-1 text-[10px] text-emerald-400">Aktiverad</div>
-                      )}
-                    </td>
-
-                    <td className="p-4 text-xs text-gray-400">
-                      {a.sign_method ?? '—'}
-                      {signedAt && (
-                        <div className="mt-1 text-[10px] text-gray-500">{new Date(signedAt).toLocaleString('sv-SE')}</div>
-                      )}
-                    </td>
-
-                    <td className="p-4">
-                      {a.contract_pdf_path ? (
-                        <span className="text-xs text-emerald-400">Generated</span>
-                      ) : (
-                        <span className="text-xs text-yellow-400">Missing</span>
-                      )}
-                    </td>
-
-                    <td className="p-4">
-                      {a.welcome_email_sent_at ? (
-                        <span className="text-xs text-emerald-400">Sent</span>
-                      ) : (
-                        <span className="text-xs text-yellow-400">Not sent</span>
-                      )}
-                    </td>
-
-                    <td className="p-4 text-xs text-gray-500">{new Date(a.created_at).toLocaleString('sv-SE')}</td>
-
-                    <td className="p-4 text-right">
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Link
-                          href={`/admin/agreements/${a.id}`}
-                          className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs hover:bg-white/10 transition"
-                        >
-                          Öppna
-                        </Link>
-                        {a.user_id && (
-                          <Link
-                            href={`/admin/customers/${a.user_id}`}
-                            className="rounded-full border border-cyan-500/20 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-200 hover:bg-cyan-500/20 transition"
-                          >
-                            Kundkort
-                          </Link>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-
-              {agreements.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="p-6 text-gray-500">Inga avtal hittades.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+          {result.rows.length === 0 && (
+            <div className="space-y-3 border-t border-white/10 p-5 text-gray-300">
+              {result.total > 0 ? (
+                <><p>Det finns inga avtal på den här sidan.</p><Link className={button} href={pageLink(1)}>Första sidan</Link></>
+              ) : q ? (
+                <><p>Inga elavtal matchade sökningen.</p><Link className={button} href="/admin/agreements">Visa alla elavtal</Link></>
+              ) : <p>Det finns inga elavtal att visa i webbregistret. Kontrollera OPS om du saknar ett nytt avtal.</p>}
+            </div>
+          )}
+          <ul className="divide-y divide-white/10 border-t border-white/10">
+            {result.rows.map(a => (
+              <li key={a.id} className="grid gap-4 p-5 [overflow-wrap:anywhere] sm:grid-cols-2">
+                <div>
+                  <h3 className="font-semibold">{fullName(a)}</h3>
+                  <p className="mt-1 text-sm text-gray-300">{a.email || 'E-post saknas'}</p>
+                  <p className="mt-1 text-sm text-gray-400">Kundnummer {a.customer_number || '—'}</p>
+                  <p className="mt-1 text-sm text-gray-400">Referens {a.agreement_reference || '—'}</p>
+                  <p className="mt-1 text-sm text-gray-400">Produkt {a.contract_slug || '—'}</p>
+                </div>
+                <div className="text-sm leading-6 text-gray-300">
+                  <p className="font-medium text-cyan-200">{status(a)}{a.activated_at && ' · Aktiverat'}</p>
+                  <p>Skapat {date(a.created_at)}</p>
+                  <p>{signedAt(a) ? `Signerat ${date(signedAt(a))} · ${method(a)}` : 'Signeringsdatum saknas'}</p>
+                  <p>{hasLocalPdf(a) ? 'PDF registrerad' : 'Lokal PDF saknas'} · {a.welcome_email_sent_at ? 'Välkomstmejl skickat' : 'Välkomstmejl saknas'}</p>
+                </div>
+                <div className="flex flex-wrap gap-2 sm:col-span-2">
+                  <Link prefetch={false} href={`/admin/agreements/${a.id}`} className={button}>Öppna avtal</Link>
+                  {a.user_id && <Link prefetch={false} href={`/admin/customers/${a.user_id}`} className={button}>Kundkort</Link>}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {result.rows.length > 0 && result.total > PAGE_SIZE && (
+            <nav aria-label="Avtalssidor" className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 p-5">
+              <span className="text-sm text-gray-300">Visar {start + 1}–{start + result.rows.length} av {result.total}</span>
+              <div className="flex flex-wrap gap-2">
+                {page > 1 && <Link href={pageLink(page - 1)} className={button}>Föregående</Link>}
+                {start + result.rows.length < result.total && <Link href={pageLink(page + 1)} className={button}>Nästa</Link>}
+              </div>
+            </nav>
+          )}
+        </section>
+      )}
     </div>
   )
-}
-
-function KPI({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className="mt-2 text-2xl font-bold">{value}</div>
-    </div>
-  )
-}
-
-function StatusBadge({ status }: { status: string | null }) {
-  const map: Record<string, string> = {
-    draft: 'bg-gray-700 text-gray-300',
-    pending_signature: 'bg-amber-900 text-amber-300',
-    email_sent: 'bg-sky-900 text-sky-300',
-    email_signed: 'bg-cyan-900 text-cyan-300',
-    bankid_started: 'bg-indigo-900 text-indigo-300',
-    bankid_signed: 'bg-blue-900 text-blue-300',
-    finalized: 'bg-emerald-900 text-emerald-300',
-  }
-
-  const cls = map[status ?? ''] ?? 'bg-gray-800 text-gray-400'
-
-  return <span className={`rounded-full px-3 py-1 text-xs ${cls}`}>{status ?? 'unknown'}</span>
 }

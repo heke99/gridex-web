@@ -6,6 +6,7 @@ import { requireAdminAccess } from '@/lib/admin/guards'
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
+  title: "Gridex Admin",
   robots: { index: false, follow: false },
 }
 

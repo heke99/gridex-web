@@ -9,7 +9,7 @@ export default function LogoutButton({
 }) {
   return (
     <LogoutForm
-      redirectTo="/login"
+      redirectTo="/login?next=%2Fadmin"
       variant="ghost"
       label="Logga ut"
       className={fullWidth ? 'w-full' : undefined}

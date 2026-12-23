@@ -1,374 +1,97 @@
+import Link from 'next/link'
 import RBACUserTable from '@/components/admin/RBACUserTable'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
-import { supabaseService } from '@/lib/supabase/service'
-import { createUserWithRole } from './actions'
+import { supabaseService as service } from '@/lib/supabase/service'
+import { roleLabel } from '../../users/roles'
+import Navigation from '../Navigation'
+import { collect, field, panel, type CatalogItem } from '../catalog'
 
-export const dynamic = 'force-dynamic'
+export const dynamic='force-dynamic'
+type Params={q?:string;role?:string;active?:string;page?:string;per_page?:string}
+type Profile={id:string;email:string|null;full_name:string|null}
+type Role={user_id:string;role:string;is_active:boolean|null}
+type Grant={user_id:string;permission_id:string}
 
-type SearchParams = {
-  q?: string
-  role?: string
-  active?: string
-  page?: string
-  per_page?: string
-}
-
-type UserProfileRow = {
-  id: string
-  email: string | null
-  full_name: string | null
-  created_at: string
-}
-
-type UserRoleRow = {
-  user_id: string
-  role: string
-  is_active: boolean | null
-}
-
-type RoleRow = {
-  id: string
-  name: string
-}
-
-type PermissionRow = {
-  id: string
-  name: string
-}
-
-type UserPermissionRow = {
-  user_id: string
-  permission_id: string
-}
-
-function clampInt(value: unknown, fallback: number, min: number, max: number): number {
-  const n = Number(value)
-  if (!Number.isFinite(n)) return fallback
-  return Math.min(max, Math.max(min, Math.floor(n)))
-}
-
-function buildHref(
-  basePath: string,
-  current: SearchParams,
-  patch: Partial<SearchParams>
-) {
-  const params = new URLSearchParams()
-  const merged: SearchParams = { ...current, ...patch }
-
-  Object.entries(merged).forEach(([key, value]) => {
-    if (value === undefined || value === null) return
-    const strValue = String(value)
-    if (!strValue.length) return
-    params.set(key, strValue)
-  })
-
-  const qs = params.toString()
-  return qs ? `${basePath}?${qs}` : basePath
-}
-
-export default async function AssignmentsPage({
-  searchParams,
-}: {
-  searchParams?: Promise<SearchParams>
-}) {
-  await requireAdminPageAccess({ allOf: ['rbac.write'] })
-
-  // Row security shows a signed-in browser only its own roles.
-  const supabase = supabaseService
-  const resolvedSearchParams = searchParams ? await searchParams : {}
-
-  const q = resolvedSearchParams.q ?? ''
-  const filterRole = resolvedSearchParams.role ?? ''
-  const filterActive = resolvedSearchParams.active ?? ''
-
-  const perPage = clampInt(resolvedSearchParams.per_page, 50, 10, 200)
-  const page = clampInt(resolvedSearchParams.page, 1, 1, 1000000)
-
-  const from = (page - 1) * perPage
-  const to = from + perPage - 1
-
-  let userQuery = supabase
-    .from('user_profiles')
-    .select('id,email,full_name,created_at', { count: 'exact' })
-    .order('created_at', { ascending: false })
-
-  if (q) {
-    userQuery = userQuery.or(`email.ilike.%${q}%,full_name.ilike.%${q}%`)
+export default async function AssignmentsPage({searchParams}: {searchParams?:Promise<Params>}) {
+  const ctx=await requireAdminPageAccess({allOf:['admin.access','rbac.write']})
+  const params=await searchParams ?? {}
+  const q=typeof params.q==='string' ? params.q.trim().slice(0,120) : ''
+  const role=typeof params.role==='string' ? params.role : ''
+  const active=['true','false'].includes(params.active??'') ? params.active : ''
+  const size=[25,50,100,200].includes(Number(params.per_page)) ? Number(params.per_page) : 25
+  const [global,legacy,allRoles,perms]=await Promise.all([
+    collect<Role>((a,b)=>service.from('user_roles').select('user_id,role,is_active',{count:'exact'})
+      .is('company_id',null).neq('role','customer').order('user_id').order('role').range(a,b).returns<Role[]>()),
+    collect<Role>((a,b)=>service.from('admin_users').select('user_id,role,is_active',{count:'exact'})
+      .neq('role','customer').order('user_id').range(a,b).returns<Role[]>()),
+    collect<CatalogItem>((a,b)=>service.from('roles').select('id,name,description',{count:'exact'})
+      .order('name').range(a,b).returns<CatalogItem[]>()),
+    collect<CatalogItem>((a,b)=>service.from('permissions').select('id,name,description',{count:'exact'})
+      .order('name').range(a,b).returns<CatalogItem[]>()),
+  ])
+  const roles=allRoles.filter(r=>r.name!=='customer')
+  const ids=[...new Set([...global,...legacy].map(row=>row.user_id))]
+  const people:Profile[]=[]
+  for(let i=0;i<ids.length;i+=75) {
+    const batch=ids.slice(i,i+75)
+    const rows=await collect<Profile>((a,b)=>service.from('user_profiles')
+      .select('id,email,full_name',{count:'exact'}).in('id',batch).order('id').range(a,b).returns<Profile[]>())
+    people.push(...rows)
   }
-
-  const {
-    data: usersRaw,
-    error: usersError,
-    count,
-  } = await userQuery.range(from, to).returns<UserProfileRow[]>()
-
-  if (usersError) {
-    throw new Error(usersError.message)
+  const enabled=new Map<string,Set<string>>()
+  for (const assignment of global) {
+    if (assignment.role==='super_admin' ? assignment.is_active!==true : assignment.is_active===false) continue
+    const names=enabled.get(assignment.user_id) ?? new Set<string>()
+    names.add(assignment.role)
+    enabled.set(assignment.user_id,names)
   }
-
-  const users = usersRaw ?? []
-  const total = typeof count === 'number' ? count : null
-
-  const { data: rolesRaw, error: rolesError } = await supabase
-    .from('roles')
-    .select('id,name')
-    .order('name', { ascending: true })
-    .returns<RoleRow[]>()
-
-  if (rolesError) {
-    throw new Error(rolesError.message)
+  const term=q.toLowerCase()
+  const matching=people.filter(user=>{
+    const current=enabled.get(user.id)
+    return (!term || [user.email,user.full_name].join(' ').toLowerCase().includes(term))
+      && (!role || current?.has(role)) && (!active || (active==='true')===Boolean(current?.size))
+  }).sort((a,b)=>(a.full_name||a.email||'').localeCompare(b.full_name||b.email||'','sv'))
+  const last=Math.max(1,Math.ceil(matching.length/size))
+  const page=Math.min(last,Math.max(1,Math.floor(Number(params.page)||1)))
+  const users=matching.slice((page-1)*size,page*size)
+  const selected=new Set(users.map(u=>u.id))
+  const userPerms:Grant[]=[]
+  for(let i=0;i<users.length;i+=75) {
+    const batch=users.slice(i,i+75).map(u=>u.id)
+    userPerms.push(...await collect<Grant>((a,b)=>service.from('user_permissions').select('user_id,permission_id',{count:'exact'})
+      .in('user_id',batch).order('user_id').order('permission_id').range(a,b).returns<Grant[]>()))
   }
-
-  const roles = rolesRaw ?? []
-
-  const { data: permsRaw, error: permsError } = await supabase
-    .from('permissions')
-    .select('id,name')
-    .order('name', { ascending: true })
-    .returns<PermissionRow[]>()
-
-  if (permsError) {
-    throw new Error(permsError.message)
-  }
-
-  const perms = permsRaw ?? []
-
-  const userIds = users.map((user) => user.id)
-  const hasUsers = userIds.length > 0
-
-  const { data: userRolesRaw, error: userRolesError } = hasUsers
-    ? await supabase
-        .from('user_roles')
-        .select('user_id,role,is_active')
-        .is('company_id', null)
-        .in('user_id', userIds)
-        .returns<UserRoleRow[]>()
-    : { data: [], error: null }
-
-  if (userRolesError) {
-    throw new Error(userRolesError.message)
-  }
-
-  const userRoles = userRolesRaw ?? []
-
-  const { data: userPermsRaw, error: userPermsError } = hasUsers
-    ? await supabase
-        .from('user_permissions')
-        .select('user_id,permission_id')
-        .in('user_id', userIds)
-        .returns<UserPermissionRow[]>()
-    : { data: [], error: null }
-
-  if (userPermsError) {
-    throw new Error(userPermsError.message)
-  }
-
-  const userPerms = userPermsRaw ?? []
-
-  const filteredUsers = users.filter((user) => {
-    const rolesForUser = userRoles.filter((row) => row.user_id === user.id)
-
-    if (filterRole) {
-      const hasRole = rolesForUser.some(
-        (row) => row.role === filterRole && row.is_active !== false
-      )
-      if (!hasRole) return false
-    }
-
-    if (filterActive === 'true') {
-      if (!rolesForUser.some((row) => row.is_active !== false)) {
-        return false
-      }
-    }
-
-    if (filterActive === 'false') {
-      if (rolesForUser.some((row) => row.is_active !== false)) {
-        return false
-      }
-    }
-
-    return true
-  })
-
-  const showingFrom = users.length > 0 ? from + 1 : 0
-  const showingTo = from + filteredUsers.length
-  const hasPrev = page > 1
-  const hasNext =
-    total !== null ? to + 1 < total : users.length === perPage
-
-  const prevHref = buildHref('/admin/rbac/assignments', resolvedSearchParams, {
-    page: String(page - 1),
-    per_page: String(perPage),
-  })
-
-  const nextHref = buildHref('/admin/rbac/assignments', resolvedSearchParams, {
-    page: String(page + 1),
-    per_page: String(perPage),
-  })
-
-  return (
-    <div className="space-y-10">
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-8">
-        <h1 className="text-3xl font-bold">RBAC Assignments</h1>
-        <p className="mt-3 text-gray-400">
-          Enterprise user management • roller • overrides • deaktivering • audit
-        </p>
+  const href=(n:number)=>'/admin/rbac/assignments?'+new URLSearchParams({q,role,active:active??'',page:String(n),per_page:String(size)})
+  return <div className="space-y-5">
+    <Navigation current="/admin/rbac/assignments" write/>
+    <section className={panel}>
+      <h1 className="text-3xl font-semibold">Tilldelning för personal</h1>
+      <p className="my-3 text-sm text-white/70">Hantera globala roller och individuella behörigheter för befintlig personal. Företagsspecifika roller påverkas inte.</p>
+      <div className="flex flex-wrap gap-3 text-sm text-cyan-200">
+        <Link className="py-2 underline" href="/admin/users#skapa-personal">Skapa personalkonto</Link>
+        <Link className="py-2 underline" href="/admin/customers#skapa-kund">Skapa kundkonto</Link>
       </div>
-
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-        <form className="grid gap-4 md:grid-cols-6">
-          <input
-            name="q"
-            placeholder="Sök email eller namn"
-            defaultValue={q}
-            className="rounded bg-black p-2 border border-gray-700 md:col-span-2"
-          />
-
-          <select
-            name="role"
-            defaultValue={filterRole}
-            className="rounded border border-gray-700 bg-black p-2"
-          >
-            <option value="">Alla roller</option>
-            {roles.map((role) => (
-              <option key={role.id} value={role.name}>
-                {role.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            name="active"
-            defaultValue={filterActive}
-            className="rounded border border-gray-700 bg-black p-2"
-          >
-            <option value="">Alla</option>
-            <option value="true">Aktiva</option>
-            <option value="false">Inaktiva</option>
-          </select>
-
-          <select
-            name="per_page"
-            defaultValue={String(perPage)}
-            className="rounded border border-gray-700 bg-black p-2"
-          >
-            <option value="25">25 / sida</option>
-            <option value="50">50 / sida</option>
-            <option value="100">100 / sida</option>
-            <option value="200">200 / sida</option>
-          </select>
-
-          <button className="rounded bg-cyan-600 px-4 py-2">
-            Filtrera
-          </button>
-
-          <input type="hidden" name="page" value="1" />
-        </form>
+      <form className="mt-3 grid items-end gap-3 text-sm sm:grid-cols-2 xl:grid-cols-5">
+        <label>Namn eller e-post<input className={field} type="search" name="q" maxLength={120} defaultValue={q}/></label>
+        <label>Aktiv roll<select name="role" className={field} defaultValue={role}>
+          <option value="">Alla roller</option>{roles.map(r=><option key={r.id} value={r.name}>{roleLabel(r.name)}</option>)}
+        </select></label>
+        <label>Rollstatus<select name="active" className={field} defaultValue={active}>
+          <option value="">Alla</option><option value="true">Med aktiv roll</option><option value="false">Utan aktiv roll</option>
+        </select></label>
+        <label>Antal per sida<select name="per_page" className={field} defaultValue={size}>
+          {[25,50,100,200].map(n=><option key={n}>{n}</option>)}
+        </select></label>
+        <button className="min-h-11 rounded-xl bg-cyan-300 font-semibold text-black">Filtrera</button>
+      </form>
+      <div className="mt-4 flex flex-wrap items-center gap-4 text-sm">
+        <span>{matching.length} träffar · Sida {page} av {last}</span>
+        {(q||active||role) && <Link href="/admin/rbac/assignments" className="underline">Rensa filter</Link>}
+        {page>1 && <Link className="underline" href={href(page-1)}>Föregående</Link>}
+        {page<last && <Link className="underline" href={href(page+1)}>Nästa</Link>}
       </div>
-
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-        <div className="mb-4 text-lg font-semibold">Skapa ny användare</div>
-
-        <form action={createUserWithRole} className="grid gap-4 md:grid-cols-4">
-          <input
-            name="email"
-            type="email"
-            placeholder="Email"
-            required
-            className="rounded border border-gray-700 bg-black p-2"
-          />
-
-          <input
-            name="full_name"
-            placeholder="Full name"
-            required
-            className="rounded border border-gray-700 bg-black p-2"
-          />
-
-          <input
-            name="phone"
-            placeholder="Phone"
-            className="rounded border border-gray-700 bg-black p-2"
-          />
-
-          <select
-            name="role"
-            required
-            className="rounded border border-gray-700 bg-black p-2"
-          >
-            {roles.map((role) => (
-              <option key={role.id} value={role.name}>
-                {role.name}
-              </option>
-            ))}
-          </select>
-
-          <button className="col-span-full rounded bg-cyan-600 px-4 py-2 hover:bg-cyan-700">
-            Skapa användare & tilldela roll
-          </button>
-        </form>
-      </div>
-
-      <div className="flex items-center justify-between rounded-3xl border border-gray-800 bg-gray-950 p-5">
-        <div className="text-xs text-gray-400">
-          {total !== null ? (
-            <>
-              Visar <span className="text-gray-200">{showingFrom}</span>–
-              <span className="text-gray-200">{showingTo}</span> av{' '}
-              <span className="text-gray-200">{total}</span>
-            </>
-          ) : (
-            <>
-              Visar <span className="text-gray-200">{showingFrom}</span>–
-              <span className="text-gray-200">{showingTo}</span>
-            </>
-          )}
-
-          <span className="ml-3 text-gray-500">
-            (page {page}, {perPage}/sida)
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <a
-            href={hasPrev ? prevHref : undefined}
-            aria-disabled={!hasPrev}
-            className={[
-              'rounded-full border px-3 py-2 text-xs transition',
-              hasPrev
-                ? 'border-white/10 bg-white/5 text-white/80 hover:bg-white/10'
-                : 'cursor-not-allowed border-white/5 bg-white/0 text-white/30',
-            ].join(' ')}
-          >
-            ← Föregående
-          </a>
-
-          <a
-            href={hasNext ? nextHref : undefined}
-            aria-disabled={!hasNext}
-            className={[
-              'rounded-full border px-3 py-2 text-xs transition',
-              hasNext
-                ? 'border-white/10 bg-white/5 text-white/80 hover:bg-white/10'
-                : 'cursor-not-allowed border-white/5 bg-white/0 text-white/30',
-            ].join(' ')}
-          >
-            Nästa →
-          </a>
-        </div>
-      </div>
-
-      <RBACUserTable
-        users={filteredUsers.map((user) => ({
-          id: user.id,
-          email: user.email,
-          full_name: user.full_name,
-        }))}
-        roles={roles}
-        perms={perms}
-        userRoles={userRoles}
-        userPerms={userPerms}
-      />
-    </div>
-  )
+    </section>
+    <RBACUserTable users={users} actorId={ctx.userId} roles={roles} perms={perms}
+      userRoles={global.filter(r=>selected.has(r.user_id))} userPerms={userPerms}/>
+  </div>
 }

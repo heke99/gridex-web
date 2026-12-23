@@ -1,4 +1,5 @@
-import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { canOperate } from '@/lib/admin/operationsAccess'
+import { requireOperationsPage } from '@/lib/admin/operationsPage'
 import CisActionButton from '@/components/admin/CisActionButton'
 import PortalOutboxReplayButton from '@/components/admin/PortalOutboxReplayButton'
 import { checkOpsIntegrationReadiness } from '@/lib/ops/readiness'
@@ -13,7 +14,6 @@ type SyncJob = {
   id: string
   provider_key: string | null
   entity_type: string
-  entity_id: string | null
   direction: string
   status: string
   last_error: string | null
@@ -48,23 +48,22 @@ type CisAction = {
 function formatDate(value: string | null | undefined) {
   if (!value) return '—'
   return new Date(value).toLocaleString('sv-SE', {
+    timeZone: 'Europe/Stockholm',
     dateStyle: 'short',
     timeStyle: 'short',
   })
 }
 
 export default async function AdminIntegrationsPage() {
+  const ctx = await requireOperationsPage('integrations')
   const gridexConfiguration = getGridexConfigurationStatus()
-  const ctx = await requireAdminPageAccess({
-    anyOf: ['integrations.read', 'cis.sync.write', 'admin.access'],
-  })
 
   const queueCheckedAt = new Date().toISOString()
   const [jobsRes, cisRes, outboxRes, jobFailures, cisFailures, outboxFailures,
     outboxOpen, oldestRunnable, opsReadiness, portalReadiness, publicContractDiagnostics] = await Promise.all([
     ctx.supabase
       .from('integration_sync_jobs')
-      .select('id,provider_key,entity_type,entity_id,direction,status,last_error,created_at')
+      .select('id,provider_key,entity_type,direction,status,last_error,created_at')
       .order('created_at', { ascending: false })
       .limit(20)
       .returns<SyncJob[]>(),
@@ -91,9 +90,9 @@ export default async function AdminIntegrationsPage() {
     checkOpsCustomerPortalReadiness(),
     fetchOpsPublicContractDiagnostics()
       .then((data) => ({ data, error: null as string | null }))
-      .catch((error) => ({
+      .catch(() => ({
         data: null,
-        error: error instanceof Error ? error.message : String(error),
+        error: 'Uppdatera sidan för att försöka igen.',
       })),
   ])
 
@@ -102,12 +101,14 @@ export default async function AdminIntegrationsPage() {
   const portalOutbox = outboxRes.data ?? []
   const failureCounts = [jobFailures, cisFailures, outboxFailures].map(result => result.error ? null : result.count)
   const failures = failureCounts.every(count => count !== null) ? failureCounts.reduce((sum, count) => (sum ?? 0) + (count ?? 0), 0) : 'Otillgängligt'
-  const canReplay = ctx.isAdmin || ctx.permissions.includes('integrations.write')
+  const canReplay = canOperate(ctx,'replay')
+  const canSync = canOperate(ctx,'sync')
+  const canSend = canOperate(ctx,'signature')
   const deployment = process.env.VERCEL_ENV === 'production' ? 'Produktion' : process.env.VERCEL_ENV === 'preview' ? 'Förhandsvisning' :
     process.env.NODE_ENV === 'development' ? 'Lokal utveckling' : 'Miljö ej angiven'
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-8 [overflow-wrap:anywhere]">
       <div className="rounded-3xl border border-white/10 bg-white/5 p-6">
         <h1 className="text-2xl font-semibold">Integrationer</h1>
         <p className="mt-2 text-sm text-white/60">
@@ -116,7 +117,7 @@ export default async function AdminIntegrationsPage() {
         </p>
       </div>
 
-      <section className="grid gap-4 md:grid-cols-3">
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Kpi label="Sync-jobb i listan" value={jobsRes.error ? 'Otillgängligt' : jobs.length} />
         <Kpi
           label="CIS-actions i listan"
@@ -130,7 +131,7 @@ export default async function AdminIntegrationsPage() {
 
       <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
         <h2 className="text-lg font-semibold">Miljö och lägen</h2>
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
           {[
             ['SUPABASE_SERVICE_ROLE_KEY', Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY)],
             ['GRIDEX_API_KEY', gridexConfiguration.apiKeyConfigured],
@@ -173,7 +174,7 @@ export default async function AdminIntegrationsPage() {
             {opsReadiness.fullApiCompatibilityReady ? 'full_api_ready' : opsReadiness.ready ? 'checkout_ready_only' : opsReadiness.code}
           </span>
         </div>
-        <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3">
           {Object.entries(opsReadiness.checks).map(([name, item]) => (
             <div
               key={name}
@@ -268,7 +269,7 @@ export default async function AdminIntegrationsPage() {
       </section>
 
       <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
-        <h2 className="text-lg font-semibold">Kundsupport-readiness</h2>
+        <h2 className="text-lg font-semibold">Kundsupport</h2>
         <p className="mt-1 text-sm text-white/60">Supportens behörigheter verifieras separat. Ett supportfel blockerar inte kundens avtal och fakturor.</p>
         <p className={portalReadiness.support.ready ? 'mt-3 text-emerald-300' : 'mt-3 text-rose-300'}>{portalReadiness.support.ready ? 'redo' : 'blockerad eller inte verifierad'}</p>
         {portalReadiness.support.probes.map((probe) => <p key={probe.name} className="mt-2 text-xs text-white/70">{probe.name}: {probe.ok ? 'verifierad' : 'fel'} ({probe.status ?? 'n/a'}{probe.code ? `, ${probe.code}` : ''})</p>)}
@@ -322,7 +323,7 @@ export default async function AdminIntegrationsPage() {
           <h2 className="text-lg font-semibold">Kundportalens skrivkö</h2>
           <p className="mt-1 text-sm text-white/60">{deployment} · {formatDate(queueCheckedAt)}</p>
         </div>
-        <div className="mt-4 grid gap-4 md:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Kpi label="Pågående och väntande" value={outboxOpen.error ? 'Otillgängligt' : outboxOpen.count ?? 'Otillgängligt'} />
           <Kpi label="Fel och spärrade" value={outboxFailures.error ? 'Otillgängligt' : outboxFailures.count ?? 'Otillgängligt'} />
           <Kpi label="Äldsta körbara sedan" value={oldestRunnable.error ? 'Otillgängligt' : oldestRunnable.data ? formatDate(oldestRunnable.data.next_attempt_at) : 'Ingen körbar post'} />
@@ -349,9 +350,8 @@ export default async function AdminIntegrationsPage() {
                 <PortalOutboxReplayButton key={`${item.id}-${item.updated_at}-${item.attempt_count}`} outboxId={item.id} updatedAt={item.updated_at} />}
             </div>
           ))}
-          {portalOutbox.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-5 text-sm text-white/55">{outboxRes.error ? 'Skrivkön kunde inte läsas just nu.' : 'Inga köade kundportalåtgärder.'}</div>
-          ) : null}
+          {outboxRes.error && <p role="alert" className="text-sm text-amber-200">Skrivkön kunde inte hämtas.</p>}
+          {!outboxRes.error && portalOutbox.length === 0 && <p className="text-sm text-white/70">Inga köade kundportalåtgärder.</p>}
         </div>
       </section>
 
@@ -377,15 +377,16 @@ export default async function AdminIntegrationsPage() {
                   <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-white/70">
                     {action.status}
                   </span>
-                  {['failed', 'dead_letter'].includes(action.status) && <CisActionButton actionId={action.id} operation="retry" label="Köa om" />}
-                  {action.signup_order_id && <CisActionButton actionId={action.id} operation="resend_signature" label="Köa nytt signeringsmejl" />}
-                  {['queued', 'failed', 'dead_letter'].includes(action.status) && <CisActionButton actionId={action.id} operation="cancel" label="Avbryt" />}
+                  {canSync && ['failed', 'dead_letter'].includes(action.status) && <CisActionButton actionId={action.id} operation="retry" label="Köa om" />}
+                  {canSend && action.signup_order_id && <CisActionButton actionId={action.id} operation="resend_signature" label="Köa nytt signeringsmejl" />}
+                  {canSync && ['queued', 'failed', 'dead_letter'].includes(action.status) && <CisActionButton actionId={action.id} operation="cancel" label="Avbryt" />}
                 </div>
               </div>
             </div>
           ))}
 
-          {cisActions.length === 0 ? (
+          {cisRes.error && <p role="alert" className="text-sm text-amber-200">CIS-åtgärderna kunde inte hämtas.</p>}
+          {!cisRes.error && cisActions.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-5 text-sm text-white/55">
               Inga CIS-actions ännu.
             </div>
@@ -394,8 +395,10 @@ export default async function AdminIntegrationsPage() {
       </section>
 
       <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
-        <h2 className="text-lg font-semibold">Senaste sync-jobb</h2>
+        <h2 className="text-lg font-semibold">Senaste synkroniseringar</h2>
         <div className="mt-4 space-y-3">
+          {jobsRes.error && <p role="alert" className="text-sm text-amber-200">Synkroniseringarna kunde inte hämtas.</p>}
+          {!jobsRes.error && !jobs.length && <p className="text-sm text-white/70">Inga synkroniseringar hittades.</p>}
           {jobs.map((job) => (
             <div
               key={job.id}
@@ -405,7 +408,7 @@ export default async function AdminIntegrationsPage() {
               <div>{job.provider_key ?? '—'}</div>
               <div>{job.entity_type}</div>
               <div>{job.direction} / {job.status}</div>
-              <div className="truncate text-white/50">{job.last_error ?? job.entity_id ?? '—'}</div>
+              <div className="truncate text-white/50">{job.last_error ?? '—'}</div>
             </div>
           ))}
         </div>

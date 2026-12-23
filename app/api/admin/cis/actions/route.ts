@@ -1,3 +1,4 @@
+import { canOperate } from '@/lib/admin/operationsAccess'
 import { NextResponse } from 'next/server'
 import { getAdminContext } from '@/lib/admin/getAdminContext'
 import {
@@ -20,12 +21,7 @@ function isOperation(value: unknown): value is CisActionOperation {
 export async function POST(req: Request) {
   try {
     const ctx = await getAdminContext()
-    const canManage =
-      ctx.isAdmin ||
-      ctx.permissions.includes('cis.sync.write') ||
-      ctx.permissions.includes('cis.signature.write')
-
-    if (!ctx.userId || !canManage) {
+    if (!ctx.userId || !(canOperate(ctx,'sync') || canOperate(ctx,'signature'))) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
@@ -40,6 +36,9 @@ export async function POST(req: Request) {
         { error: 'Missing actionId or invalid operation.' },
         { status: 400 }
       )
+    }
+    if (!canOperate(ctx,body.operation === 'resend_signature' ? 'signature' : 'sync')) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
     const result = await runCisActionOperation(supabaseService, {
       actionId,

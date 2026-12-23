@@ -4,6 +4,7 @@ import { getAdminContext, type AdminContext } from './getAdminContext'
 export type AccessRule = {
   anyOf?: string[]
   allOf?: string[]
+  allowAdminRole?: boolean
 }
 
 type PermissionSource = string[] | AdminContext
@@ -25,6 +26,11 @@ export function canAccessByRule(
       return false
     }
   }
+
+  // Only rules opting in accept an active platform admin in place of
+  // a scoped right. The console entry permission alone never qualifies.
+  if (rule.allowAdminRole && !Array.isArray(src) && userPermissions.includes('admin.access') &&
+      (src.roles.includes('admin') || src.roles.includes('super_admin'))) return true
 
   if (rule.anyOf) {
     if (!rule.anyOf.some((permission) => userPermissions.includes(permission))) {

@@ -2,17 +2,11 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@supabase/supabase-js'
-import { createSupabaseServerClient } from '@/lib/supabase/server'
-import { requireAdminRole } from '@/lib/auth/admin'
+import { requirePricingPublisher } from '../access'
 import { requireAdminActionAccess } from '@/lib/admin/guards'
 
 type ContractType = 'spot_hourly' | 'portfolio_managed' | 'fixed'
 type PriceArea = 'SE1' | 'SE2' | 'SE3' | 'SE4'
-
-type UserRoleRow = {
-  role: string
-  is_active: boolean | null
-}
 
 type ContractLookupRow = {
   id: string
@@ -80,75 +74,6 @@ function parseNumberField(
   return parsed
 }
 
-async function assertAdmin(): Promise<{ userId: string }> {
-  try {
-    const ctx = await requireAdminActionAccess({
-      anyOf: [
-        'pricing.write',
-        'pricing.publish',
-        'pricing.publish_prod',
-        'admin.access',
-      ],
-    })
-
-    return { userId: ctx.userId }
-  } catch {
-    const supabase = await createSupabaseServerClient()
-
-    const {
-      data: { user },
-      error: userErr,
-    } = await supabase.auth.getUser()
-
-    if (userErr) throw new Error(userErr.message)
-    if (!user) throw new Error('Not authenticated')
-
-    const { data: hasPerm, error: permError } = await supabase.rpc(
-      'gridex_my_has_permission_v1',
-      {
-        p_permission: 'admin.access',
-      }
-    )
-
-    if (permError) {
-      throw new Error(permError.message)
-    }
-
-    if (hasPerm === true) {
-      return { userId: user.id }
-    }
-
-    try {
-      await requireAdminRole(supabase)
-      return { userId: user.id }
-    } catch {}
-
-    const { data: roleRows, error: roleError } = await supabase
-      .from('user_roles')
-      .select('role,is_active')
-      .eq('user_id', user.id)
-      .returns<UserRoleRow[]>()
-
-    if (roleError) {
-      throw new Error(roleError.message)
-    }
-
-    const roleNames =
-      roleRows
-        ?.filter((row) => row.is_active !== false)
-        .map((row) => row.role) ?? []
-
-    const isAdmin =
-      roleNames.includes('admin') || roleNames.includes('super_admin')
-
-    if (!isAdmin) {
-      throw new Error('Unauthorized')
-    }
-
-    return { userId: user.id }
-  }
-}
-
 function revalidatePricingPaths(slug?: string | null) {
   revalidatePath('/')
   revalidatePath('/avtal')
@@ -203,7 +128,7 @@ async function getVersionOrThrow(
 }
 
 export async function createVersionAction(formData: FormData) {
-  const { userId } = await assertAdmin()
+  const { userId } = await requireAdminActionAccess({ anyOf: ['pricing.write'] })
   const service = getServiceClient()
 
   const contractId = String(formData.get('contract_id') ?? '').trim()
@@ -223,7 +148,7 @@ export async function createVersionAction(formData: FormData) {
 }
 
 export async function savePricingAction(formData: FormData) {
-  const { userId } = await assertAdmin()
+  const { userId } = await requireAdminActionAccess({ anyOf: ['pricing.write'] })
   const service = getServiceClient()
 
   const pricingVersionId = String(formData.get('pricing_version_id') ?? '').trim()
@@ -273,14 +198,7 @@ export async function savePricingAction(formData: FormData) {
 }
 
 export async function publishVersionAction(formData: FormData) {
-  const { userId } = await assertAdmin()
-  if (process.env.VERCEL_ENV === 'production' || process.env.NODE_ENV === 'production') {
-    const supabase = await createSupabaseServerClient()
-    const { data: canPublish, error } = await supabase.rpc('gridex_my_has_permission_v1', { p_permission: 'pricing.publish_prod' })
-    const { data: canAdmin, error: adminError } = await supabase.rpc('gridex_my_has_permission_v1', { p_permission: 'admin.access' })
-    const legacy = await requireAdminRole(supabase).catch(() => null)
-    if (legacy?.role !== 'admin' && (error || adminError || (canPublish !== true && canAdmin !== true))) throw new Error('Publish not allowed in prod')
-  }
+  const { userId } = await requirePricingPublisher()
   const service = getServiceClient()
 
   const contractId = String(formData.get('contract_id') ?? '').trim()
@@ -308,7 +226,7 @@ export async function publishVersionAction(formData: FormData) {
 }
 
 export async function cloneVersionAction(formData: FormData) {
-  const { userId } = await assertAdmin()
+  const { userId } = await requireAdminActionAccess({ anyOf: ['pricing.write'] })
   const service = getServiceClient()
 
   const contractId = String(formData.get('contract_id') ?? '').trim()

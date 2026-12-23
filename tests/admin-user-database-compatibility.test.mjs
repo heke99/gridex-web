@@ -6,6 +6,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const nativeRequire = createRequire(import.meta.url)
@@ -19,7 +20,7 @@ const createdAt = '2026-10-18T12:00:00.000Z'
 // Auth account, database, email, staff workflow or network is reachable.
 function fixture(options = {}) {
   const state = {
-    authorized: false, serviceAccesses: 0, rpcCalls: [], dbWrites: [], authCreates: [],
+    emails: [], authorized: false, serviceAccesses: 0, rpcCalls: [], dbWrites: [], authCreates: [],
     authUpdates: [], authDeletes: [], revalidations: [], now: Date.parse(createdAt), roleRaceWon: false,
     authUsers: new Map([
       [actorId, { id: actorId, email: 'admin@example.invalid', created_at: createdAt, banned_until: null }],
@@ -52,6 +53,9 @@ function fixture(options = {}) {
     }
     select(columns = '*') { this.columns = columns; return this }
     eq(key, value) { this.filters.push(row => row[key] === value); return this }
+    neq(key, value) { this.filters.push(row => row[key] !== value); return this }
+    order() { return this }
+    range(from, to) { this.start = from; this.end = Math.min(to+1, from + (options.rowLimit ?? 1000)); return this }
     is(key, value) { this.filters.push(row => (row[key] ?? null) === value); return this }
     in(key, values) { this.filters.push(row => values.includes(row[key])); return this }
     upsert(input, upsertOptions = {}) { this.input = structuredClone(input); this.conflict = upsertOptions.onConflict; return this }
@@ -123,9 +127,10 @@ function fixture(options = {}) {
       }
       if (this.patch) for (const row of rows) Object.assign(row, structuredClone(this.patch))
       if (this.deleting) state.tables[this.table] = state.tables[this.table].filter(row => !rows.includes(row))
-      const selected = rows.map(row => this.columns === '*' ? structuredClone(row)
+      const count = rows.length
+      const selected = rows.slice(this.start,this.end).map(row => this.columns === '*' ? structuredClone(row)
         : Object.fromEntries(this.columns.split(',').map(key => [key.trim(), structuredClone(row[key.trim()])])))
-      return { data: this.one ? selected[0] ?? null : selected, error: null }
+      return { count, data: this.one ? selected[0] ?? null : selected, error: null }
     }
   }
   const adminAuth = {
@@ -141,6 +146,9 @@ function fixture(options = {}) {
       if (options.authCreateError) return { data: { user: null }, error: { message: 'Synthetic Auth creation failure' } }
       const newUser = { id: newUserId, email: input.email, created_at: createdAt, banned_until: null }
       state.authUsers.set(newUserId, newUser)
+      if (options.defaultRole) state.tables.user_roles.push({
+        id:'default-customer', user_id:newUserId, role:'customer', is_active:true, status:'active', company_id:null
+      })
       return { data: { user: structuredClone(newUser) }, error: null }
     },
     async deleteUser(id) {
@@ -171,9 +179,12 @@ function fixture(options = {}) {
   }
   function client(privileged) {
     return {
-      auth: privileged ? { admin: adminAuth } : { async getUser() { return { data: { user: sessionUser }, error: null } } },
+      auth: privileged ? { admin: adminAuth, async resetPasswordForEmail(email, settings) {
+        state.emails.push({email, settings, roles:structuredClone(state.tables.user_roles)})
+        return {error: options.emailError ? {message:'fixture'} : null}
+      }} : { async getUser() { return { data: { user: sessionUser }, error: null } } },
       from(table) { return new Query(table, privileged) },
-      async rpc(name) {
+      rpc(name) {
         state.rpcCalls.push({ name, privileged })
         if (name === 'gridex_my_permissions_v1') {
           if (sessionUser && adminAllowed) state.authorized = true
@@ -184,7 +195,8 @@ function fixture(options = {}) {
           return { data: null, error: { code: '42501', message: 'permission denied for function admin_list_auth_users' } }
         }
         assert.equal(state.authorized, true)
-        return { data: [...state.authUsers.values()].map(row => structuredClone(row)), error: null }
+        state.tables.auth_list = [...state.authUsers.values()].map(row => structuredClone(row))
+        return new Query('auth_list', privileged)
       },
     }
   }
@@ -202,7 +214,7 @@ function fixture(options = {}) {
     vm.runInNewContext(source, {
       module: loadedModule, exports: loadedModule.exports,
       require(specifier) {
-        if (specifier === 'react/jsx-runtime') return nativeRequire(specifier)
+        if (specifier === 'react/jsx-runtime' || specifier === 'react') return nativeRequire(specifier)
         if (specifier === 'next/cache') return { revalidatePath: path => state.revalidations.push(path) }
         if (specifier === 'next/navigation') return { redirect(path) { throw new Error(`REDIRECT ${path}`) } }
         if (specifier === '@/lib/supabase/server') return { createSupabaseServerClient: async () => session }
@@ -224,7 +236,13 @@ function fixture(options = {}) {
     }, { filename: file })
     return loadedModule.exports
   }
-  return { state, actions: load(resolve(root, 'app/admin/users/actions.ts')), page: () => load(resolve(root, 'app/admin/users/page.tsx')).default() }
+  const customer = load(resolve(root, 'app/admin/users/CustomerAccountForm.tsx'))
+  return {
+    state, actions: load(resolve(root, 'app/admin/users/actions.ts')),
+    page: (query = '') => load(resolve(root, 'app/admin/users/page.tsx')).default({searchParams:Promise.resolve({q:query})}),
+    customerForm:customer.default, customerControls:() => customer.CustomerAccountControls({userId:targetId}),
+    customers:(active) => load(resolve(root,'lib/admin/accountAccess.ts')).loadCustomerAccountIds(service,undefined,active),
+  }
 }
 
 function form(values) {
@@ -234,7 +252,6 @@ function form(values) {
 }
 const createForm = () => form({ full_name: 'New Customer', email: 'new@example.invalid', temp_password: 'Synthetic123!', role: 'customer' })
 const toggleForm = (active, id = targetId) => form({ user_id: id, is_active: String(active) })
-function nodes(tree) { return tree && typeof tree === 'object' ? [tree, ...[tree.props?.children].flat(Infinity).flatMap(nodes)] : [] }
 function text(tree) { return typeof tree === 'string' ? tree : tree && typeof tree === 'object' ? [tree.props?.children].flat(Infinity).map(text).join('') : '' }
 function noSuccess(state) {
   assert.equal(state.tables.permission_audit.length, 0, 'no successful permission audit is written')
@@ -250,7 +267,8 @@ function noMutations(state) {
 test('verified admin user listing calls the Auth-list RPC with the service role', async () => {
   const f = fixture()
   const tree = await f.page()
-  assert.ok(text(tree).includes('existing@example.invalid'))
+  assert.ok(text(tree).includes('admin@example.invalid'))
+  assert.ok(!text(tree).includes('existing@example.invalid'))
   assert.ok(f.state.rpcCalls.some(call => call.name === 'admin_list_auth_users' && call.privileged))
   assert.equal(f.state.rpcCalls.some(call => call.name === 'admin_list_auth_users' && !call.privileged), false)
 })
@@ -258,12 +276,14 @@ test('verified admin user listing calls the Auth-list RPC with the service role'
 test('user listing reads hosted user_status and renders inactive profiles correctly', async () => {
   // Allow the legacy RPC solely to expose the independent profile-column bug.
   const f = fixture({ allowSessionAuthList: true })
-  const tree = await f.page()
-  const targetRow = nodes(tree).find(node => node.type === 'tr' && text(node).includes('existing@example.invalid'))
-  assert.ok(targetRow)
-  const cells = nodes(targetRow).filter(node => node.type === 'td')
-  assert.equal(text(cells[2]), 'Inaktiv')
-  assert.ok(nodes(targetRow).some(node => node.type === 'button' && text(node) === 'Aktivera'))
+  const tree = await f.customerControls()
+  assert.match(text(tree), /Inaktivt/)
+  assert.match(renderToStaticMarkup(tree), /Aktivera konto/)
+  f.state.tables.user_roles.push({id:'role-support', user_id:targetId, role:'customer_service_agent',is_active:true})
+  const staff = await f.page()
+  assert.match(text(staff), /Inaktiv/)
+  assert.match(renderToStaticMarkup(staff), /Aktivera konto/)
+  assert.equal(await f.customerControls(), null)
 })
 
 test('successful user creation writes user_status active and a real user_roles.is_active flag', async () => {
@@ -279,13 +299,13 @@ test('successful user creation writes user_status active and a real user_roles.i
 test('setting a global role never rewrites an existing company-specific role', async () => {
   const f = fixture()
   const companyRole = {
-    id: 'role-company-1', user_id: targetId, role: 'support',
+    id: 'role-company-1', user_id: targetId, role: 'customer_service_agent',
     company_id: '44444444-4444-4444-8444-444444444444', status: 'active', is_active: true,
   }
   f.state.tables.user_roles.push(structuredClone(companyRole))
-  await f.actions.setUserRole(form({ user_id: targetId, role: 'support', is_active: 'false' }))
+  await f.actions.setUserRole(form({ user_id: targetId, role: 'customer_service_agent', is_active: 'false' }))
   assert.deepEqual(f.state.tables.user_roles.find(row => row.id === companyRole.id), companyRole)
-  const globalRole = f.state.tables.user_roles.find(row => row.user_id === targetId && row.role === 'support' && row.company_id === null)
+  const globalRole = f.state.tables.user_roles.find(row => row.user_id === targetId && row.role === 'customer_service_agent' && row.company_id === null)
   assert.ok(globalRole)
   assert.equal(globalRole.is_active, false)
   assert.equal(globalRole.status, 'inactive')
@@ -314,12 +334,12 @@ test('an inactive global role is reactivated on its original ID while the tenant
 test('a concurrent global-role insert is recovered as the same winning global row', async () => {
   const f = fixture({ roleInsertRace: true })
   const tenantRole = {
-    id: 'role-tenant-support', user_id: targetId, role: 'support',
+    id: 'role-tenant-support', user_id: targetId, role: 'customer_service_agent',
     company_id: '44444444-4444-4444-8444-444444444444', status: 'inactive', is_active: false,
   }
   f.state.tables.user_roles.push(structuredClone(tenantRole))
-  await f.actions.setUserRole(form({ user_id: targetId, role: 'support', is_active: 'true' }))
-  const globals = f.state.tables.user_roles.filter(row => row.user_id === targetId && row.role === 'support' && row.company_id === null)
+  await f.actions.setUserRole(form({ user_id: targetId, role: 'customer_service_agent', is_active: 'true' }))
+  const globals = f.state.tables.user_roles.filter(row => row.user_id === targetId && row.role === 'customer_service_agent' && row.company_id === null)
   assert.equal(f.state.roleRaceWon, true)
   assert.equal(globals.length, 1)
   assert.equal(globals[0].id, 'role-concurrent-winner')
@@ -332,7 +352,7 @@ test('a concurrent global-role insert is recovered as the same winning global ro
 test('a 23505 conflict without a matching global role is rejected without a success audit', async () => {
   const f = fixture({ roleInsertError: { code: '23505', message: 'Synthetic unrelated unique conflict' } })
   const firstRoles = structuredClone(f.state.tables.user_roles)
-  await assert.rejects(() => f.actions.setUserRole(form({ user_id: targetId, role: 'support', is_active: 'true' })))
+  await assert.rejects(() => f.actions.setUserRole(form({ user_id: targetId, role: 'customer_service_agent', is_active: 'true' })))
   assert.deepEqual(f.state.tables.user_roles, firstRoles)
   noSuccess(f.state)
 })
@@ -340,7 +360,7 @@ test('a 23505 conflict without a matching global role is rejected without a succ
 test('a global role lookup failure is rejected before role writes or success audit', async () => {
   const f = fixture({ roleReadError: true })
   const firstRoles = structuredClone(f.state.tables.user_roles)
-  await assert.rejects(() => f.actions.setUserRole(form({ user_id: targetId, role: 'support', is_active: 'true' })))
+  await assert.rejects(() => f.actions.setUserRole(form({ user_id: targetId, role: 'customer_service_agent', is_active: 'true' })))
   assert.equal(f.state.dbWrites.some(write => write.table === 'user_roles'), false)
   assert.deepEqual(f.state.tables.user_roles, firstRoles)
   noSuccess(f.state)
@@ -462,22 +482,27 @@ const otherRole = { id: 'role-other', user_id: targetId, company_id: null, statu
 const staffMarks = {
   'an active staff role': tables => tables.user_roles.push({ ...otherRole, role: 'super_admin' }),
   'an earlier staff role': tables => tables.user_roles.push({ ...otherRole, role: 'staff', status: 'inactive', is_active: false }),
-  'a company role': tables => tables.user_roles.push({ ...otherRole, role: 'support', company_id: '44444444-4444-4444-8444-444444444444' }),
+  'a company role': tables => tables.user_roles.push({ ...otherRole, role: 'customer_service_agent', company_id: '44444444-4444-4444-8444-444444444444' }),
   'a direct permission': tables => tables.user_permissions.push({ user_id: targetId }),
   'a permission override': tables => tables.user_permission_overrides.push({ user_id: targetId }),
   'a company membership': tables => tables.company_memberships.push({ user_id: targetId }),
   'a legacy admin row': tables => tables.admin_users.push({ user_id: targetId }),
   'no known role': tables => { tables.user_roles = tables.user_roles.filter(row => row.user_id !== targetId) },
 }
-async function rowControls(f, email) {
-  const row = nodes(await f.page()).find(node => node.type === 'tr' && text(node).includes(email))
-  return Object.fromEntries(nodes(row).filter(node => node.type === 'fieldset').map(node =>
-    [text(nodes(node).find(child => child.type === 'button')), !node.props.disabled]))
+async function rowControls(f) {
+  const tree = await f.customerControls()
+  const html = tree ? renderToStaticMarkup(tree) : ''
+  return {Aktivera: html.includes('Aktivera konto'), 'Spara roll': html.includes('Spara roll'), 'Återställ':html.includes('Byt lösenord')}
 }
 async function createControls(f) {
-  const createForm = nodes(await f.page()).find(node => node.type === 'form')
-  return { open: !nodes(createForm).find(node => node.type === 'fieldset').props.disabled,
-    roles: nodes(createForm).filter(node => node.type === 'option').map(node => node.props.value) }
+  let html = ''
+  try {html = renderToStaticMarkup(await f.page())}
+  catch (error) {assert.match(error.message, /REDIRECT \/admin/)}
+  const customer = await f.customerForm()
+  if(customer) assert.doesNotMatch(renderToStaticMarkup(customer),/name="role"/)
+  const roles = ['admin','customer_service_agent','partner'].filter(role => html.includes('value="'+role+'"'))
+  assert.doesNotMatch(html,/value="customer"/)
+  return { open: Boolean(customer), roles: [...roles, ...(customer ? ['customer'] : [])] }
 }
 
 test('console access alone never changes an account', async () => {
@@ -534,9 +559,97 @@ test('an unreadable role never opens an account to customers.write', async () =>
 test('rbac.write manages staff accounts and every role', async () => {
   const f = fixture()
   staffMarks['an active staff role'](f.state.tables)
-  assert.deepEqual(await rowControls(f, 'existing@example.invalid'), { Aktivera: true, 'Spara roll': true, 'Återställ': true })
-  assert.deepEqual(await createControls(f), { open: true, roles: ['admin', 'support', 'partner', 'customer'] })
+  assert.equal(await f.customerControls(), null)
+  const staff = renderToStaticMarkup(await f.page())
+  for(const action of ['Aktivera konto','Spara roll','Byt lösenord']) assert.ok(staff.includes(action))
+  assert.deepEqual(await createControls(f), { open: true, roles: ['admin', 'customer_service_agent', 'customer'] })
   await f.actions.resetUserPassword(passwordForm())
   assert.deepEqual(f.state.authUpdates, [{ id: targetId, input: { password: 'Synthetic456!' } }])
   assert.equal(f.state.tables.permission_audit.filter(row => row.action === 'admin.user.reset_password').length, 1)
+})
+
+test('staff invitation initializes staff only before sending a setup link', async () => {
+  const f = fixture({defaultRole:true, rowLimit:1})
+  const input = form({full_name:'Ny Personal',email:'new@example.invalid',role:'customer_service_agent',method:'link'})
+  const result = await f.actions.accountAction('staff','create',null,input)
+  assert.equal(result.ok,true)
+  assert.equal(f.state.authCreates[0].password,undefined)
+  assert.equal(f.state.emails.length,1)
+  const mail = f.state.emails[0]
+  assert.equal(new URL(mail.settings.redirectTo).searchParams.get('next'),'/login/reset-password?next=%2Fadmin')
+  assert.deepEqual(mail.roles.filter(row => row.user_id === newUserId && row.is_active).map(row => row.role),['customer_service_agent'])
+  assert.deepEqual([...(await f.customers())],[targetId])
+  assert.match(text(await f.page('ny personal')),/new@example.invalid/)
+  assert.doesNotMatch(text(await f.page()),/existing@example.invalid/)
+  assert.doesNotMatch(text(await f.page('ingen träff')),/new@example.invalid/)
+})
+
+test('customer creation always forces a customer role, even for an admin', async () => {
+  const f = fixture({defaultRole:true})
+  const result = await f.actions.accountAction('customer','create',null,form({email:'new@example.invalid',role:'admin',method:'link'}))
+  assert.equal(result.ok,true)
+  assert.equal(new URL(f.state.emails[0].settings.redirectTo).searchParams.get('next'),'/login/reset-password?next=%2Fmina-sidor')
+  assert.deepEqual(f.state.tables.user_roles.filter(row=>row.user_id===newUserId).map(row=>row.role),['customer'])
+  assert.doesNotMatch(text(await f.page()),/new@example.invalid/)
+})
+
+test('failed staff initialization never sends mail and an email error never deletes a created user', async () => {
+  for (const fail of ['roleWriteError','profileWriteError','emailError']) {
+    const f = fixture({[fail]:true})
+    const result = await f.actions.accountAction('staff','create',null,form({email:'new@example.invalid',role:'admin',method:'link'}))
+    assert.equal(result.ok,false)
+    assert.equal(f.state.authUsers.has(newUserId),fail === 'emailError')
+    assert.equal(f.state.emails.length,fail === 'emailError' ? 1 : 0)
+    if(fail === 'emailError') assert.match(result.message,/Kontot skapades/)
+  }
+})
+
+test('mixed roles and earlier staff permissions beyond a row cap exclude customers', async () => {
+  const f = fixture({rowLimit:1})
+  f.state.tables.user_profiles[1].user_id = targetId
+  assert.deepEqual([...(await f.customers(true))],[])
+  assert.deepEqual([...(await f.customers(false))],[targetId])
+  f.state.tables.user_permissions.push({user_id:actorId},{user_id:targetId})
+  assert.deepEqual([...(await f.customers(false))],[])
+  assert.equal((await f.actions.accountAction('customer','password',null,passwordForm())).ok,false)
+  noMutations(f.state)
+})
+
+test('staff form accepts no invalid role, customer role or insufficient permissions',async()=>{
+  for (const role of ['customer','super_admin','unknown','support','partner','customer_service_agent']) {
+    const f = fixture(role==='customer_service_agent' ? customerService : {})
+    assert.equal((await f.actions.accountAction('staff','create',null,form({email:'new@example.invalid',role,method:'link'}))).ok,false)
+    noMutations(f.state)
+    assert.equal(f.state.emails.length,0)
+  }
+})
+
+test('staff directory requires both console and account-management permissions before reading any accounts',async()=>{
+  for (const granted of [['admin.access'],['admin.access','support.access'],['admin.access','customers.write'],['rbac.write']]) {
+    const f = fixture({granted})
+    await assert.rejects(() => f.page(),/REDIRECT/)
+    assert.equal(f.state.serviceAccesses,0)
+    assert.equal(f.state.rpcCalls.some(call => call.name === 'admin_list_auth_users'),false)
+  }
+})
+
+test('staff account controls cannot modify a customer record and support staff can be managed',async()=>{
+  const f = fixture()
+  for (const [operation, input] of [['password',passwordForm()],['status',toggleForm(true)],['role',roleForm('admin')]]) {
+    assert.equal((await f.actions.accountAction('staff',operation,null,input)).ok,false)
+  }
+  noMutations(f.state)
+  f.state.tables.user_roles.push({...otherRole,role:'customer_service_agent'})
+  assert.equal((await f.actions.accountAction('staff','status',null,toggleForm(true))).ok,true)
+  assert.equal((await f.actions.accountAction('customer','status',null,toggleForm(false))).ok,false)
+})
+
+test('manual credential provisioning omits email and never records a password in the audit',async()=>{
+  const f = fixture()
+  const input = form({full_name:'Testpersonal',email:'team@example.invalid',role:'customer_service_agent',method:'password',temp_password:'Start1234!'})
+  const result = await f.actions.accountAction('staff','create',null,input)
+  assert.equal(result.ok,true)
+  assert.equal(f.state.emails.length,0)
+  assert.equal(f.state.authCreates[0].password,'Start1234!')
+  assert.doesNotMatch(JSON.stringify(f.state.tables.permission_audit),/Start1234!/)
 })

@@ -1,153 +1,88 @@
+import { customerAccess } from '@/lib/admin/serviceAreas'
 import Link from 'next/link'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
-import { getCustomerAdminOverview } from '@/lib/admin/customerAdmin'
+import { canManageCustomers } from '@/lib/admin/accountAccess'
+import { getCustomerAdminOverview, customerPageSize } from '@/lib/admin/customerAdmin'
+import CustomerAccountForm from '@/app/admin/users/CustomerAccountForm'
+import { customerSearch, customerUrl, type Search } from './navigation'
 
 export const dynamic = 'force-dynamic'
+const button = 'inline-flex min-h-11 items-center justify-center rounded-xl border border-white/15 px-4 text-sm font-medium hover:border-cyan-300 focus-visible:outline-cyan-300'
+const primary = 'inline-flex min-h-11 items-center justify-center rounded-xl bg-cyan-300 px-4 text-sm font-semibold text-black hover:bg-cyan-200'
 
-export default async function AdminCustomersPage({
-  searchParams,
-}: {
-  searchParams?: Promise<{ q?: string }>
-}) {
-  await requireAdminPageAccess({
-    anyOf: ['agreements.read', 'agreements.write', 'admin.access'],
-  })
-
-  const resolvedSearchParams = (await searchParams) ?? {}
-  const q = resolvedSearchParams.q?.trim() ?? ''
-  const overview = await getCustomerAdminOverview(q)
-
-  return (
-    <div className="space-y-8">
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-8">
-        <h1 className="text-3xl font-bold">Kunder</h1>
-        <p className="mt-3 text-gray-400">
-          Sök kund på namn, e-post eller personnummer. Se avtal, signering,
-          villkorsgodkännanden, dokument och aktivitet.
-        </p>
+export default async function AdminCustomersPage({searchParams}: {searchParams?: Promise<Search>}) {
+  const viewer = await requireAdminPageAccess(customerAccess)
+  const manage = viewer.permissions.includes('admin.access') && canManageCustomers(viewer)
+  const {q,filter,page} = customerSearch(await searchParams)
+  const overview = await getCustomerAdminOverview(q,page,filter)
+  const filters = [
+    ['all','Alla kunder',overview.totalCustomers],
+    ['active','Aktivt avtal',overview.activeCustomers],
+    ['signed','Signerat avtal',overview.signedCustomers],
+    ['documents','Med dokument',overview.customersWithDocuments],
+  ] as const
+  const start = (overview.page - 1) * customerPageSize
+  return <div className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
+    <section className="rounded-3xl border border-white/10 bg-white/5 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">Kunder</h1>
+        {manage && <a className={primary} href="#skapa-kund">Skapa kundkonto</a>}
       </div>
-
-      <div className="grid gap-6 md:grid-cols-4">
-        <Kpi label="Totala kunder" value={overview.totalCustomers} />
-        <Kpi label="Aktiva kunder" value={overview.activeCustomers} />
-        <Kpi label="Signerade kunder" value={overview.signedCustomers} />
-        <Kpi label="Kunder med dokument" value={overview.customersWithDocuments} />
-      </div>
-
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-        <form className="grid gap-4 md:grid-cols-[1fr_auto_auto]">
-          <input
-            type="text"
-            name="q"
-            defaultValue={q}
-            placeholder="Sök namn, e-post eller personnummer"
-            className="h-11 rounded-2xl border border-gray-800 bg-black/40 px-4 text-sm outline-none ring-0 placeholder:text-gray-500"
-          />
-          <button className="rounded-2xl border border-white/10 bg-white/10 px-4 text-sm font-medium hover:bg-white/15">
-            Sök
-          </button>
-          <Link
-            href="/admin/customers"
-            className="inline-flex items-center justify-center rounded-2xl border border-white/10 bg-black/30 px-4 text-sm font-medium hover:bg-white/5"
-          >
-            Rensa
-          </Link>
-        </form>
-      </div>
-
-      <div className="grid gap-5 xl:grid-cols-2">
-        {overview.cards.map((customer) => (
-          <Link
-            key={customer.userId}
-            href={`/admin/customers/${customer.userId}`}
-            className="rounded-3xl border border-gray-800 bg-gray-950 p-6 transition hover:border-cyan-500/30 hover:bg-gray-900"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="text-lg font-semibold text-white">
-                  {customer.fullName}
-                </div>
-                <div className="mt-1 text-sm text-gray-400">
-                  {customer.email ?? 'Ingen e-post'}
-                </div>
-                <div className="mt-2 text-xs text-gray-500">
-                  Personnummer: {customer.personalNumber ?? '—'}
-                </div>
+      <form key={q} action="/admin/customers" method="get" role="search" className="mt-5">
+        <label htmlFor="customer-query" className="text-sm font-medium">Sök kund</label>
+        <div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <input id="customer-query" name="q" type="search" maxLength={160} defaultValue={q} autoComplete="off"
+            placeholder="Namn, kundnummer eller e-post" aria-describedby="search-help"
+            className="col-span-2 min-h-11 w-full min-w-0 rounded-xl border border-white/25 bg-black/50 px-3 text-base outline-cyan-300 placeholder:text-white/55 lg:col-span-1" />
+          {filter !== 'all' && <input type="hidden" name="filter" value={filter} />}
+          <button type="submit" className={primary}>Sök</button>
+          <Link href="/admin/customers" prefetch={false} className={button}>Rensa</Link>
+        </div>
+        <p id="search-help" className="mt-3 text-sm text-white/70">Du kan också söka på telefon, fullständigt personnummer, konto-id eller avtalsreferens.</p>
+      </form>
+    </section>
+    <nav aria-label="Filtrera sökresultat" className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+      {filters.map(([key,label,count]) =>
+        <Link key={key} href={customerUrl(q,key,1)} prefetch={false} aria-current={filter === key ? 'page' : undefined}
+          className={'rounded-2xl border p-3 hover:border-cyan-300 sm:p-4 ' + (filter === key ? 'border-cyan-300 bg-cyan-300/10 text-cyan-200' : 'border-white/10 bg-white/5')}>
+          <span className="block text-sm">{label}</span>
+          <span className="mt-1 block text-2xl font-semibold tabular-nums">{count}</span>
+        </Link>)}
+    </nav>
+    <section aria-label="Sökresultat" className="overflow-hidden rounded-3xl border border-white/10">
+      <p role="status" className="bg-white/5 px-4 py-3 text-sm text-white/80">
+        {overview.matches ? `Visar ${start + 1}–${start + overview.cards.length} av ${overview.matches}` : 'Inga träffar'}
+        {q && <> för ”{q}”</>}
+      </p>
+      {!overview.matches && <div className="space-y-3 p-5 text-sm text-white/80">
+        <p>{q || filter !== 'all' ? 'Prova ett annat sökord eller ta bort filtret.' : 'Det finns inga registrerade kundkonton ännu.'}</p>
+        {(q || filter !== 'all') && <Link className={button} href="/admin/customers">Visa alla kunder</Link>}
+      </div>}
+      <ul className="divide-y divide-white/10">
+        {overview.cards.map(customer =>
+          <li key={customer.userId}>
+            <Link href={customerUrl(q,filter,overview.page,customer.userId)} prefetch={false}
+              className="grid min-w-0 gap-3 p-4 hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-300 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] lg:items-center">
+              <div className="min-w-0">
+                <h2 className="font-semibold">{customer.fullName}</h2>
+                {customer.companyName && customer.companyName !== customer.fullName && <p className="text-sm text-white/80">{customer.companyName}</p>}
+                <p className="text-sm text-white/75">{customer.email || 'E-post saknas'}</p>
+                {customer.userStatus === 'inactive' && <span className="text-sm text-amber-200">Inaktivt konto</span>}
               </div>
-
-              <div className="text-right text-xs text-gray-500">
-                <div>Logins: {customer.totalLogins}</div>
-                <div>
-                  Senast inloggad:{' '}
-                  {customer.lastLoginAt
-                    ? formatDate(customer.lastLoginAt)
-                    : '—'}
-                </div>
+              <div className="text-sm">
+                <p>{customer.customerNumber ? 'Kundnummer ' + customer.customerNumber : 'Kundnummer saknas'}</p>
+                <p className="text-white/70">{customer.agreementsCount} avtal · {customer.documentsCount} dokument</p>
               </div>
-            </div>
-
-            <div className="mt-5 grid gap-3 md:grid-cols-3">
-              <Info label="Avtal" value={String(customer.agreementsCount)} />
-              <Info label="Aktiva" value={String(customer.activeAgreementsCount)} />
-              <Info label="Dokument" value={String(customer.documentsCount)} />
-            </div>
-
-            <div className="mt-5 grid gap-3 md:grid-cols-2">
-              <Info label="Senaste avtal" value={customer.latestContractSlug ?? '—'} />
-              <Info label="Status" value={customer.latestAgreementStatus ?? '—'} />
-              <Info
-                label="Signerat"
-                value={customer.latestSignedAt ? formatDate(customer.latestSignedAt) : '—'}
-              />
-              <Info
-                label="Aktiverat"
-                value={customer.latestActivatedAt ? formatDate(customer.latestActivatedAt) : '—'}
-              />
-            </div>
-
-            <div className="mt-5 flex flex-wrap gap-2 text-xs">
-              <Tag label={`Villkor: ${customer.latestAcceptedTermsAt ? formatDate(customer.latestAcceptedTermsAt) : '—'}`} />
-              <Tag label={`Integritet: ${customer.latestAcceptedPrivacyAt ? formatDate(customer.latestAcceptedPrivacyAt) : '—'}`} />
-              <Tag label={`Cookies: ${customer.latestAcceptedCookiesAt ? formatDate(customer.latestAcceptedCookiesAt) : '—'}`} />
-            </div>
-          </Link>
-        ))}
-
-        {overview.cards.length === 0 && (
-          <div className="rounded-3xl border border-dashed border-gray-800 bg-gray-950 p-8 text-sm text-gray-500 xl:col-span-2">
-            Inga kunder hittades för din sökning.
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function Kpi({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className="mt-2 text-2xl font-bold text-white">{value}</div>
-    </div>
-  )
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-2xl border border-white/10 bg-black/20 p-3">
-      <div className="text-[11px] uppercase tracking-wide text-gray-500">{label}</div>
-      <div className="mt-1 text-sm text-white">{value}</div>
-    </div>
-  )
-}
-
-function Tag({ label }: { label: string }) {
-  return <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-gray-300">{label}</span>
-}
-
-function formatDate(value: string) {
-  return new Date(value).toLocaleString('sv-SE', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
+              <span className="text-sm font-semibold text-cyan-200">Öppna kundkort <span aria-hidden>→</span></span>
+            </Link>
+          </li>)}
+      </ul>
+      {overview.pages > 1 && <nav aria-label="Sidor" className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 p-4">
+        {overview.page > 1 && <Link prefetch={false} className={button} href={customerUrl(q,filter,overview.page - 1)}>Föregående</Link>}
+        <span className="text-sm">Sida {overview.page} av {overview.pages}</span>
+        {overview.page < overview.pages && <Link prefetch={false} className={button} href={customerUrl(q,filter,overview.page + 1)}>Nästa</Link>}
+      </nav>}
+    </section>
+    {manage && <CustomerAccountForm />}
+  </div>
 }

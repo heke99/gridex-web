@@ -1,6 +1,7 @@
+import { pricingRead, contractsRead, canPublishPricing } from '@/app/admin/pricing/access'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { canAccessByRule, requireAdminPageAccess } from '@/lib/admin/guards'
 import { computeCustomerSpec, type PriceArea } from '@/lib/gridex/previewEngine'
 import { stockholmCalendarDate } from '@/lib/website/businessDate'
 import { unpublishPricingForContract } from '../actions'
@@ -31,6 +32,7 @@ type Version = {
   valid_from: string
   is_published: boolean | null
   status?: string | null
+  published_at?: string | null
 }
 
 type AreaPricing = {
@@ -105,34 +107,13 @@ export default async function AdminPricingContractPage({
   const { slug } = await params
   const sp = searchParams ? await searchParams : undefined
 
-  const ctx = await requireAdminPageAccess({
-    anyOf: [
-      'pricing.read',
-      'pricing.write',
-      'pricing.publish',
-      'pricing.publish_prod',
-      'admin.access',
-    ],
-  })
+  const ctx = await requireAdminPageAccess(pricingRead)
 
   const supabase = ctx.supabase
   const nowIso = new Date().toISOString()
 
-  const isAdmin =
-    ctx.isAdmin ||
-    ctx.roles.includes('admin') ||
-    ctx.permissions.includes('admin.access')
-
-  const canWrite =
-    isAdmin ||
-    ctx.permissions.includes('pricing.write') ||
-    ctx.permissions.includes('pricing.publish') ||
-    ctx.permissions.includes('pricing.publish_prod')
-
-  const canPublish =
-    isAdmin ||
-    ctx.permissions.includes('pricing.publish') ||
-    ctx.permissions.includes('pricing.publish_prod')
+  const canWrite = ctx.permissions.includes('pricing.write')
+  const canPublish = canPublishPricing(ctx)
 
   const { data: contract, error: contractError } = await supabase
     .from('contract_products')
@@ -154,7 +135,7 @@ export default async function AdminPricingContractPage({
 
   const { data: versionsRaw, error: versionsError } = await supabase
     .from('contract_pricing_versions')
-    .select('id,contract_id,version_number,valid_from,is_published,status')
+    .select('id,contract_id,version_number,valid_from,is_published,status,published_at')
     .eq('contract_id', typedContract.id)
     .order('version_number', { ascending: false })
     .returns<Version[]>()
@@ -175,14 +156,16 @@ export default async function AdminPricingContractPage({
 
   const activePublished = live ?? scheduled ?? null
 
-  const previewVersionId =
-    sp?.previewVersionId ?? activePublished?.id ?? versions[0]?.id ?? ''
+  const requestedVersionId = sp?.previewVersionId ?? activePublished?.id ?? versions[0]?.id
 
   const previewKwh = parsePreviewKwh(sp?.kwh)
   const previewArea = parsePreviewArea(sp?.area)
 
   const selectedVersion =
-    versions.find((version) => version.id === previewVersionId) ?? null
+    versions.find((version) => version.id === requestedVersionId) ?? null
+  const previewVersionId = selectedVersion?.id ?? ''
+  const editableDraft = canWrite && selectedVersion?.status === 'draft' &&
+    !selectedVersion.is_published && !selectedVersion.published_at
 
   const previewSpec = previewVersionId
     ? await computeCustomerSpec({
@@ -294,12 +277,12 @@ export default async function AdminPricingContractPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
+          {canAccessByRule(ctx, contractsRead) && <Link
             href="/admin/contracts"
             className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-gray-200 hover:border-cyan-500/40"
           >
             Till avtal
-          </Link>
+          </Link>}
           <Link
             href="/admin/pricing"
             className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-gray-200 hover:border-cyan-500/40"
@@ -663,6 +646,10 @@ export default async function AdminPricingContractPage({
             />
             <input type="hidden" name="slug" value={slug} />
 
+            <div>
+              {!canWrite ? 'Du har läsbehörighet för den här prisversionen.' :
+                !editableDraft ? 'Kopiera den publicerade versionen till ett nytt utkast för att ändra priserna.' : null}
+            </div>
             <div className="grid gap-4 md:grid-cols-4">
               {AREAS.map((area) => (
                 <div
@@ -682,7 +669,7 @@ export default async function AdminPricingContractPage({
                         name={`${area}_markup_ore`}
                         defaultValue={defaultVal(area, 'markup_ore')}
                         className="h-10 w-full rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-                        disabled={!canWrite}
+                        disabled={!editableDraft}
                       />
                     </div>
                   ) : (
@@ -694,7 +681,7 @@ export default async function AdminPricingContractPage({
                         name={`${area}_price_per_kwh_ore`}
                         defaultValue={defaultVal(area, 'price_per_kwh_ore')}
                         className="h-10 w-full rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-                        disabled={!canWrite}
+                        disabled={!editableDraft}
                       />
                     </div>
                   )}
@@ -707,7 +694,7 @@ export default async function AdminPricingContractPage({
                       name={`${area}_variable_fee_ore`}
                       defaultValue={defaultVal(area, 'variable_fee_ore')}
                       className="h-10 w-full rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-                      disabled={!canWrite}
+                      disabled={!editableDraft}
                     />
                   </div>
 
@@ -719,7 +706,7 @@ export default async function AdminPricingContractPage({
                       name={`${area}_elcert_ore`}
                       defaultValue={defaultVal(area, 'elcert_ore')}
                       className="h-10 w-full rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-                      disabled={!canWrite}
+                      disabled={!editableDraft}
                     />
                   </div>
 
@@ -731,7 +718,7 @@ export default async function AdminPricingContractPage({
                       name={`${area}_monthly_fee_sek`}
                       defaultValue={defaultVal(area, 'monthly_fee_sek')}
                       className="h-10 w-full rounded-xl border border-gray-800 bg-black/40 px-3 text-sm"
-                      disabled={!canWrite}
+                      disabled={!editableDraft}
                     />
                   </div>
                 </div>
@@ -739,7 +726,7 @@ export default async function AdminPricingContractPage({
             </div>
 
             <button
-              disabled={!canWrite}
+              disabled={!editableDraft}
               className="h-11 w-full rounded-xl bg-white font-semibold text-black hover:bg-white/90 disabled:opacity-60"
             >
               Spara priser

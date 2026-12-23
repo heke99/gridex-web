@@ -3,7 +3,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { supabaseService } from '@/lib/supabase/service'
-import { requireAdminActionAccess } from '@/lib/admin/guards'
+import { productionPricing, requirePricingPublisher } from './access'
 
 type PricingVersionRow = {
   id: string
@@ -14,51 +14,13 @@ type PricingVersionRow = {
   status?: string | null
 }
 
-function hasAnyPermission(
-  permissions: string[],
-  required: string[]
-): boolean {
-  return required.some((permission) => permissions.includes(permission))
-}
-
 export async function publishPricingVersion(
   contractId: string,
   versionId: string
 ) {
-  const ctx = await requireAdminActionAccess({
-    anyOf: ['pricing.publish', 'pricing.publish_prod', 'admin.access'],
-  })
-
+  const ctx = await requirePricingPublisher()
   const supabase = ctx.supabase
-
-  const isProd =
-    process.env.VERCEL_ENV === 'production' ||
-    process.env.NODE_ENV === 'production'
-
-  const isAdmin =
-    ctx.roles.includes('admin') ||
-    ctx.permissions.includes('admin.access')
-
-  const hasPublish = hasAnyPermission(ctx.permissions, [
-    'pricing.publish',
-    'pricing.publish_prod',
-    'admin.access',
-  ])
-
-  const hasPublishProd = hasAnyPermission(ctx.permissions, [
-    'pricing.publish_prod',
-    'admin.access',
-  ])
-
-  if (isProd && !isAdmin && !hasPublishProd) {
-    throw new Error(
-      'Publish not allowed in prod (missing pricing.publish_prod)'
-    )
-  }
-
-  if (!isAdmin && !hasPublish) {
-    throw new Error('Publish not allowed (missing pricing.publish)')
-  }
+  const isProd = productionPricing()
 
   const { data: version, error: versionError } = await supabase
     .from('contract_pricing_versions')
@@ -81,7 +43,6 @@ export async function publishPricingVersion(
 
   revalidatePath('/admin')
   revalidatePath('/admin/pricing')
-  revalidatePath(`/admin/pricing`)
   revalidatePath('/')
 
   revalidatePath('/avtal')
@@ -98,25 +59,7 @@ export async function publishPricingVersion(
 }
 
 export async function unpublishPricingForContract(contractId: string) {
-  const ctx = await requireAdminActionAccess({
-    anyOf: ['pricing.publish', 'pricing.publish_prod', 'admin.access'],
-  })
-
-  const isAdmin =
-    ctx.roles.includes('admin') ||
-    ctx.permissions.includes('admin.access')
-
-  const hasPublish = hasAnyPermission(ctx.permissions, [
-    'pricing.publish',
-    'pricing.publish_prod',
-    'admin.access',
-  ])
-
-  if (!isAdmin && !hasPublish) {
-    throw new Error('Unpublish not allowed')
-  }
-
-  if ((process.env.VERCEL_ENV === 'production' || process.env.NODE_ENV === 'production') && !isAdmin && !ctx.permissions.includes('pricing.publish_prod')) throw new Error('Unpublish not allowed in prod (missing pricing.publish_prod)')
+  const ctx = await requirePricingPublisher()
 
   const { error } = await supabaseService.rpc('gridex_publish_pricing_v1', {
     p_contract_id: contractId, p_version_id: null, p_actor: ctx.userId, p_reason: 'manual unpublish',
@@ -125,7 +68,6 @@ export async function unpublishPricingForContract(contractId: string) {
 
   revalidatePath('/admin')
   revalidatePath('/admin/pricing')
-  revalidatePath(`/admin/pricing`)
   revalidatePath('/')
 
   revalidatePath('/avtal')

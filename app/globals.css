@@ -89,3 +89,8 @@ textarea {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The staff workspace provides its own navigation and link to the public site. */
+body:has([data-gridex-admin]) > footer {
+  display: none;
+}

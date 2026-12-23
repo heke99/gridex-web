@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { randomUUID } from 'node:crypto'
-import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { requireOperationsPage } from '@/lib/admin/operationsPage'
 import {
   assignSupportTicketAction,
   updateSupportTicketStatusAction,
@@ -131,9 +131,7 @@ export default async function AdminSupportTicketsPage({
 }: {
   searchParams?: Promise<SearchParams>
 }) {
-  const ctx = await requireAdminPageAccess({
-    anyOf: ['admin.access', 'support_tickets.manage'],
-  })
+  const ctx = await requireOperationsPage('support')
 
   const params = (await searchParams) ?? {}
   const selectedStatus = typeof params.status === 'string' ? params.status : ''
@@ -167,13 +165,14 @@ export default async function AdminSupportTicketsPage({
     query = query.is('assigned_user_id', null)
   }
 
-  const { data: tickets } = await query.returns<AdminSupportTicket[]>()
+  const { data: tickets, error: ticketError } = await query.returns<AdminSupportTicket[]>()
 
+  if (ticketError) return <p role="alert">Supportärendena kunde inte hämtas. Försök igen.</p>
   const topTickets = tickets ?? []
 
   const messagesByTicket = await Promise.all(
     topTickets.map(async (ticket) => {
-      const { data: messages } = await supabase
+      const { data: messages, error: messageError } = await supabase
         .from('customer_support_messages')
         .select('id,ticket_id,sender_type,body,created_at,is_internal_note')
         .eq('ticket_id', ticket.id)
@@ -182,7 +181,7 @@ export default async function AdminSupportTicketsPage({
 
       return {
         ticketId: ticket.id,
-        messages: messages ?? [],
+        messages: messageError ? null : messages ?? [],
       }
     })
   )
@@ -206,7 +205,7 @@ export default async function AdminSupportTicketsPage({
   ).length
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
       <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
         <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
           <div className="min-w-0">
@@ -228,7 +227,7 @@ export default async function AdminSupportTicketsPage({
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
           <div className="text-xs text-white/60">Visade öppna / väntande</div>
           <div className="mt-2 text-2xl font-semibold">{openCount}</div>
@@ -244,7 +243,7 @@ export default async function AdminSupportTicketsPage({
       </div>
 
       <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
-        <form className="grid gap-3 md:grid-cols-4">
+        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div>
             <label className="mb-2 block text-xs text-white/60">Status</label>
             <select
@@ -276,7 +275,7 @@ export default async function AdminSupportTicketsPage({
           </div>
 
           <div>
-            <label className="mb-2 block text-xs text-white/60">Scope</label>
+            <label className="mb-2 block text-xs text-white/60">Tilldelning</label>
             <select
               name="scope"
               defaultValue={selectedScope}
@@ -304,7 +303,8 @@ export default async function AdminSupportTicketsPage({
 
       <div className="space-y-4">
         {topTickets.map((ticket) => {
-          const messages = messagesMap.get(ticket.id) ?? []
+          const thread = messagesMap.get(ticket.id)
+          const messages = thread ?? []
           const isMine = ticket.assigned_user_id === ctx.userId
           const isUnassigned = !ticket.assigned_user_id
 
@@ -350,9 +350,9 @@ export default async function AdminSupportTicketsPage({
                   <div className="mt-2 flex flex-wrap gap-2 text-xs text-white/55">
                     <span>{ticket.category}</span>
                     <span>•</span>
-                    <span>Kund: {ticket.user_id}</span>
+                    <span>Kund: {ticket.user_id || 'Ej inloggad'}</span>
                     <span>•</span>
-                    <span>{messages.length} meddelanden</span>
+                    {thread && <span>{messages.length} meddelanden</span>}
                   </div>
                 </div>
 
@@ -418,7 +418,7 @@ export default async function AdminSupportTicketsPage({
               </div>
 
               <div className="mt-5 space-y-3">
-                {messages.length > 0 ? (
+                {!thread ? <p role="alert">Meddelandena kunde inte hämtas.</p> : messages.length > 0 ? (
                   messages.map((message) => (
                     <div
                       key={message.id}

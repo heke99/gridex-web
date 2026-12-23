@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
 import { visibleServiceAreas } from '@/lib/admin/serviceAreas'
-import { activeSuperAdmin } from '@/lib/admin/paymentEvents'
+import { adminNavigation } from '@/lib/admin/nav.schema'
+import { canManageStaff, loadCustomerAccountIds } from '@/lib/admin/accountAccess'
 import { supabaseService } from '@/lib/supabase/service'
 
 export const dynamic = 'force-dynamic'
@@ -44,74 +45,19 @@ async function safeExactCount(builder: CountAwaitable): Promise<number | null> {
   }
 }
 
-function hasAnyPermission(permissions: string[], required: string[]): boolean {
-  return required.some((permission) => permissions.includes(permission))
-}
-
-function KpiCard({
-  label,
-  value,
-  hint,
-  trend,
-}: {
-  label: string
-  value: string
-  hint?: string
-  trend?: { label: string; tone?: 'good' | 'warn' | 'bad' }
-}) {
-  const tone = trend?.tone ?? 'good'
-  const toneCls =
-    tone === 'good'
-      ? 'text-emerald-300'
-      : tone === 'warn'
-      ? 'text-amber-300'
-      : 'text-rose-300'
-
-  return (
-    <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
-      <div className="text-xs text-white/60">{label}</div>
-      <div className="mt-2 text-2xl font-semibold tracking-tight">{value}</div>
-
-      {(hint || trend) && (
-        <div className="mt-2 flex items-center justify-between gap-3">
-          {hint ? (
-            <div className="text-[11px] text-white/50">{hint}</div>
-          ) : (
-            <div />
-          )}
-
-          {trend && (
-            <div className={['text-[11px]', toneCls].join(' ')}>
-              {trend.label}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function QuickAction({
-  href,
-  title,
-  subtitle,
-}: {
-  href: string
-  title: string
-  subtitle: string
+function Metric({ href, label, value, note, attention }: {
+  href: string; label: string; value: string; note: string; attention?: boolean
 }) {
   return (
-    <Link
-      href={href}
-      className="group rounded-3xl border border-white/10 bg-white/5 p-5 transition hover:bg-white/10"
-    >
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <div className="font-semibold text-white/90">{title}</div>
-          <div className="mt-1 text-[11px] text-white/55">{subtitle}</div>
-        </div>
-        <div className="text-white/25 group-hover:text-white/40">→</div>
-      </div>
+    <Link href={href} prefetch={false}
+      className="group min-w-0 rounded-2xl border border-white/10 bg-white/[.035] p-4 transition hover:border-cyan-300/50 sm:p-5">
+      <span className="flex items-center justify-between gap-2 text-sm text-white/80">
+        {label}<span aria-hidden className="text-white/50 group-hover:text-cyan-200">→</span>
+      </span>
+      <span className={'mt-2 block text-3xl font-semibold tabular-nums tracking-tight ' + (attention ? 'text-amber-200' : '')}>
+        {value}
+      </span>
+      <span className="mt-1 block text-xs text-white/60">{value === '—' ? 'Uppgift saknas' : note}</span>
     </Link>
   )
 }
@@ -125,36 +71,22 @@ export default async function AdminDashboard() {
   const permissions = ctx.permissions
 
   const areas = visibleServiceAreas(permissions,ctx.roles)
-  const canAccessCommercial = permissions.includes('admin.access')
-  const canManageSupport = hasAnyPermission(permissions, [
-    'admin.access',
-    'support_tickets.manage',
-  ])
-  const canAccessPortfolio = hasAnyPermission(permissions, [
-    'portfolio.read',
-    'portfolio.write',
-    'pricing.write',
-    'admin.access',
-  ])
-  const canAccessSpot = hasAnyPermission(permissions, [
-    'spot.read',
-    'spot.write',
-    'spot.publish',
-    'pricing.write',
-    'admin.access',
-  ])
+  const menu = adminNavigation(permissions, ctx.roles)
+  const links = [...menu.tabs, ...menu.groups.flatMap(group => group.items)]
+  const show = (href: string) => links.some(link => link.href === href)
+  const customers = show('/admin/customers')
+  const pricing = show('/admin/pricing')
+  const contracts = show('/admin/contracts')
+  const spot = show('/admin/spot-settings')
+  const portfolio = show('/admin/portfolio-pricing')
+  const canManageSupport = show('/admin/support-tickets')
+  // Match the customer directory, including accounts created with a default
+  // customer role before their staff role was applied.
+  const customersCountP = customers
+    ? loadCustomerAccountIds(supabaseService, undefined, true).then(ids => ids.size).catch(() => null)
+    : Promise.resolve(null)
 
-  const customersCountP = canAccessCommercial
-    ? activeSuperAdmin(ctx).then(verified => safeExactCount(
-        (verified ? supabaseService : supabase)
-          .from('user_roles')
-          .select('user_id', { count: 'exact', head: true })
-          .eq('role', 'customer')
-          .or('is_active.is.null,is_active.eq.true')
-      )).catch(() => null)
-    : Promise.resolve<number | null>(null)
-
-  const contractsTotalP = canAccessCommercial
+  const contractsTotalP = contracts
     ? safeExactCount(
         supabase.from('contract_products').select('id', {
           count: 'exact',
@@ -163,7 +95,7 @@ export default async function AdminDashboard() {
       )
     : Promise.resolve<number | null>(null)
 
-  const contractsActiveP = canAccessCommercial
+  const contractsActiveP = contracts
     ? safeExactCount(
         supabase
           .from('contract_products')
@@ -172,7 +104,7 @@ export default async function AdminDashboard() {
       )
     : Promise.resolve<number | null>(null)
 
-  const publishedAnyP = canAccessCommercial
+  const publishedAnyP = pricing
     ? (async (): Promise<PricingVersionRow | null> => {
         const { data, error } = await supabase
           .from('contract_pricing_versions')
@@ -187,7 +119,7 @@ export default async function AdminDashboard() {
       })()
     : Promise.resolve<PricingVersionRow | null>(null)
 
-  const auditLatestP = canAccessCommercial
+  const auditLatestP = show('/admin/audit/pricing')
     ? (async (): Promise<PricingAuditRow | null> => {
         const { data, error } = await supabase
           .from('pricing_version_audit')
@@ -201,7 +133,7 @@ export default async function AdminDashboard() {
       })()
     : Promise.resolve<PricingAuditRow | null>(null)
 
-  const spotCoverageP = canAccessCommercial
+  const spotCoverageP = spot
     ? (async () => {
         const { data: activeSpot, error } = await supabase
           .from('contract_products')
@@ -224,7 +156,7 @@ export default async function AdminDashboard() {
       })()
     : Promise.resolve<{ expected: number; actual: number } | null>(null)
 
-  const portfolioCoverageP = canAccessCommercial
+  const portfolioCoverageP = portfolio
     ? (async () => {
         const { data: activePortfolio, error } = await supabase
           .from('contract_products')
@@ -299,188 +231,91 @@ export default async function AdminDashboard() {
     supportUnassignedP,
   ])
 
-  const publishStatus = publishedAny
-    ? `Prisversion giltig från ${new Date(publishedAny.valid_from).toLocaleDateString('sv-SE', {timeZone:'Europe/Stockholm'})}`
-    : 'Ingen prispublicering bekräftad'
 
-  const publishTrend = publishedAny
-    ? { label: 'OK', tone: 'good' as const }
-    : { label: 'Ej bekräftad', tone: 'warn' as const }
-
+  const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-medium hover:bg-white/10'
+  const coverage = (data: typeof spotCoverage) => data ? fmtInt(data.actual) + ' / ' + fmtInt(data.expected) : '—'
   return (
-    <div className="space-y-8">
-      <section className="rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-widest text-cyan-300">Gridex Admin</p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight">Översikt</h1>
-          </div>
-          {canAccessCommercial && (
-            <Link href="/admin/customers" prefetch={false}
-              className="inline-flex min-h-11 items-center rounded-xl bg-cyan-300 px-4 font-medium text-black hover:bg-cyan-200">
-              Sök kund
+    <div className="space-y-7">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">Översikt</h1>
+        {show('/admin/users') && canManageStaff(ctx) && (
+          <Link className={action} href="/admin/users#skapa-personal" prefetch={false}>
+            <span aria-hidden className="text-xl text-cyan-200">+</span> Skapa personalkonto
+          </Link>
+        )}
+      </div>
+      {customers && (
+        <form action="/admin/customers" role="search" aria-label="Sök kund"
+          className="flex items-center gap-2 rounded-2xl border border-white/15 bg-[#111419] p-2 pl-4 focus-within:border-cyan-200">
+          <svg aria-hidden className="size-5 shrink-0 text-white/60" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" />
+          </svg>
+          <input type="search" aria-label="Namn, e-post eller kundnummer" name="q" maxLength={100}
+            placeholder="Namn eller e-post" className="min-h-11 min-w-0 flex-1 bg-transparent px-1 text-base placeholder:text-white/55" />
+          <button type="submit" className="min-h-11 rounded-xl bg-cyan-300 px-4 text-sm font-semibold text-black hover:bg-cyan-200 sm:px-6">
+            Sök kund
+          </button>
+        </form>
+      )}
+
+      {(customers || canManageSupport) && <section aria-label="Kunder och ärenden" className="grid gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
+        {customers && <Metric href="/admin/customers" label="Aktiva kundkonton"
+          value={fmtInt(customersCount)} note="Visa alla kunder" />}
+        {canManageSupport && <>
+          <Metric href="/admin/support-tickets" label="Öppna ärenden" value={fmtInt(supportOpen)} note="Inklusive väntande" />
+          <Metric href="/admin/support-tickets?scope=unassigned" label="Utan handläggare"
+            value={fmtInt(supportUnassigned)} note="Öppna ärenden" attention={!!supportUnassigned} />
+          <Metric href="/admin/support-tickets?status=resolved" label="Lösta ärenden" value={fmtInt(supportResolved)} note="Visa avslutade ärenden" />
+        </>}
+      </section>}
+
+      {!customers && !canManageSupport && !pricing && !areas.length && (
+        <p className="text-sm text-white/70">Öppna Mer för att se de verktyg som ingår i din roll.</p>
+      )}
+
+      {areas.length > 0 && <section>
+        <h2 className="mb-3 text-lg font-semibold">Tjänster</h2>
+        <nav aria-label="Tjänster" className="grid gap-3 md:grid-cols-2">
+          {areas.map(area => (
+            <Link key={area.href} href={area.href} prefetch={false}
+              className="group flex min-w-0 items-center gap-4 rounded-2xl border border-white/10 bg-white/[.035] p-4 transition hover:border-cyan-300/50 sm:p-5">
+              <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
+                className="size-11 shrink-0 rounded-xl bg-cyan-300/10 p-2.5 text-cyan-200">
+                <path d={area.icon} />
+              </svg>
+              <span className="min-w-0">
+                <span className="block font-semibold">{area.label}</span>
+                <span className="block text-sm text-white/65">{area.subtitle}</span>
+              </span>
+              <span aria-hidden className="ml-auto text-white/55 group-hover:text-cyan-300">→</span>
             </Link>
-          )}
-        </div>
-        {areas.length > 0 && (
-          <nav aria-label="Tjänster" className="mt-6 grid gap-3 lg:grid-cols-2">
-            {areas.map(area => (
-              <Link key={area.href} href={area.href} prefetch={false}
-                className="group flex min-w-0 items-center gap-3 rounded-2xl border border-white/15 bg-black/40 p-4 hover:border-cyan-300/70 focus-visible:outline-cyan-300">
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
-                  className="size-10 shrink-0 rounded-xl bg-cyan-300/10 p-2 text-cyan-300">
-                  <path d={area.icon} />
-                </svg>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className="block font-semibold">{area.label}</span>
-                  <span className="block text-sm text-white/70">{area.subtitle}</span>
-                </span>
-                <span aria-hidden="true" className="ml-auto text-white/55 group-hover:text-cyan-300">→</span>
-              </Link>
-            ))}
-          </nav>
-        )}
-        {canAccessCommercial && (
-          <p className="mt-5 text-sm text-white/70">
-            {publishStatus}
-            {latestAudit && <> · Senaste prisändring {new Date(latestAudit.performed_at).toLocaleString('sv-SE', {timeZone:'Europe/Stockholm'})}</>}
-          </p>
-        )}
-      </section>
+          ))}
+        </nav>
+      </section>}
 
-      <div className="grid gap-4 min-[390px]:grid-cols-2 xl:grid-cols-4">
-        {canAccessCommercial ? (
-          <>
-            <KpiCard label="Kunder" value={fmtInt(customersCount)} hint="Aktiva kundroller" />
-            <KpiCard
-              label="Avtalsprodukter"
-              value={`${fmtInt(contractsActive)} / ${fmtInt(contractsTotal)}`}
-              hint="Aktiva / totalt"
-            />
-            <KpiCard
-              label="Publicerade priser"
-              value={publishedAny ? 'Ja' : '—'}
-              trend={publishTrend}
-            />
-            <KpiCard
-              label="Elområden för spotpris"
-              value={
-                spotCoverage
-                  ? `${fmtInt(spotCoverage.actual)}/${fmtInt(spotCoverage.expected)}`
-                  : '—'
-              }
-              hint="Inställda elområden av förväntat antal"
-            />
-            <KpiCard
-              label="Elområden för portfölj och fastpris"
-              value={
-                portfolioCoverage
-                  ? `${fmtInt(portfolioCoverage.actual)}/${fmtInt(
-                      portfolioCoverage.expected
-                    )}`
-                  : '—'
-              }
-              hint="Elområden med pris av förväntat antal"
-            />
-          </>
-        ) : null}
-
-        {canManageSupport ? (
-          <>
-            <KpiCard
-              label="Support • öppna"
-              value={fmtInt(supportOpen)}
-              hint="Öppna + väntar"
-              trend={
-                supportOpen === null ? undefined : supportOpen > 0
-                  ? { label: 'Behöver bevakning', tone: 'warn' }
-                  : { label: 'Under kontroll', tone: 'good' }
-              }
-            />
-            <KpiCard
-              label="Support • olösta utan handläggare"
-              value={fmtInt(supportUnassigned)}
-              hint="Ej tilldelade ärenden"
-              trend={
-                supportUnassigned === null ? undefined : supportUnassigned > 0
-                  ? { label: 'Kräver tilldelning', tone: 'bad' }
-                  : { label: 'Tilldelade', tone: 'good' }
-              }
-            />
-            <KpiCard
-              label="Support • lösta"
-              value={fmtInt(supportResolved)}
-              hint="Avslutade ärenden"
-            />
-          </>
-        ) : null}
-      </div>
-
-      <div className="rounded-3xl border border-white/10 bg-white/5 p-6">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">Snabbåtgärder</h2>
-            <p className="mt-1 text-sm text-white/55">
-              Endast moduler som användaren har åtkomst till visas här.
-            </p>
+      {(contracts || pricing || spot || portfolio) && <details open={!areas.length} className="rounded-2xl border border-white/10 bg-white/[.025]">
+        <summary className="cursor-pointer rounded-2xl px-5 py-4 font-medium hover:bg-white/5">
+          Elprodukter och priser
+          <span className="mt-1 block pl-5 text-sm font-normal text-white/65 sm:ml-4 sm:inline sm:pl-0">
+            {!pricing ? '' : publishedAny ? 'Publicerad prisversion från ' + new Date(publishedAny.valid_from).toLocaleDateString('sv-SE', { timeZone:'Europe/Stockholm' })
+              : 'Ingen prispublicering bekräftad'}
+          </span>
+        </summary>
+        <div className="space-y-4 p-4 pt-1">
+          <div className="grid gap-3 sm:grid-cols-3">
+            {contracts && <Metric href="/admin/contracts" label="Elprodukter" value={fmtInt(contractsActive) + ' / ' + fmtInt(contractsTotal)} note="Aktiva av totalt antal" />}
+            {spot && <Metric href="/admin/spot-settings" label="Spotpris" value={coverage(spotCoverage)} note="Inställda elområden av förväntat antal" />}
+            {portfolio && <Metric href="/admin/portfolio-pricing" label="Portfölj och fastpris" value={coverage(portfolioCoverage)} note="Prissatta elområden av förväntat antal" />}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {pricing && <><Link href="/admin/pricing" className={action}>Prisversioner</Link>
+            <Link href="/admin/calculator" className={action}>Kalkylator</Link>
+            <Link href="/admin/customer-spec" className={action}>Kundspecifikation</Link></>}
+            {latestAudit && <span className="text-sm text-white/65">Senaste prisändring {new Date(latestAudit.performed_at).toLocaleString('sv-SE', { timeZone:'Europe/Stockholm' })}</span>}
           </div>
         </div>
-
-        <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {canAccessCommercial ? (
-            <>
-              <QuickAction
-                href="/admin/contracts"
-                title="Hantera avtalsprodukter"
-                subtitle="Skapa, sortera och publicera elavtal"
-              />
-              <QuickAction
-                href="/admin/pricing"
-                title="Skapa prisversion"
-                subtitle="Kopiera, ändra och publicera priser"
-              />
-              <QuickAction
-                href="/admin/calculator"
-                title="Förhandsgranska kalkyl"
-                subtitle="Kontrollera kundens prisberäkning"
-              />
-            </>
-          ) : null}
-
-          {canAccessSpot ? (
-            <QuickAction
-              href="/admin/spot-settings"
-              title="Spotinställningar"
-              subtitle="Ställ in spotpris per elområde"
-            />
-          ) : null}
-
-          {canAccessPortfolio ? (
-            <QuickAction
-              href="/admin/portfolio-pricing"
-              title="Portfölj & fastpris"
-              subtitle="Visa priser för SE1–SE4"
-            />
-          ) : null}
-
-          {canAccessCommercial ? (
-            <QuickAction
-              href="/admin/customer-spec"
-              title="Kundspecifikation"
-              subtitle="Granska kundens prisrad"
-            />
-          ) : null}
-
-          {canManageSupport ? (
-            <QuickAction
-              href="/admin/support-tickets"
-              title="Supportärenden"
-              subtitle="Tilldela, följ upp och besvara ärenden"
-            />
-          ) : null}
-        </div>
-      </div>
+      </details>}
     </div>
   )
 }

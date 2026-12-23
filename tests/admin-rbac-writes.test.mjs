@@ -6,6 +6,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const nativeRequire = createRequire(import.meta.url)
@@ -28,7 +29,7 @@ function fixture({ granted = ['admin.access', 'rbac.write'], actorRole = 'super_
       roles: Object.entries(roles).map(([name, id]) => ({ id, name, description: null })),
       permissions: Object.entries(permissions).map(([name, id]) => ({ id, name, description: null })),
       role_permissions: [{ role_id: roles.super_admin, permission_id: permissions['rbac.write'] }],
-      user_permissions: [],
+      user_permissions: [], admin_users: [],
       user_roles: [
         { id: 'a', user_id: actorId, role: actorRole, company_id: null, status: 'active', is_active: true },
         { id: 'b', user_id: targetId, role: 'staff', company_id: null, status: 'active', is_active: true },
@@ -47,7 +48,8 @@ function fixture({ granted = ['admin.access', 'rbac.write'], actorRole = 'super_
     }
     select() { return this }
     order() { return this }
-    range() { return this }
+    range(a,b) { this.start=a; this.end=b+1; return this }
+    neq(key, value) { this.filters.push(row => row[key] !== value); return this }
     returns() { return this }
     eq(key, value) { this.filters.push(row => row[key] === value); return this }
     is(key, value) { this.filters.push(row => (row[key] ?? null) === value); return this }
@@ -77,7 +79,7 @@ function fixture({ granted = ['admin.access', 'rbac.write'], actorRole = 'super_
       const rows = table.filter(row => this.filters.every(matches => matches(row)))
       if (this.patch) for (const row of rows) Object.assign(row, this.patch)
       if (this.deleting) state.tables[this.table] = table.filter(row => !rows.includes(row))
-      return { data: structuredClone(this.one ? rows[0] ?? null : rows), error: null, count: rows.length }
+      return { data: structuredClone(this.one ? rows[0] ?? null : rows.slice(this.start,this.end)), error: null, count: rows.length }
     }
   }
   const client = privileged => ({
@@ -106,9 +108,9 @@ function fixture({ granted = ['admin.access', 'rbac.write'], actorRole = 'super_
     vm.runInNewContext(source, {
       module: loadedModule, exports: loadedModule.exports, FormData, URLSearchParams, Error, Date, console,
       require(specifier) {
-        if (specifier === 'react/jsx-runtime') return nativeRequire(specifier)
+        if (specifier === 'react/jsx-runtime' || specifier === 'react') return nativeRequire(specifier)
         if (specifier === 'next/cache') return { revalidatePath() {} }
-        if (specifier === 'next/link') return { default: 'a' }
+        if (specifier === 'next/link') return 'a'
         if (specifier === 'next/navigation') return { redirect(path) { throw new Error(`REDIRECT ${path}`) } }
         if (specifier === '@/lib/supabase/server') return { createSupabaseServerClient: async () => client(false) }
         if (specifier === '@/lib/supabase/service') return { supabaseService: client(true) }
@@ -124,7 +126,7 @@ function fixture({ granted = ['admin.access', 'rbac.write'], actorRole = 'super_
     state,
     catalog: load(resolve(root, 'app/admin/rbac/actions.ts')),
     assignments: load(resolve(root, 'app/admin/rbac/assignments/actions.ts')),
-    page: name => load(resolve(root, `app/admin/rbac/${name}/page.tsx`)).default({}),
+    page: (name,q={}) => load(resolve(root, `app/admin/rbac/${name}/page.tsx`)).default({searchParams:Promise.resolve(q)}),
   }
 }
 
@@ -177,9 +179,15 @@ test('a role can be given, taken back and given again without touching company r
   assert.deepEqual(state.tables.user_roles.find(row => row.id === 'c'), companyRole)
 })
 
-test('deactivating a person switches off every role', async () => {
+test('deactivating staff roles preserves company and customer roles', async () => {
   const { state, assignments } = fixture()
+  const untouched = [
+    {id:'c',user_id:targetId, role:'staff',company_id:'company',is_active:true},
+    {id:'d',user_id:targetId, role:'customer',company_id:null,is_active:true},
+  ]
+  state.tables.user_roles.push(...structuredClone(untouched))
   await assignments.deactivateUser(form({ user_id: targetId }))
+  assert.deepEqual(state.tables.user_roles.slice(-2),untouched)
   assert.deepEqual([roleOf(state, targetId, 'staff').is_active, roleOf(state, targetId, 'staff').status], [false, 'inactive'])
   assert.equal(roleOf(state, actorId, 'super_admin').is_active, true)
 })
@@ -199,9 +207,14 @@ test('console access alone never changes roles or permissions', async () => {
     ]) await assert.rejects(attempt, /Permission denied/)
     assert.deepEqual(state.tables, before)
     await assert.rejects(() => page('assignments'), /REDIRECT \/admin/)
-    for (const name of ['roles', 'permissions']) {
-      const buttons = nodes(await page(name)).filter(node => node.type === 'button')
-      assert.ok(buttons.length > 0 && buttons.every(button => button.props.disabled === true), `${name} is read only`)
+    for (const name of ['', 'roles', 'permissions']) {
+      if (!granted.includes('rbac.read')) {
+        await assert.rejects(() => page(name), /REDIRECT \/admin/)
+      } else {
+        const html=renderToStaticMarkup(await page(name))
+        assert.match(html,/läsbehörighet/)
+        assert.doesNotMatch(html,/<button|<form|rbac\/assignments/)
+      }
     }
   }
 })
@@ -218,18 +231,70 @@ test('nobody can lock themselves or every super admin out', async () => {
 test('the assignment page shows the roles of other people', async () => {
   const { page } = fixture()
   const table = nodes(await page('assignments')).find(node => node.props?.userRoles)
-  assert.deepEqual(table.props.userRoles.map(row => row.user_id).sort(), [actorId, targetId])
+  assert.deepEqual(Array.from(table.props.userRoles,row => row.user_id).sort(), [actorId, targetId])
 })
 
-test('a new person gets the chosen role, and a failed role removes the new account', async () => {
-  const newPerson = () => form({ email: 'new@example.invalid', full_name: 'New', role: 'pricing_manager' })
-  const { state, assignments } = fixture()
-  await assignments.createUserWithRole(newPerson())
-  assert.equal(roleOf(state, newUserId, 'pricing_manager').is_active, true)
-  assert.deepEqual(state.authDeletes, [])
-  const failing = fixture({ roleInsertError: { code: 'XX000', message: 'Synthetic role storage failure' } })
-  await assert.rejects(() => failing.assignments.createUserWithRole(newPerson()), /Synthetic role storage failure/)
-  assert.deepEqual(failing.state.authDeletes, [newUserId])
+test('legacy account creation always redirects to the correct dedicated onboarding form without creating a user',async()=>{
+  const {state,assignments,page}=fixture()
+  const before=structuredClone(state.tables)
+  const html=renderToStaticMarkup(await page('assignments'))
+  assert.match(html,/\/admin\/users#skapa-personal/)
+  assert.match(html,/\/admin\/customers#skapa-kund/)
+  assert.doesNotMatch(html,/name="email"/)
+  for(const [role,path] of [['customer','/admin/customers#skapa-kund'],['pricing_manager','/admin/users#skapa-personal']]) {
+    await assert.rejects(()=>assignments.createUserWithRole(form({email:'new@example.invalid',role})),error=>error.message==='REDIRECT '+path)
+  }
+  assert.deepEqual(state.tables,before)
+  assert.deepEqual(state.authDeletes,[])
+})
+
+test('a failed global role write leaves staff unchanged without successful audit',async()=>{
+  const f=fixture({roleInsertError:{code:'XX000',message:'Synthetic role storage failure'}})
+  const before=structuredClone(f.state.tables)
+  await assert.rejects(()=>f.assignments.setUserRoleActive(form({user_id:targetId,role:'pricing_manager',active:'true'})),/Synthetic role storage failure/)
+  assert.deepEqual(f.state.tables,before)
+})
+
+test('customer-only and company-only people are excluded from staff assignments and writes',async()=>{
+  for (const [role,company] of [['customer',null],['staff','company']]) {
+    const {state,assignments,page}=fixture()
+    state.tables.user_roles.push({id:'c',user_id:newUserId,role,company_id:company,is_active:true})
+    state.tables.user_profiles.push({id:newUserId,email:'excluded@example.invalid'})
+    const before=structuredClone(state.tables)
+    const html=renderToStaticMarkup(await page('assignments'))
+    assert.doesNotMatch(html,/excluded@example.invalid/)
+    await assert.rejects(()=>assignments.setUserRoleActive(form({user_id:newUserId,role:'pricing_manager',active:'true'})))
+    await assert.rejects(()=>assignments.setUserPermissionOverride(form({user_id:newUserId,permission_id:permissions['rbac.write'],enabled:'true'})))
+    await assert.rejects(()=>assignments.deactivateUser(form({user_id:newUserId})))
+    assert.deepEqual(state.tables,before)
+  }
+})
+
+test('staff search and role filters run before pagination, including mixed profiles',async()=>{
+  const {state,page}=fixture()
+  for(let n=0;n<550;n++) {
+    state.tables.user_roles.push({id:'x'+n,user_id:'id'+n,role:'staff',is_active:true,company_id:null})
+    state.tables.user_profiles.push({id:'id'+n,full_name:'A'+n,email:'staff'+n+'@example.invalid'})
+  }
+  state.tables.user_roles.push({id:'c',user_id:targetId,role:'customer',company_id:null,is_active:true})
+  const table=nodes(await page('assignments',{q:'staff549@example',per_page:'25'})).find(node=>node.props?.userRoles)
+  assert.deepEqual(Array.from(table.props.users,u=>u.id),['id549'])
+  const mixed=nodes(await page('assignments',{q:'Synthetic Staff'})).find(node=>node.props?.userRoles)
+  assert.deepEqual(Array.from(mixed.props.userRoles,r=>r.role),['staff'])
+  const filtered=nodes(await page('assignments',{role:'super_admin',page:'2'})).find(node=>node.props?.userRoles)
+  assert.deepEqual(Array.from(filtered.props.users,u=>u.id),[actorId])
+})
+
+test('invalid actions and unregistered roles cannot modify staff, and customer roles cannot be assigned',async()=>{
+  const {state,assignments,catalog}=fixture()
+  state.tables.roles.push({id:'role-customer',name:'customer'})
+  const before=structuredClone(state.tables)
+  for (const role of ['customer','undefined_role']) {
+    await assert.rejects(()=>assignments.setUserRoleActive(form({user_id:targetId,role,active:'true'})))
+  }
+  await assert.rejects(()=>assignments.setUserRoleActive(form({user_id:targetId,role:'pricing_manager',active:'other'})))
+  await assert.rejects(()=>catalog.toggleRolePermission(form({role_id:'role-customer',permission_id:'perm-rbac',enabled:'true'})))
+  assert.deepEqual(state.tables,before)
 })
 
 test('super admins and holders of spot.publish may publish a price month', () => {
@@ -242,4 +307,13 @@ test('super admins and holders of spot.publish may publish a price month', () =>
   assert.equal(canPublishSpotBasis({ roles: ['admin'], permissions: [] }), true)
   assert.equal(canPublishSpotBasis({ roles: ['staff'], permissions: ['spot.publish'] }), true)
   assert.equal(canPublishSpotBasis({ roles: ['pricing_manager'], permissions: ['admin.access', 'spot.write'] }), false)
+})
+
+test('writers see the staff assignment tab and Swedish controls on both catalogs',async()=>{
+  const {page}=fixture()
+  for (const [name,text] of [['','Dina behörigheter'],['roles','Skapa roll'],['permissions','Skapa behörighet']]) {
+    const html=renderToStaticMarkup(await page(name))
+    assert.ok(html.includes(text))
+    assert.match(html,/href="\/admin\/rbac\/assignments"/)
+  }
 })

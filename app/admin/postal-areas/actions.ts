@@ -26,7 +26,7 @@ async function saveRows(supabase: Awaited<ReturnType<typeof requireAdminActionAc
 }
 
 export async function savePostalArea(_previous: PostalAreaSaveResult, form: FormData): Promise<PostalAreaSaveResult> {
-  const { supabase } = await requireAdminActionAccess({ anyOf: ['admin.access'] })
+  const { supabase } = await requireAdminActionAccess({ anyOf: ['pricing.write'] })
   let row: Row
   try {
     row = readRow(form.get('postal_code'), form.get('price_area'))
@@ -37,7 +37,7 @@ export async function savePostalArea(_previous: PostalAreaSaveResult, form: Form
 }
 
 export async function importPostalAreas(_previous: PostalAreaSaveResult, form: FormData): Promise<PostalAreaSaveResult> {
-  const { supabase } = await requireAdminActionAccess({ anyOf: ['admin.access'] })
+  const { supabase } = await requireAdminActionAccess({ anyOf: ['pricing.write'] })
   const input = form.get('bulk')
   if (typeof input !== 'string' || !input.trim()) return { error: 'Klistra in minst en rad.' }
   if (input.length > 200_000) return { error: 'Importera högst 5 000 rader åt gången.' }

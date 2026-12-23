@@ -1,5 +1,6 @@
 'use server'
 
+import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { supabaseService } from '@/lib/supabase/service'
 import { setGlobalRole } from '@/lib/admin/globalRole'
@@ -18,109 +19,45 @@ type PermissionForm = {
   enabled: string
 }
 
-type CreateUserForm = {
-  email: string
-  full_name: string
-  phone: string
-  role: string
-}
-
 function str(value: FormDataEntryValue | null): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
 // The database accepts these changes only from the server, so this check is the
 // whole access decision. admin.access opens the console and is not enough.
-const requireAssignmentsWrite = () => requireAdminActionAccess({ allOf: ['rbac.write'] })
+const requireAssignmentsWrite = () => requireAdminActionAccess({ allOf: ['admin.access','rbac.write'] })
 
-/* ------------------------------------------
-   CREATE USER (ENTERPRISE)
------------------------------------------- */
-
+// Old bookmarked forms must never create an account without the separate onboarding checks.
 export async function createUserWithRole(formData: FormData) {
-  const ctx = await requireAssignmentsWrite()
-
-  const payload: CreateUserForm = {
-    email: str(formData.get('email')),
-    full_name: str(formData.get('full_name')),
-    phone: str(formData.get('phone')),
-    role: str(formData.get('role')),
-  }
-
-  if (!payload.email || !payload.role) {
-    throw new Error('Missing required fields')
-  }
-
-  const { data: created, error: createError } =
-    await supabaseService.auth.admin.createUser({
-      email: payload.email,
-      email_confirm: true,
-      user_metadata: {
-        full_name: payload.full_name,
-      },
-    })
-
-  if (createError || !created.user) {
-    throw new Error(createError?.message ?? 'User creation failed')
-  }
-
-  const userId = created.user.id
-
-  const { error: profileError } = await supabaseService
-    .from('user_profiles')
-    .upsert({
-      id: userId,
-      full_name: payload.full_name || null,
-      phone: payload.phone || null,
-    })
-
-  if (profileError) {
-    throw new Error(profileError.message)
-  }
-
-  try {
-    await setGlobalRole(supabaseService, userId, payload.role, true)
-  } catch (error) {
-    // This ID comes only from the successful create above.
-    const { error: rollbackError } = await supabaseService.auth.admin.deleteUser(userId)
-    if (rollbackError) throw new Error('Rollen kunde inte sparas och det nya kontot kunde inte tas bort.')
-    throw error
-  }
-
-  await logPermissionAudit({
-    actorId: ctx.userId,
-    action: 'rbac.user.create',
-    targetUserId: userId,
-    metadata: {
-      email: payload.email,
-      full_name: payload.full_name,
-      phone: payload.phone,
-      role: payload.role,
-    },
-  }).catch(() => null)
-
-  revalidatePath('/admin/rbac')
-  revalidatePath('/admin/rbac/assignments')
+  await requireAssignmentsWrite()
+  redirect(formData.get('role') === 'customer' ? '/admin/customers#skapa-kund' : '/admin/users#skapa-personal')
 }
 
-/* ------------------------------------------
-   DEACTIVATE USER
------------------------------------------- */
+async function requireStaffTarget(actor:string,id:string) {
+  if (!id || id===actor) throw new Error('En annan administratör behöver ändra din åtkomst.')
+  const [global,legacy]=await Promise.all([
+    supabaseService.from('user_roles').select('role').eq('user_id',id).is('company_id',null).neq('role','customer'),
+    supabaseService.from('admin_users').select('role').eq('user_id',id).neq('role','customer'),
+  ])
+  if (global.error || legacy.error || (!global.data.length && !legacy.data.length)) throw new Error('Personalkontot kunde inte verifieras.')
+}
+
+function booleanField(value:string) {
+  if (value !== 'true' && value !== 'false') throw new Error('Välj en åtgärd.')
+  return value === 'true'
+}
 
 export async function deactivateUser(formData: FormData) {
   const ctx = await requireAssignmentsWrite()
 
   const userId = str(formData.get('user_id'))
 
-  if (!userId) {
-    throw new Error('Missing user_id')
-  }
-  if (userId === ctx.userId) throw new Error('Du kan inte inaktivera ditt eget konto.')
+  await requireStaffTarget(ctx.userId,userId)
 
   const { error } = await supabaseService
     .from('user_roles')
     .update({ is_active: false, status: 'inactive' })
-    .eq('user_id', userId)
+    .eq('user_id', userId).is('company_id',null).neq('role','customer')
 
   if (error) {
     throw new Error(error.message)
@@ -135,6 +72,7 @@ export async function deactivateUser(formData: FormData) {
     },
   }).catch(() => null)
 
+  revalidatePath('/admin/users')
   revalidatePath('/admin/rbac')
   revalidatePath('/admin/rbac/assignments')
 }
@@ -152,15 +90,11 @@ export async function setUserRoleActive(formData: FormData) {
     active: str(formData.get('active')),
   }
 
-  if (!payload.user_id || !payload.role) {
-    throw new Error('Missing user_id/role')
-  }
-
-  const isActive = payload.active === 'true'
-
-  if (payload.user_id === ctx.userId && payload.role === 'super_admin' && !isActive) {
-    throw new Error('Du kan inte ta bort din egen super_admin-roll.')
-  }
+  await requireStaffTarget(ctx.userId,payload.user_id)
+  if (!payload.role || payload.role==='customer') throw new Error('Välj en personalroll.')
+  const isActive = booleanField(payload.active)
+  const {data:role,error}=await supabaseService.from('roles').select('id').eq('name',payload.role).maybeSingle()
+  if (error || !role) throw new Error('Rollen saknas i registret.')
   await setGlobalRole(supabaseService, payload.user_id, payload.role, isActive)
 
   await logPermissionAudit({
@@ -173,6 +107,7 @@ export async function setUserRoleActive(formData: FormData) {
     },
   }).catch(() => null)
 
+  revalidatePath('/admin/users')
   revalidatePath('/admin/rbac')
   revalidatePath('/admin/rbac/assignments')
 }
@@ -190,11 +125,11 @@ export async function setUserPermissionOverride(formData: FormData) {
     enabled: str(formData.get('enabled')),
   }
 
-  if (!payload.user_id || !payload.permission_id) {
-    throw new Error('Missing user_id/permission_id')
-  }
-
-  const isEnabled = payload.enabled === 'true'
+  await requireStaffTarget(ctx.userId,payload.user_id)
+  const isEnabled = booleanField(payload.enabled)
+  if (!payload.permission_id) throw new Error('Välj en behörighet.')
+  const {data:permission,error}=await supabaseService.from('permissions').select('id').eq('id',payload.permission_id).maybeSingle()
+  if(error || !permission) throw new Error('Behörigheten saknas i registret.')
 
   if (isEnabled) {
     const { error } = await supabaseService
@@ -229,6 +164,7 @@ export async function setUserPermissionOverride(formData: FormData) {
     },
   }).catch(() => null)
 
+  revalidatePath('/admin/users')
   revalidatePath('/admin/rbac')
   revalidatePath('/admin/rbac/assignments')
 }

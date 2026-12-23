@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { useSyncExternalStore } from 'react'
 import {
   currentCookieConsent,
@@ -10,13 +11,14 @@ import {
 } from '@/lib/analytics/googleConsent'
 
 export default function CookieBanner() {
+  const pathname = usePathname()
   const consent = useSyncExternalStore(
     subscribeToCookieConsent,
     currentCookieConsent,
     serverCookieConsent
   )
 
-  if (consent !== null) return null
+  if (consent !== null || pathname === '/admin' || pathname.startsWith('/admin/')) return null
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-[999999] px-4 pb-4">

@@ -1,8 +1,9 @@
+import { postalRead } from '@/app/admin/pricing/access'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
 import PostalAreaForms from './PostalAreaForms'
 
 export default async function AdminPostalAreasPage() {
-  const ctx = await requireAdminPageAccess({ anyOf: ['admin.access'] })
+  const ctx = await requireAdminPageAccess(postalRead)
   const supabase = ctx.supabase
 
   const { data: recent, error } = await supabase
@@ -20,7 +21,7 @@ export default async function AdminPostalAreasPage() {
         </p>
       </div>
 
-      <PostalAreaForms />
+      {ctx.permissions.includes('pricing.write') && <PostalAreaForms />}
 
       <div className="rounded-xl border border-gray-800 bg-gray-950 p-6">
         <h2 className="font-semibold mb-4">Senast ändrade</h2>

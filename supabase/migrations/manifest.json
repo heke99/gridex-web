@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-23T20:29:38.577Z",
-  "migration_count": 83,
+  "generated_at": "2026-12-23T21:26:27.671Z",
+  "migration_count": 84,
   "version_collisions": [],
   "migrations": [
     {
@@ -418,6 +418,11 @@
       "file": "20261223203400_charging_partner_profiles.sql",
       "version": "20261223203400",
       "sha256": "18f2dde723eba03f501def7458faa46d262961ad03ebb3e57479e13a641f38cd"
+    },
+    {
+      "file": "20261223223000_web_staff_support_access.sql",
+      "version": "20261223223000",
+      "sha256": "6c116d03c8096bdcb034c8c8523ee6b993877475a9cc18d23d7615b9c676b85a"
     }
   ]
 }

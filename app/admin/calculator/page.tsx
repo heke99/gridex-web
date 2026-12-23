@@ -1,3 +1,4 @@
+import { pricingRead } from '@/app/admin/pricing/access'
 import Link from 'next/link'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
 import { logPermissionAudit } from '@/lib/auth/audit'
@@ -160,7 +161,7 @@ export default async function AdminCalculatorPreviewPage({
 }: {
   searchParams?: Promise<CalculatorSearchParams>
 }) {
-  const ctx = await requireAdminPageAccess({ anyOf: ['admin.access'] })
+  const ctx = await requireAdminPageAccess(pricingRead)
   const db = ctx.supabase
 
   const resolvedSearchParams = (await searchParams) ?? {}

@@ -1,31 +1,21 @@
 // app/admin/audit/pricing/export/route.ts
 import { NextResponse } from 'next/server'
-import { requireAdminActionAccess } from '@/lib/admin/guards'
+import { getAdminContext } from '@/lib/admin/getAdminContext'
+import { canOperate } from '@/lib/admin/operationsAccess'
+import { pricingFilter, pricingHistory } from '../history'
 
-type AuditRow = {
-  id: string
-  contract_id: string
-  version_id: string
-  action: 'publish' | 'unpublish'
-  performed_by: string
-  performed_at: string
-}
-
-export async function GET() {
-  const ctx = await requireAdminActionAccess({ anyOf: ['admin.access'] })
-  const supabase = ctx.supabase
-
-  const { data, error } = await supabase
-    .from('pricing_version_audit')
-    .select('id, contract_id, version_id, action, performed_by, performed_at')
-    .order('performed_at', { ascending: false })
-    .limit(500)
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+export async function GET(request: Request) {
+  const ctx = await getAdminContext()
+  if (!ctx.userId || !canOperate(ctx,'audit')) {
+    return NextResponse.json({error:'Forbidden'},{status:403})
   }
-
-  const rows: AuditRow[] = data ?? []
+  const params = new URL(request.url).searchParams
+  const filter = pricingFilter(Object.fromEntries([...params.keys()].map(name => [name,
+    params.getAll(name).length > 1 ? params.getAll(name) : params.get(name) ?? ''])))
+  if (!filter) return NextResponse.json({error:'Ogiltigt filter.'},{status:400})
+  const {data,error} = await pricingHistory(ctx.supabase,filter)
+  if (error) return NextResponse.json({error:'Prishistoriken kunde inte hämtas.'},{status:500})
+  const rows = data ?? []
 
   const header = [
     'performed_at',
@@ -51,6 +41,7 @@ export async function GET() {
 
   return new NextResponse(csv, {
     headers: {
+      'cache-control': 'private, no-store',
       'content-type': 'text/csv; charset=utf-8',
       'content-disposition': `attachment; filename="pricing_audit.csv"`,
     },

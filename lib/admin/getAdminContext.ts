@@ -12,6 +12,8 @@ export type AdminContext = {
 
 type RoleRow = {
   role: string
+  company_id?: string | null
+  status?: string | null
   is_active: boolean | null
 }
 
@@ -40,7 +42,7 @@ export async function getAdminContext(): Promise<AdminContext> {
     supabase.rpc('gridex_my_permissions_v1'),
     supabase
       .from('user_roles')
-      .select('role,is_active')
+      .select('role,is_active,status,company_id')
       .eq('user_id', user.id)
       .returns<RoleRow[]>(),
   ])
@@ -68,7 +70,9 @@ export async function getAdminContext(): Promise<AdminContext> {
             .filter(
               (row): row is RoleRow =>
                 typeof row.role === 'string' &&
-                (row.role === 'super_admin' ? row.is_active === true : row.is_active !== false)
+                (row.role === 'super_admin' || row.role === 'admin'
+                  ? row.is_active === true && !row.company_id && (!row.status || row.status === 'active')
+                  : row.is_active !== false)
             )
             .map((row) => row.role)
         )

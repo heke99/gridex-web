@@ -1,3 +1,4 @@
+import { canOperate } from '@/lib/admin/operationsAccess'
 import { NextResponse } from 'next/server'
 import { getAdminContext } from '@/lib/admin/getAdminContext'
 import { replayPortalWriteOutbox } from '@/lib/customerPortal/outbox'
@@ -9,11 +10,7 @@ export const runtime = 'nodejs'
 export async function POST(request: Request) {
   try {
     const ctx = await getAdminContext()
-    const canReplay =
-      ctx.isAdmin ||
-      ctx.permissions.includes('integrations.write') ||
-      ctx.permissions.includes('admin.access')
-    if (!ctx.userId || !canReplay) {
+    if (!ctx.userId || !canOperate(ctx,'replay')) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 

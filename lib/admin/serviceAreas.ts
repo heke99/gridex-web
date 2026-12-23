@@ -26,10 +26,18 @@ const serviceAreas = [
   },
 ]
 
+// Keep direct page access, exports and navigation in sync.
+export const agreementAccess = { anyOf: ['agreements.read', 'agreements.write'], allowAdminRole: true }
+export const agreementExportAccess = { anyOf: ['agreements.export', 'agreements.read'], allowAdminRole: true }
+export const customerAccess = {
+  anyOf: [...agreementAccess.anyOf, 'customers.read', 'customers.write', 'support.access', 'rbac.write'],
+  allowAdminRole: true,
+}
+
 export function visibleServiceAreas(permissions: string[], roles: string[]) {
   const admin = permissions.includes('admin.access')
   const superAdmin = admin && roles.includes('super_admin')
   return serviceAreas.filter(area => area.href === '/admin/agreements'
-    ? admin || permissions.includes('agreements.read') || permissions.includes('agreements.write')
+    ? (admin && (superAdmin || roles.includes('admin'))) || agreementAccess.anyOf.some(right => permissions.includes(right))
     : superAdmin)
 }

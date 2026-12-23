@@ -1,162 +1,74 @@
+import { agreementAccess } from '@/lib/admin/serviceAreas'
 import Link from 'next/link'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
-import { supabaseService } from '@/lib/supabase/service'
-import { ContractAgreement, LegalAcceptance } from '@/lib/types/contracts'
+import { hasLocalPdf, readAgreement } from '@/lib/admin/agreementReader'
+import { button, date, fullName, method, primary, signedAt, status } from '../format'
 
 export const dynamic = 'force-dynamic'
 
-function acceptanceTypeLabel(item: {
-  type?: string | null
-  acceptance_type?: string | null
-  kind?: string | null
-  category?: string | null
-}) {
-  return (
-    item.type ??
-    item.acceptance_type ??
-    item.kind ??
-    item.category ??
-    'acceptance'
-  )
-}
-
-export default async function AgreementDetail({
-  params,
-}: {
-  params: Promise<{ id: string }>
-}) {
+export default async function AgreementDetail({ params }: { params: Promise<{ id: string }> }) {
+  const ctx = await requireAdminPageAccess(agreementAccess)
   const { id } = await params
-  await requireAdminPageAccess({ anyOf: ['agreements.read', 'agreements.write', 'admin.access'] })
-
-  const { data: agreement, error: agreementError } = await supabaseService
-    .from('contract_agreements')
-    .select('*')
-    .eq('id', id)
-    .single<ContractAgreement>()
-
-  if (agreementError) {
-    throw new Error(agreementError.message)
+  const result = await readAgreement(ctx, id).catch(() => undefined)
+  const back = <Link href="/admin/agreements" className={button}>Till alla elavtal</Link>
+  if (!result) {
+    return (
+      <section className="space-y-4 rounded-3xl border border-white/10 bg-gray-950 p-6">
+        <p className="text-sm text-cyan-300">Gridex El</p>
+        <h1 className="text-2xl font-semibold">
+          {result === null ? 'Elavtalet hittades inte' : 'Elavtalet kunde inte hämtas'}
+        </h1>
+        <p className="text-gray-300">
+          {result === null ? 'Kontrollera avtalslänken och din behörighet.' : 'Försök hämta avtalet igen om en stund.'}
+        </p>
+        {back}
+      </section>
+    )
   }
-
-  const { data: legalData, error: legalError } = await supabaseService
-    .from('legal_acceptances')
-    .select('*')
-    .eq('agreement_id', id)
-    .order('accepted_at', { ascending: false })
-
-  if (legalError) {
-    throw new Error(legalError.message)
-  }
-
-  const legal = (legalData ?? []) as LegalAcceptance[]
-  const signedAt =
-    agreement?.bankid_completed_at ??
-    agreement?.email_signed_at ??
-    null
-
-  const fullName =
-    `${agreement?.first_name ?? ''} ${agreement?.last_name ?? ''}`.trim() ||
-    agreement?.customer_name ||
-    'Okänd kund'
-
+  const { agreement: a, acceptances } = result
+  const address = [a.address || a.street, a.postal_code, a.city].filter(Boolean).join(', ')
+  const fields = [
+    ['Kundnummer', a.customer_number], ['Avtalsreferens', a.agreement_reference], ['Produkt', a.contract_slug],
+    ['Status', status(a)], ['Skapat', date(a.created_at)], ['Signeringsmetod', method(a)],
+    ['Signerat', date(signedAt(a))], ['Aktiverat', date(a.activated_at)], ['Välkomstmejl skickat', date(a.welcome_email_sent_at)],
+    ['E-post', a.email], ['Telefon', a.phone], ['Personnummer', a.personal_number_masked], ['Adress', address],
+  ]
   return (
-    <div className="space-y-8">
-      <div className="rounded-3xl border border-gray-800 bg-gray-950 p-8">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div className="text-xs uppercase tracking-[0.18em] text-gray-500">Avtalsdetalj</div>
-            <h1 className="mt-2 text-3xl font-bold text-white">{fullName}</h1>
-            <p className="mt-3 text-gray-400">
-              {agreement?.email ?? 'Ingen e-post'} • {agreement?.contract_slug ?? 'Ingen contract slug'}
-            </p>
-          </div>
-
-          {agreement?.user_id && (
-            <Link
-              href={`/admin/customers/${agreement.user_id}`}
-              className="inline-flex h-11 items-center justify-center rounded-2xl border border-cyan-500/20 bg-cyan-500/10 px-4 text-sm font-medium text-cyan-200 hover:bg-cyan-500/20"
-            >
-              Öppna kundkort
-            </Link>
-          )}
+    <div className="space-y-5 [overflow-wrap:anywhere]">
+      {back}
+      <header className="rounded-3xl border border-white/10 bg-gray-950 p-5 sm:p-7">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-300">Gridex El · Elavtal</p>
+        <h1 className="mt-2 text-3xl font-semibold">{fullName(a)}</h1>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          {a.user_id && <Link href={`/admin/customers/${a.user_id}`} className={button}>Öppna kundkort</Link>}
+          {hasLocalPdf(a) ? ctx.permissions.includes('admin.access') ? (
+            <a className={primary} href={`/api/agreements/${a.id}/pdf`} download>Ladda ner avtal (PDF)</a>
+          ) : <p className="text-sm text-gray-300">Nedladdning kräver administratörsbehörighet.</p>
+            : <p className="text-sm text-gray-300">Ingen lokal avtalsfil finns registrerad.</p>}
         </div>
-      </div>
-
-      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-        <Info label="Status" value={agreement?.status ?? '—'} />
-        <Info label="Signmetod" value={agreement?.sign_method ?? '—'} />
-        <Info label="Signerad" value={signedAt ? formatDate(signedAt) : '—'} />
-        <Info label="Aktiverad" value={agreement?.activated_at ? formatDate(agreement.activated_at) : '—'} />
-        <Info label="Personnummer" value={agreement?.personal_number ?? '—'} />
-        <Info label="Adress" value={agreement?.address ?? '—'} />
-        <Info label="Postnummer" value={agreement?.postal_code ?? '—'} />
-        <Info label="Telefon" value={agreement?.phone ?? '—'} />
-      </div>
-
-      <section className="rounded-3xl border border-gray-800 bg-gray-950 p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h2 className="text-xl font-semibold text-white">Godkända villkor</h2>
-            <p className="mt-2 text-sm text-gray-400">
-              Visar när kunden godkände villkor, integritet och cookies.
-            </p>
+      </header>
+      <dl className="grid gap-5 rounded-3xl border border-white/10 bg-gray-950 p-5 sm:grid-cols-2 xl:grid-cols-3">
+        {fields.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-sm text-gray-400">{label}</dt>
+            <dd className="mt-1 text-white">{value || '—'}</dd>
           </div>
-
-          <div className="flex flex-wrap gap-3">
-            <p className="text-sm text-gray-400">Nya avtal och avtalsmejl hanteras i OPS.</p>
-
-            <a
-              href={`/api/agreements/${id}/pdf`}
-              className="inline-flex h-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 text-sm hover:bg-white/10"
-            >
-              Ladda ner PDF
-            </a>
-          </div>
-        </div>
-
-        <div className="mt-6 space-y-3">
-          {legal.map((item) => (
-            <div key={item.id} className="rounded-2xl border border-white/10 bg-black/20 p-4">
-              <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                <div>
-                  <div className="font-medium text-white">{acceptanceTypeLabel(item)}</div>
-                  <div className="mt-1 text-xs text-gray-500">
-                    Version: {item.version ?? '—'}
-                  </div>
-                </div>
-                <div className="text-xs text-gray-400">{formatDate(item.accepted_at)}</div>
-              </div>
-
-              <div className="mt-2 grid gap-2 md:grid-cols-2 text-xs text-gray-500">
-                <div className="break-all">IP: {item.ip_address ?? '—'}</div>
-                <div className="break-all">Hash: {item.document_hash ?? '—'}</div>
-              </div>
-            </div>
-          ))}
-
-          {legal.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-gray-800 bg-black/20 p-4 text-sm text-gray-500">
-              Inga legal acceptances hittades för detta avtal.
-            </div>
-          )}
-        </div>
+        ))}
+      </dl>
+      <section className="rounded-3xl border border-white/10 bg-gray-950 p-5">
+        <h2 className="text-xl font-semibold">Godkända villkor</h2>
+        {!acceptances ? <p role="alert" className="mt-3 text-amber-200">Godkännandena kunde inte hämtas.</p>
+          : acceptances.length === 0 ? <p className="mt-3 text-gray-300">Inga godkännanden finns att visa för avtalet.</p>
+          : <ul className="mt-4 divide-y divide-white/10">
+              {acceptances.map(item => (
+                <li key={item.id} className="py-3">
+                  <p>{item.document_slug || 'Dokument'} · Version {item.document_version || '—'}</p>
+                  <p className="text-sm text-gray-300">Godkänt {date(item.accepted_at)}</p>
+                  {item.document_hash && <p className="mt-1 text-xs text-gray-400">Dokumentets kontrollsumma {item.document_hash}</p>}
+                </li>
+              ))}
+            </ul>}
       </section>
     </div>
   )
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-3xl border border-gray-800 bg-gray-950 p-5">
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className="mt-2 text-sm text-white break-words">{value}</div>
-    </div>
-  )
-}
-
-function formatDate(value: string) {
-  return new Date(value).toLocaleString('sv-SE', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
 }

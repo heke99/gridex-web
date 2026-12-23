@@ -8,6 +8,7 @@ export async function resolve(specifier,context,nextResolve){
  };`:
  specifier==='@/lib/integrations/cisActions'?`export const runCisActionOperation=async()=>{globalThis.__adminBoundary.privilegedWrites++;return {ok:true}};`:
  specifier==='@/lib/supabase/service'?`export const supabaseService={};`:
+ specifier==='next/cache'?`export const revalidatePath=path=>globalThis.__adminBoundary.refreshed=path;`:
  specifier==='next/navigation'?`export const redirect=path=>{throw new Error('REDIRECT:'+path)};`:null
  if(source)return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(source)}
  return priorResolve(specifier,context,nextResolve)

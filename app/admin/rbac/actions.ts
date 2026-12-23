@@ -11,7 +11,7 @@ function str(value: FormDataEntryValue | null): string {
 
 // The database accepts these changes only from the server, so this check is the
 // whole access decision. admin.access opens the console and is not enough.
-const requireRbacWrite = () => requireAdminActionAccess({ allOf: ['rbac.write'] })
+const requireRbacWrite = () => requireAdminActionAccess({ allOf: ['admin.access','rbac.write'] })
 
 /* -------------------------
    Roles
@@ -21,7 +21,7 @@ export async function createRole(formData: FormData) {
   const description = str(formData.get('description')) || null
 
   if (!name) {
-    throw new Error('Missing role name')
+    throw new Error('Ange en rollkod.')
   }
 
   const ctx = await requireRbacWrite()
@@ -46,13 +46,13 @@ export async function createRole(formData: FormData) {
 }
 
 /** Without these two, no super admin could reach this page to undo the change. */
-async function refuseLockout(roleId: string, permissionId: string) {
+async function validateChange(roleId: string, permissionId: string, enabled: boolean) {
   const [role, permission] = await Promise.all([
     supabaseService.from('roles').select('name').eq('id', roleId).maybeSingle<{ name: string }>(),
     supabaseService.from('permissions').select('name').eq('id', permissionId).maybeSingle<{ name: string }>(),
   ])
-  if (role.error || permission.error) throw new Error('Rollen kunde inte kontrolleras.')
-  if (role.data?.name === 'super_admin' && ['rbac.write', 'admin.access'].includes(permission.data?.name ?? '')) {
+  if (role.error || permission.error || !role.data || !permission.data || role.data.name === 'customer') throw new Error('Rollen kunde inte kontrolleras.')
+  if (!enabled && role.data?.name === 'super_admin' && ['rbac.write', 'admin.access'].includes(permission.data?.name ?? '')) {
     throw new Error('Behörigheten kan inte tas bort från super_admin.')
   }
 }
@@ -62,12 +62,13 @@ export async function toggleRolePermission(formData: FormData) {
   const permissionId = str(formData.get('permission_id'))
   const enabled = str(formData.get('enabled')) === 'true'
 
-  if (!roleId || !permissionId) {
-    throw new Error('Missing role_id/permission_id')
+  if (!roleId || !permissionId || !['true','false'].includes(str(formData.get('enabled')))) {
+    throw new Error('Välj en roll och en behörighet.')
   }
 
   const ctx = await requireRbacWrite()
 
+  await validateChange(roleId, permissionId, enabled)
   if (enabled) {
     const { error } = await supabaseService
       .from('role_permissions')
@@ -80,7 +81,6 @@ export async function toggleRolePermission(formData: FormData) {
       throw new Error(error.message)
     }
   } else {
-    await refuseLockout(roleId, permissionId)
     const { error } = await supabaseService
       .from('role_permissions')
       .delete()
@@ -111,7 +111,7 @@ export async function createPermission(formData: FormData) {
   const description = str(formData.get('description')) || null
 
   if (!name) {
-    throw new Error('Missing permission name')
+    throw new Error('Ange en behörighetskod.')
   }
 
   const ctx = await requireRbacWrite()

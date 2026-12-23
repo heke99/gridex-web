@@ -1,7 +1,8 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { createSupabaseServerActionClient } from '@/lib/supabase/server'
+import { getAdminContext } from '@/lib/admin/getAdminContext'
+import { canOperate } from '@/lib/admin/operationsAccess'
 
 const ALLOWED_STATUSES = new Set([
   'open',
@@ -17,41 +18,13 @@ function pick(formData: FormData, key: string): string {
 }
 
 async function assertSupportManagePermission() {
-  const supabase = await createSupabaseServerActionClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    throw new Error('Unauthorized')
-  }
-
-  const { data: permissionData, error } = await supabase.rpc(
-    'gridex_my_permissions_v1'
-  )
-
-  if (error) {
-    throw new Error(error.message)
-  }
-
-  const permissions = Array.isArray(permissionData)
-    ? permissionData.filter((value): value is string => typeof value === 'string')
-    : []
-
-  const allowed =
-    permissions.includes('support_tickets.manage') ||
-    permissions.includes('admin.access')
-
-  if (!allowed) {
-    throw new Error('Forbidden')
-  }
-
-  return { supabase, user }
+  const ctx = await getAdminContext()
+  if (!ctx.userId || !canOperate(ctx,'support')) throw new Error('Forbidden')
+  return ctx
 }
 
 export async function assignSupportTicketAction(formData: FormData) {
-  const { supabase, user } = await assertSupportManagePermission()
+  const { supabase, userId } = await assertSupportManagePermission()
 
   const ticketId = pick(formData, 'ticket_id')
 
@@ -62,11 +35,13 @@ export async function assignSupportTicketAction(formData: FormData) {
   const { error } = await supabase
     .from('customer_support_tickets')
     .update({
-      assigned_user_id: user.id,
+      assigned_user_id: userId,
+      closed_at: null,
       status: 'waiting_on_internal',
       updated_at: new Date().toISOString(),
     })
     .eq('id', ticketId)
+    .select('id').single()
 
   if (error) {
     throw new Error(error.message)
@@ -102,6 +77,7 @@ export async function updateSupportTicketStatusAction(formData: FormData) {
       updated_at: new Date().toISOString(),
     })
     .eq('id', ticketId)
+    .select('id').single()
 
   if (error) {
     throw new Error(error.message)

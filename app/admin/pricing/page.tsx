@@ -1,6 +1,7 @@
+import { pricingRead, contractsRead } from '@/app/admin/pricing/access'
 import Link from 'next/link'
 import { Suspense } from 'react'
-import { requireAdminPageAccess } from '@/lib/admin/guards'
+import { canAccessByRule, requireAdminPageAccess } from '@/lib/admin/guards'
 import PublicCatalogStatus from './PublicCatalogStatus'
 
 export const dynamic = 'force-dynamic'
@@ -57,15 +58,7 @@ function classifyVersion(
 }
 
 export default async function AdminPricingIndexPage() {
-  const ctx = await requireAdminPageAccess({
-    anyOf: [
-      'pricing.read',
-      'pricing.write',
-      'pricing.publish',
-      'pricing.publish_prod',
-      'admin.access',
-    ],
-  })
+  const ctx = await requireAdminPageAccess(pricingRead)
 
   const supabase = ctx.supabase
 
@@ -156,12 +149,12 @@ export default async function AdminPricingIndexPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Link
+          {canAccessByRule(ctx, contractsRead) && <Link
             href="/admin/contracts"
             className="inline-flex h-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 text-sm text-gray-200 hover:border-cyan-500/40"
           >
             Till avtal
-          </Link>
+          </Link>}
           <Link
             href="/elavtal"
             className="inline-flex h-11 items-center justify-center rounded-xl bg-cyan-500 px-4 text-sm font-bold text-black"
@@ -297,12 +290,12 @@ export default async function AdminPricingIndexPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link
+                  {canAccessByRule(ctx, contractsRead) && <Link
                     href="/admin/contracts"
                     className="rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm text-gray-200 hover:border-cyan-500/40"
                   >
                     Metadata
-                  </Link>
+                  </Link>}
 
                   <Link
                     href={`/admin/pricing/${c.slug}`}

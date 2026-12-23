@@ -1,10 +1,10 @@
+import { spotRead, pricingRead } from '@/app/admin/pricing/access'
 import Link from 'next/link'
 import { Suspense } from 'react'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { requirePermissionServer } from '@/lib/auth/requirePermissionServer'
 import { logPermissionAudit } from '@/lib/auth/audit'
-import { requireAdminAccess, requireAdminPageAccess } from '@/lib/admin/guards'
+import { canAccessByRule, requireAdminActionAccess, requireAdminPageAccess } from '@/lib/admin/guards'
 import { canPublishSpotBasis } from '@/lib/admin/spotAccess'
 import { previousMonth } from '@/lib/integrations/spotMarket'
 import { supabaseService } from '@/lib/supabase/service'
@@ -46,7 +46,7 @@ type SearchParams = {
 }
 
 async function getSpotPublishActor() {
-  const context = await requireAdminAccess()
+  const context = await requireAdminActionAccess(spotRead)
   if (!canPublishSpotBasis(context)) throw new Error('Publicering kräver behörigheten spot.publish.')
   return context.userId
 }
@@ -114,24 +114,13 @@ export default async function AdminMonthlySpotPage({
 }: {
   searchParams?: Promise<SearchParams>
 }) {
-  const ctx = await requireAdminPageAccess({
-    anyOf: ['spot.read', 'spot.write', 'spot.publish', 'pricing.write', 'admin.access'],
-  })
+  const ctx = await requireAdminPageAccess(spotRead)
 
   const supabase = ctx.supabase
   const now = new Date()
   const fallback = previousMonth(now)
 
-  const isAdmin =
-    ctx.isAdmin ||
-    ctx.roles.includes('admin') ||
-    ctx.permissions.includes('admin.access')
-
-  const canWrite =
-    isAdmin ||
-    ctx.permissions.includes('spot.write') ||
-    ctx.permissions.includes('pricing.write')
-
+  const canWrite = ctx.permissions.includes('spot.write')
   const canPublish = canPublishSpotBasis(ctx)
 
   const { data: cfg, error: cfgError } = await supabase
@@ -281,6 +270,7 @@ export default async function AdminMonthlySpotPage({
 
   async function navigateAction(formData: FormData) {
     'use server'
+    await requireAdminActionAccess(spotRead)
 
     const year = Number(formData.get('year'))
     const month = Number(formData.get('month'))
@@ -294,6 +284,7 @@ export default async function AdminMonthlySpotPage({
 
   async function navQuickAction(formData: FormData) {
     'use server'
+    await requireAdminActionAccess(spotRead)
 
     const year = Number(formData.get('year'))
     const month = Number(formData.get('month'))
@@ -310,11 +301,7 @@ export default async function AdminMonthlySpotPage({
   async function savePricesAction(formData: FormData) {
     'use server'
 
-    const { supabase: serverSupabase, user } = await requirePermissionServer(
-      'spot.write'
-    ).catch(async () => {
-      return await requirePermissionServer('pricing.write')
-    })
+    const { supabase: serverSupabase, userId } = await requireAdminActionAccess({ anyOf: ['spot.write'] })
 
     const year = Number(formData.get('year'))
     const month = Number(formData.get('month'))
@@ -359,7 +346,7 @@ export default async function AdminMonthlySpotPage({
     }
 
     await logPermissionAudit({
-      actorId: user.id,
+      actorId: userId,
       action: 'spot.monthly_prices.upsert',
       metadata: {
         year,
@@ -500,18 +487,18 @@ export default async function AdminMonthlySpotPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
+          {canAccessByRule(ctx, pricingRead) && <Link
             href="/admin/pricing"
             className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-gray-200 hover:border-cyan-500/40"
           >
             Till prissättning
-          </Link>
-          <Link
+          </Link>}
+          {canAccessByRule(ctx, pricingRead) && <Link
             href="/admin/calculator"
             className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-gray-200 hover:border-cyan-500/40"
           >
             Testkalkylator
-          </Link>
+          </Link>}
         </div>
       </div>
 
@@ -668,6 +655,7 @@ export default async function AdminMonthlySpotPage({
                   <input
                     name={`${area}_avg_spot_ore`}
                     form="prices-form"
+                    disabled={!canWrite}
                     defaultValue={byArea.get(area) ?? ''}
                     className="mt-1 w-full rounded-lg border border-gray-800 bg-black p-2 text-gray-100"
                     placeholder="t.ex 92.5"
@@ -705,7 +693,7 @@ export default async function AdminMonthlySpotPage({
               <button
                 className="rounded-xl bg-cyan-500 px-4 py-2 font-bold text-black hover:opacity-95 disabled:opacity-60"
                 disabled={!canWrite}
-                title={!canWrite ? 'Saknar spot.write / pricing.write' : 'Spara månadspriser'}
+                title={!canWrite ? 'Saknar behörighet att spara månadspriser' : 'Spara månadspriser'}
               >
                 Spara månadspriser
               </button>
@@ -722,7 +710,7 @@ export default async function AdminMonthlySpotPage({
               <input type="hidden" name="month" value={selected.month} />
               <label className="text-sm text-gray-400" htmlFor="spot-publish-reason">Skäl till publicering</label>
               <input
-                id="spot-publish-reason"
+                id="spot-publish-reason" disabled={!canPublish}
                 name="reason"
                 className="w-full rounded-lg border border-gray-800 bg-black/40 p-2 text-gray-100"
                 placeholder="t.ex: Nord Pool final snitt, verifierad av ekonomi"
@@ -840,7 +828,7 @@ export default async function AdminMonthlySpotPage({
 
             <form action={rollbackAction} className="w-full space-y-2 md:w-[420px]">
               <label className="text-sm text-gray-400" htmlFor="spot-restore-revision">Revision att återställa</label>
-              <select id="spot-restore-revision" name="revision" defaultValue="" required
+              <select id="spot-restore-revision" disabled={!canPublish || restorable.length === 0} name="revision" defaultValue="" required
                 className="w-full rounded-lg border border-gray-800 bg-black/40 p-2 text-gray-100">
                 <option value="" disabled>Välj revision</option>
                 {restorable.map(row => <option key={row.revision} value={row.revision}>
@@ -849,7 +837,7 @@ export default async function AdminMonthlySpotPage({
               </select>
               <label className="text-sm text-gray-400" htmlFor="spot-restore-reason">Skäl till återställning</label>
               <input
-                id="spot-restore-reason"
+                id="spot-restore-reason" disabled={!canPublish || restorable.length === 0}
                 name="reason"
                 className="w-full rounded-lg border border-gray-800 bg-black/40 p-2 text-gray-100"
                 placeholder="t.ex: felimport, korrigerar"
