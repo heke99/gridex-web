@@ -178,7 +178,20 @@ test('company optimizer exports a distinct app, logo and fixed account with no a
  const company={host:'norr.example',name:'Norr Energi',logoUrl:'https://norr.example/logo.png',accent:'#66E3BD',
    supportUrl:'https://norr.example/hjalp',privacyUrl:'https://norr.example/integritet',accountId:'11111111-1111-4111-8111-111111111111'};
  const options={variant:'charging-optimizer',company,applicationId:'se.norr.smartladdning',scheme:'norr-smart'};
- const target=await exportMobileApp(join(base,'partner'),options);
+ const companyIcon=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNIe7w37fFeBggFADdaCBlXsAQQAAAAAElFTkSuQmCC','base64');
+ const target=await exportMobileApp(join(base,'partner'),options,{companyIcon});
+ const image='apps/mobile/assets/company-icon.png';
+ assert.deepEqual(await readFile(join(target,image)),companyIcon);
+ const manifest=JSON.parse(await readFile(join(target,'source-manifest.json'),'utf8'));
+ assert.equal(manifest.files.find(entry=>entry.path===image).sha256,createHash('sha256').update(companyIcon).digest('hex'));
+ const plain=await exportMobileApp(join(base,'no-artwork'),options);
+ assert.doesNotMatch(await readFile(join(plain,'apps/mobile/app.config.ts'),'utf8'),/company-icon/);
+ await assert.rejects(exportMobileApp(join(base,'invalid-icon'),options,{companyIcon:Buffer.from('wrong format')}),/square PNG/);
+ const rectangular=Buffer.from(companyIcon);
+ rectangular.writeUInt32BE(3,16);
+ await assert.rejects(exportMobileApp(join(base,'wide-icon'),options,{companyIcon:rectangular}),/square PNG/);
+ await assert.rejects(exportMobileApp(join(base,'default-icon'),{},{companyIcon}),/company optimizer/);
+ await assert.rejects(exportMobileApp(join(base,'foreign-file'),{...options,companyIcon:'file.png'}),/Unknown export option/);
  const profiles=JSON.parse(await readFile(join(target,'apps/mobile/eas.json'),'utf8'));
  assert.equal(profiles.build.store.android.buildType,'app-bundle');
  assert.equal(profiles.build.store.credentialsSource,'remote');
@@ -193,6 +206,7 @@ test('company optimizer exports a distinct app, logo and fixed account with no a
  const project='c77a9aeb-98c1-49f7-859b-2324d40354cb';
  const appConfig=JSON.parse(evaluate(project).stdout);
  assert.equal(appConfig.extra.eas.projectId,project);
+ assert.equal(appConfig.icon,'./assets/company-icon.png');
  assert.equal(appConfig.name,company.name);
  assert.equal(appConfig.android.package,options.applicationId);
  assert.equal(appConfig.ios.bundleIdentifier,options.applicationId);

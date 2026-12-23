@@ -41,7 +41,7 @@ export function companyOptimizerProfile(company) {
 }
 
 /** Source-only transfer. A customer's database and backend are never exported. */
-export async function exportMobileApp(destination, options = {}) {
+export async function exportMobileApp(destination, options = {}, {companyIcon} = {}) {
  if (!destination) throw new Error('A new destination directory is required');
  if (Object.keys(options).some(k=>!['brand','applicationId','scheme','variant','company'].includes(k))) throw new Error('Unknown export option');
  if (options.variant !== undefined && options.variant !== 'charging-optimizer') throw new Error('Invalid export variant');
@@ -50,6 +50,16 @@ export async function exportMobileApp(destination, options = {}) {
   throw new Error('A company requires an optimizer build, explicit app identity and no separate brand');
  }
  const partner = options.company===undefined ? null : companyOptimizerProfile(options.company);
+ // Artwork is an explicit input. A public company profile cannot select a local file.
+ if(companyIcon!==undefined){
+  if(!partner)throw new Error('An app icon requires a company optimizer export');
+  if(!Buffer.isBuffer(companyIcon) || companyIcon.length<45 ||
+     companyIcon.subarray(0,16).toString('hex')!=='89504e470d0a1a0a0000000d49484452' ||
+     !companyIcon.readUInt32BE(16) || companyIcon.readUInt32BE(16)!==companyIcon.readUInt32BE(20) ||
+     companyIcon.subarray(-12).toString('hex')!=='0000000049454e44ae426082'){
+   throw new Error('Provide a square PNG for the company app icon');
+  }
+ }
  const sources = optimizer ? [...native, 'src/ChargingOptimizerApp.tsx', 'src/useMobileConfig.ts'] : native;
  const web = optimizer ? ['packages/charging-optimizer/ChargingOptimizer.tsx','packages/charging-optimizer/VehiclePlan.tsx'] : [];
  const brand=partner?.brand ?? defineMobileBrand(options.brand??defaultBrand);
@@ -74,6 +84,7 @@ export async function exportMobileApp(destination, options = {}) {
    await mkdir(dirname(join(target,file)),{recursive:true});await copyFile(component,join(target,file));copied.push(file);
   }
   const generated={
+   ...(companyIcon ? {'apps/mobile/assets/company-icon.png':companyIcon} : {}),
    'apps/mobile/brands/active.mjs':`import { defineMobileBrand } from '../../../packages/mobile-foundation/src/brand.mjs';\nexport const activeBrand = defineMobileBrand(${JSON.stringify(brand,null,2)});\nexport const activeCompany = ${partner ? JSON.stringify(partner.scope) : 'undefined'};\n`,
    ...(optimizer ? {'charging.openapi.json':await readFile(await reviewedSource('docs/charging/mobile-v1.openapi.json'),'utf8')} : {}),
    'apps/mobile/App.tsx':optimizer ? `import React from 'react';
@@ -81,7 +92,7 @@ import { activeBrand, activeCompany } from './brands/active.mjs';
 import { ChargingOptimizerApp } from './src/ChargingOptimizerApp';
 export default function App() { return <ChargingOptimizerApp brand={activeBrand} company={activeCompany} />; }
 ` : "import React from 'react';\nimport { SafeAreaProvider } from 'react-native-safe-area-context';\nimport { activeBrand } from './brands/active.mjs';\nimport { EnergyAppShell } from './src/EnergyAppShell';\nimport { CustomerAccess } from './src/CustomerAccess';\nimport { ContractActions } from './src/ContractActions';\nimport { MarketPrices } from './src/MarketPrices';\nexport default function App(){return <SafeAreaProvider><EnergyAppShell brand={activeBrand} pricePanel={<MarketPrices origin={process.env.EXPO_PUBLIC_PRICES_ORIGIN} theme={activeBrand.theme}/>} contractPanel={<ContractActions origin={process.env.EXPO_PUBLIC_CONTRACT_WEB_ORIGIN} theme={activeBrand.theme}/>} customerPanel={tab=><CustomerAccess brand={activeBrand} consumption={tab==='Förbrukning'}/>} /></SafeAreaProvider>;}\n",
-   'apps/mobile/app.config.ts':`import type { ExpoConfig } from 'expo/config';\nconst config: ExpoConfig = ${JSON.stringify({name:brand.displayName,slug:brand.id,version:'0.1.0',orientation:'portrait',userInterfaceStyle:'dark',scheme,ios:{bundleIdentifier:applicationId},android:{package:applicationId},updates:{enabled:false},plugins:[['expo-secure-store',{faceIDPermission:false}]]},null,2)};
+   'apps/mobile/app.config.ts':`import type { ExpoConfig } from 'expo/config';\nconst config: ExpoConfig = ${JSON.stringify({name:brand.displayName,slug:brand.id,...(companyIcon ? {icon:'./assets/company-icon.png'} : {}),version:'0.1.0',orientation:'portrait',userInterfaceStyle:'dark',scheme,ios:{bundleIdentifier:applicationId},android:{package:applicationId},updates:{enabled:false},plugins:[['expo-secure-store',{faceIDPermission:false}]]},null,2)};
 ${partner ? `const projectId = process.env.PARTNER_EAS_PROJECT_ID;
 if (projectId || process.env.EAS_BUILD === 'true') {
   if (!projectId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId)) {
@@ -109,6 +120,12 @@ if (projectId || process.env.EAS_BUILD === 'true') {
  return target;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
- try {const config=process.argv[3]?JSON.parse(await readFile(process.argv[3],'utf8')):{};console.log(await exportMobileApp(process.argv[2],config));}
+ try {
+  const [destination,profile,flag,iconPath,...rest]=process.argv.slice(2);
+  if(flag!==undefined && (flag!=='--icon'||!iconPath||rest.length))throw new Error('Usage: destination [profile.json [--icon icon.png]]');
+  const config=profile?JSON.parse(await readFile(profile,'utf8')):{};
+  const companyIcon=iconPath?await readFile(iconPath):undefined;
+  console.log(await exportMobileApp(destination,config,{companyIcon}));
+ }
  catch(error){console.error(error.message);process.exitCode=1;}
 }

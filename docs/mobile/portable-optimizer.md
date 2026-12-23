@@ -15,8 +15,10 @@ Mörka accentfärger anpassas för läsbarhet i appens mörka tema. Loggan ändr
 Varje företag får en separat appkonfiguration och lokal sessionslagring. Efter en profiländring behöver mobilpaketet byggas om.
 
 ```sh
-node scripts/export-mobile-app.mjs ../partnerapp docs/mobile/optimizer.company.example.json
+node scripts/export-mobile-app.mjs ../partnerapp docs/mobile/optimizer.company.example.json --icon ./foretagsikon.png
 ```
+
+Välj företagets godkända, kvadratiska PNG för ikonen på telefonens hemskärm. Använd helst 1 024 × 1 024 pixlar med heltäckande bakgrund. Exporten lägger bilden i appen och tar med dess kontrollsumma i filförteckningen. Profilens `logoUrl` gäller loggan inne i appen. Utelämna `--icon` för en källkodsmall utan ikon. Kontrollera ikonen på båda plattformarna inför distribution.
 
 `host` är företagets domän utan protokoll eller sökväg. Företagsportalen använder `/auth/recovery` för återställning med `VITE_PASSWORD_RECOVERY_ENABLED=true`. Sidan `/konto` visar medlemskapet. Saknat medlemskap hanteras via företagets kundservice.
 `accountId` är företagets laddkonto. Mobilappen frågar efter just det kontot och erbjuder ingen växling till andra konton. Ett personligt laddkonto kan inte användas som företagskonto.
