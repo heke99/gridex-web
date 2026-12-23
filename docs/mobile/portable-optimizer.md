@@ -1,0 +1,50 @@
+# Smartladdning för partner
+
+Varianten `charging-optimizer` innehåller en Expo-app och en React-komponent för en inloggad webbplats. Båda delar formulärlogik, beräkningssvar och visning av laddpass. Förslaget skickar inga kommandon. Partnern ansvarar för sin kundtjänst, inloggning, koppling till laddtjänsten och publicering.
+
+## Skapa ett eget paket
+
+Kopiera `docs/mobile/optimizer.example.json` i Gridex Web och byt namn, färger, supportadress, varumärkes-id, app-id och URL-schema. Ge varje installation en egen identitet och en egen konfiguration. Kör från källprojektet med Node 22.
+
+```sh
+node scripts/export-mobile-app.mjs ../partnerapp docs/mobile/optimizer.example.json
+cd ../partnerapp/apps/mobile
+npm ci --workspaces=false
+npm run typecheck
+npm run export:android
+npx expo export --platform ios --output-dir dist-ios
+```
+
+Varje export kräver en ny katalog utanför källprojektet. Utan variant behålls den vanliga kundappen. Paketets `source-manifest.json` listar filerna. Exempelprofilen använder en reserverad exempeldomän. Ersätt den före distribution.
+
+## Mobil
+
+Ange egna publika värden för `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` och `EXPO_PUBLIC_CUSTOMER_API_URL`. Ange även `EXPO_PUBLIC_CONTRACT_WEB_ORIGIN` för återställning av lösenord och koppling av laddkonto via webbplatsens `/login/forgot-password` och `/mina-sidor/laddning`. Adresserna ska vara HTTPS-ursprung utan sökväg. Kund-API har som standard prefixet `/api/mobile/customer`. Det kan bytas med `EXPO_PUBLIC_CUSTOMER_API_PATH`. Det separata konfigurationsanropet använder alltid `/api/mobile/config`.
+
+Appen behöver en aktiv konfiguration enligt `packages/mobile-foundation/src/mobileConfig.ts`, med `charging: "available"` och `chargingModules: { version: 1, planning: true }`. Den döljer redigeraren vid paus, konfigurationsfel eller obligatorisk uppdatering. Utloggning är fortfarande tillgänglig. Övriga kundvyer, abonnemangsköp, fakturor, familjedelning och batteriprov ingår inte i den här vyn. Delade källfiler innehåller även andra kundfunktioner. Paketet är avsett för intern integration och kräver en genomgång före extern källkodsdistribution.
+
+Vid anslutning till Gridex måste bygget ange `EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL=preview` eller `store`. Ange även egna byggnummer i appkonfigurationen inför distribution. Den installerade appen skickar automatiskt `X-Gridex-App` med plattform, kanal, app-id, version, byggnummer och OS-version. Servern behöver godkänna kombinationen av de första fem fälten i `GRIDEX_MOBILE_CHARGING_BUILDS` och ha `GRIDEX_MOBILE_CHARGING_ENABLED=true`. Svar på konfigurationsanrop för registrerade installationer ska vara privata och inte cachelagras. Ett anonymt anrop utan installationsuppgifter kan inte visa om laddning är aktiverad för ett specifikt bygge.
+
+## Webb
+
+Använd React 19 och Tailwind CSS 4. Inkludera `packages/charging-optimizer` i Tailwinds källor. Behåll mappstrukturen för `packages/mobile-foundation`. Importera komponenten i en klientkomponent. Använd en validerad profil från `defineMobileBrand` eller samma `activeBrand` som mobilappen.
+
+```tsx
+import { ChargingOptimizer } from './packages/charging-optimizer/ChargingOptimizer'
+import { activeBrand } from './apps/mobile/brands/active.mjs'
+
+<ChargingOptimizer brand={activeBrand} account={account.id} cars={cars}
+  access={account.energyAccess ?? 'none'} call={requestPlan} />
+```
+
+Värdappen tillhandahåller inloggning, kontoväljare, sidindelad lista med bilar och `requestPlan(input, signal)` som returnerar själva värdet av `data.charging`. Avmontera komponenten vid utloggning, byte av användare eller spärr. Låt servern verifiera åtkomst till konto och bil på varje anrop.
+
+## Tjänstekontrakt
+
+Exempelservern i `packages/customer-backend` visar hur vanliga kunduppgifter läses. Laddning kräver en riktig anslutning till en partneranpassad laddtjänst. Kunddata, produktbehörigheter, driftsmiljö och nycklar följer inte med. Ett varumärkes-id styr enbart presentationen och avgränsar lokal lagring.
+
+* Hämta konton och bilar med `GET /charging/overview` under kundprefixet enligt `charging.openapi.json`. Kontots `energyAccess` måste vara `plan` för redigering eller `next` för att enbart läsa en tilldelad avresa. Okänt eller saknat läge stänger planeringen.
+* Skicka `POST /charging/plan` som JSON, högst 2048 byte, med kundens verifierade session. Pilotoperationen beskrivs här separat från OpenAPI för läsanropen. Kroppen har `apiVersion: 2`, `account`, `vehicle` och `action`. Grunderna är `load`, `preview`, `save` och `clear`. `save` och `clear` ska kontrollera den senast lästa versionen och öka den exakt en gång. Vid konflikt måste kunden hämta om schemat. Förarrollen använder enbart `nextDeparture` med gällande tilldelning.
+* Mobilen läser svar i `{data:{charging:...}}`. Följ `body`, `decode` och `Preview` i `packages/mobile-foundation/src/energyPlan.ts`. Skicka samma konto och bil i svaret. Prognoser har `execution: "not_dispatched"`. Tider anges i Unix-millisekunder, energi i kWh, effekt i kW, priser i öre/kWh och kostnad i kronor. Okänt pris ska vara null. Spot är en referens exklusive moms, nät och påslag.
+* Vid Gridex-integration krävs godkänd kontokoppling, aktiv laddprodukt, laddplanering i båda tjänsterna och databasstöd för scheman. Aktivering av delade avresetider är separat. Signering och operatörsbehörigheter stannar på servern.
+* Verifiera med två isolerade partnerkonton, återkallad länk, dubbla sparförsök, gammal version, återgång från bakgrundsläge, förlorad nätanslutning och utloggning på signerade enheter före lansering.

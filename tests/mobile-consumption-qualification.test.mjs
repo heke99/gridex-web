@@ -19,6 +19,8 @@ test('the common PR check scopes customer, consumption, shared inputs and docume
   ['app/api/mobile/customer/profile/route.ts', [true, false, true]],
   ['app/api/mobile/customer/consumption/route.ts', [true, true, true]],
   ['apps/mobile/src/CustomerAccess.tsx', [true, true, true]],
+  ['packages/charging-optimizer/VehiclePlan.tsx', [false, false, true]],
+  ['tests/energy-plan.test.mjs', [false, false, true]],
   ['packages/customer-backend/consumption.mjs', [false, true, true]],
   ['docs/openapi/customer-portal-v1.json', [true, true, true]],
   ['supabase/migrations/customer_data.sql', [true, true, true]],

@@ -1,0 +1,14 @@
+{
+  "variant": "charging-optimizer",
+  "brand": {
+    "id": "ladd-demo",
+    "displayName": "Ladddemo",
+    "supportUrl": "https://example.com/kundservice",
+    "theme": {
+      "canvas": "#0B1722", "surface": "#142738", "text": "#F6FAFF",
+      "muted": "#B5C8DB", "accent": "#66E3BD", "accentText": "#071B15"
+    }
+  },
+  "applicationId": "com.example.ladddemo",
+  "scheme": "ladd-demo"
+}

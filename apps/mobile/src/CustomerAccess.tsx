@@ -34,8 +34,8 @@ export type CustomerPushControls = {
 };
 
 const labels: Record<Resource, string> = { contracts: 'Avtal', sites: 'Anläggningar', invoices: 'Fakturor', support: 'Support', profile:'Profil', notifications:'Meddelanden', documents:'Dokument', powers:'Fullmakter', acceptances:'Godkännanden' };
-export function CustomerAccess({ brand, consumption = false, charging = false, config, customerLinks, push, signedOutNotice }: { brand: MobileBrand; consumption?: boolean; charging?: boolean; config?: MobileConfig | null; customerLinks?: CustomerAppLinkState; push?: CustomerPushControls; signedOutNotice?: React.ReactNode }) {
-  const a = useCustomerAccount(brand.id, consumption || charging, charging ? undefined : customerLinks);
+export function CustomerAccess({ brand, consumption = false, charging = false, config, customerLinks, push, signedOutNotice }: { brand: MobileBrand; consumption?: boolean; charging?: boolean | 'optimizer'; config?: MobileConfig | null; customerLinks?: CustomerAppLinkState; push?: CustomerPushControls; signedOutNotice?: React.ReactNode }) {
+  const a = useCustomerAccount(brand.id, consumption || !!charging, charging ? undefined : customerLinks);
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [linkError, setLinkError] = useState('');
   const [invoiceQuestion, setInvoiceQuestion] = useState<string | null>(null);
@@ -115,7 +115,9 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
     void a.login(email, password);
   };
   const t = brand.theme;
+  const optimizerOnly = charging === 'optimizer';
   const modules = config?.chargingModules;
+  const planningEnabled = config?.charging === 'available' && modules?.planning === true;
   const listResource = a.resource === 'invoiceDetail' ? 'invoices' : a.resource === 'supportDetail' ? 'support' : a.resource;
   const visibleRows = a.resource === 'notifications' && unread ? a.rows?.filter(row => row.status === 'unread' && !row.readAt) : a.rows;
   const feature = charging ? undefined : mobileFeatureForResource(consumption ? 'consumption' : a.resource);
@@ -162,18 +164,18 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
       {!charging && a.linkNotice && <Text accessibilityRole="alert" style={{ color: t.text }}>{a.linkNotice}</Text>}
       {paused && <Text accessibilityRole="alert" style={{ color: t.text }}>Funktionen är tillfälligt otillgänglig i appen.</Text>}
       {consumption && !paused && <ConsumptionPanel theme={t} read={a.readConsumption} initialPreference={a.consumptionPreference} onPreferenceChange={a.setConsumptionPreference} />}
-      {charging && a.account && !chargingTarget && (modules?.family ?? (process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true')) &&
+      {charging && !optimizerOnly && a.account && !chargingTarget && (modules?.family ?? (process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true')) &&
         <FamilySharing key={'family-'+a.account} call={a.planEnergy} theme={t}/>}
-      {charging && a.account && !chargingTarget && (modules?.independent ?? (process.env.EXPO_PUBLIC_GRIDEX_INDEPENDENT_BATTERY==='true')) &&
+      {charging && !optimizerOnly && a.account && !chargingTarget && (modules?.independent ?? (process.env.EXPO_PUBLIC_GRIDEX_INDEPENDENT_BATTERY==='true')) &&
         <IndependentBatteryEditor key={'battery-sites-'+a.account} call={a.planEnergy} theme={t}/>}
-      {charging && a.account && (chargingTarget && pendingLink ? (
+      {charging && a.account && (!optimizerOnly || planningEnabled) && (chargingTarget && pendingLink ? (
         chargingLinkExpired || (chargingLinkAccount && chargingLinkAccount !== a.account)
           ? <View><Text accessibilityRole="alert" style={{color:t.text}}>Länken kunde inte öppnas för det aktuella kundkontot.</Text>
             <Pressable accessibilityRole="button" style={button} onPress={dismissChargingTarget}><Text style={{color:t.accentText}}>Tillbaka till Laddning</Text></Pressable></View>
           : chargingLinkAccount === a.account
             ? <ChargingDetailPanel key={`${a.account}:${chargingLinkSequence}`} target={chargingTarget} theme={t} read={a.readChargingDetail} back={dismissChargingTarget} />
             : <ActivityIndicator accessibilityLabel="Verifierar kundkontot" color={t.accent} />
-      ) : <ChargingPanel modules={modules} planEnergy={a.planEnergy} key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
+      ) : <ChargingPanel optimizerOnly={optimizerOnly} modules={modules} planEnergy={a.planEnergy} key={a.account} theme={t} read={a.readCharging} readOrders={a.readChargingOrders}
         readVehicles={a.readChargingVehicles} readFleetCosts={a.readChargingFleetCosts} readFleetVehicleCosts={a.readChargingFleetVehicleCosts}
         readFleetUnassignedCosts={a.readChargingFleetUnassignedCosts}
         readHomeSettlements={a.readChargingHomeSettlements}

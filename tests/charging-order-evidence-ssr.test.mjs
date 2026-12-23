@@ -30,6 +30,16 @@ test('the private web order renders verified terms evidence with only the publis
     headers:{cookie:fixtureSessionCookie+'=verified'},
   });
   const {default:Page} = await import('../app/mina-sidor/laddning/[kind]/[reference]/page.tsx');
+  await t.test('completed charging details render the measured kWh and SEK including VAT',async () => {
+    globalThis.fetch=async (url,options)=>{
+      assert.equal(url,`${api}/v1/gridex/charging/sessions/${reference}`);
+      assert.equal(options.cache,'no-store');
+      return Response.json({id:reference,accountId,vehicleId:accountId,plate:'DEMO01',status:'completed',createdAt:at,
+        energyWh:12345,costIncludingVatMinor:1724});
+    };
+    const markup=renderToStaticMarkup(await withBrowserSession(target,sessions,()=>Page({params:Promise.resolve({kind:'sessioner',reference})})));
+    assert.match(markup,/12,345\s*kWh · 17,24\s*kr inkl\. moms/);
+  });
   const render = async (termsVersion,termsDocument,withdrawalDeadline='2026-12-24') => {
     globalThis.fetch = async (url,options) => {
       assert.equal(url,`${api}/v1/gridex/charging/orders/${reference}`);

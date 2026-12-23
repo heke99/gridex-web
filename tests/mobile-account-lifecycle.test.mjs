@@ -1541,7 +1541,7 @@ test('native current charging uses the independent account-scoped list and prese
     id: activeChargeId(index), plate: `ACTIVE${index}`, vehicleId: activeChargeVehicle,
     status: statuses[index % statuses.length], createdAt: activeChargeDate,
   }));
-  const terminal = { id: activeChargeId(26), vehicleId: activeChargeVehicle, status: 'completed', createdAt: activeChargeDate, energyWh: 2000 };
+  const terminal = { id: activeChargeId(26), vehicleId: activeChargeVehicle, status: 'completed', createdAt: activeChargeDate, energyWh: 12345, costIncludingVatMinor: 1724 };
   const unnamedActive = { id: activeChargeId(27), vehicleId: activeChargeVehicle, status: 'charging', createdAt: activeChargeDate, energyWh: null };
   const queries = [], opened = [];
   const read = async query => {
@@ -1568,7 +1568,7 @@ test('native current charging uses the independent account-scoped list and prese
     })); });
     const initial = rendered();
     assert.match(initial, /Aktuell laddning.*ACTIVE0.*Start begärd.*ACTIVE1.*Status kontrolleras.*ACTIVE2.*Pågår.*ACTIVE3.*Stopp begärt.*Fler aktuella laddningar finns/);
-    assert.match(initial, /Laddhistorik.*HIST123.*Slutförd.*2 kWh/);
+    assert.match(initial, /Laddhistorik.*HIST123.*Slutförd · 12,345\s+kWh · 17,24\s+kr inkl\. moms/);
     assert.doesNotMatch(initial.slice(initial.indexOf('Laddhistorik')), /Pågår|ACTIVE/);
     await press(/ACTIVE2 · Pågår/);
     assert.deepEqual(opened, [activeChargeId(2)]);

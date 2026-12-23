@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 const shared = /^(?:apps\/mobile\/|packages\/mobile-foundation\/|lib\/(?:mobile|ops|supabase|customerPortal)\/|app\/api\/mobile\/config\/|docs\/openapi\/|supabase\/migrations\/|package(?:-lock)?\.json$|env\.example$)/;
 const customer = /^(?:app\/api\/(?:mobile\/customer|web\/customer(?:-portal)?|customer-support|internal\/customer-portal)\/|app\/(?:dashboard|login|auth|webhooks)\/|components\/customer\/|lib\/support\/|packages\/customer-backend\/(?:handler|projection|package)\.|scripts\/mobile-integration\/|\.github\/workflows\/mobile-customer-qualification\.yml$)/;
 const consumption = /^(?:app\/api\/(?:mobile|web)\/customer\/(?:consumption|metering|sites)|packages\/customer-backend\/|scripts\/consumption-integration\/|tests\/mobile-consumption-|\.github\/workflows\/mobile-consumption-qualification\.yml$)/;
-const portability = /^(?:tests\/mobile-|docs\/mobile\/|scripts\/(?:export-mobile|check-mobile-readiness|verify-mobile)|\.github\/workflows\/mobile-portability\.yml$)/;
+const portability = /^(?:packages\/charging-optimizer\/|tests\/energy-plan\.test\.mjs$|tests\/mobile-|docs\/mobile\/|scripts\/(?:export-mobile|check-mobile-readiness|verify-mobile)|\.github\/workflows\/mobile-portability\.yml$)/;
 
 export function qualificationScope(files) {
   const relevant = (pattern) => files.some(file => pattern.test(file));

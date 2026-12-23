@@ -391,3 +391,7 @@ Each command evaluates its EAS profile with both platform identifiers required.
 Local dotenv loading is disabled. Compare the printed identifiers and version
 with the intended app listing. The check never uploads a build or reads a
 private signing key. It cannot verify the settings stored remotely on EAS.
+
+## White-label charging optimizer
+
+See [the charging optimizer guide](../../docs/mobile/portable-optimizer.md) and [example profile](../../docs/mobile/optimizer.example.json) for the optional native and web planning interface.

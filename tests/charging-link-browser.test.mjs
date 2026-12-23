@@ -23,6 +23,7 @@ const portalCookie = 'fixture-portal-session';
 const install = 'ios/preview/se.gridex.fixture/1.2.3/4/18.0';
 const createdAt = '2026-12-10T12:00:00.000Z';
 const localFetch = globalThis.fetch;
+const planEnabled = process.env.CHARGING_FIXTURE_PLAN === 'true';
 const fleetExportEnabled = process.env.CHARGING_FIXTURE_FLEET_EXPORT === 'true';
 const breakdownEnabled = fleetExportEnabled || process.env.CHARGING_FIXTURE_FLEET_BREAKDOWN === 'true';
 const fleetEnabled = breakdownEnabled || process.env.CHARGING_FIXTURE_FLEET === 'true';
@@ -43,7 +44,8 @@ async function chargingSsr(t) {
   const { renderToReadableStream } = await import('react-dom/server');
   const routes = new URL('../app/mina-sidor/laddning/', import.meta.url).href;
   const invoices = new URL('../app/dashboard/invoices/page.tsx', import.meta.url).href;
-  const matches = url => url === invoices || url?.startsWith(routes);
+  const optimizer = new URL('../packages/charging-optimizer/', import.meta.url).href;
+  const matches = url => url === invoices || url?.startsWith(routes) || url?.startsWith(optimizer);
   const sessionFixture = new URL('./fixtures/gridex-link-browser-session.mjs', import.meta.url).href;
   const hooks = registerHooks({
     resolve(specifier, context, next) {
@@ -512,15 +514,17 @@ async function webSessionCookie(context, origin, value) {
   await context.addCookies([{ name: fixtureSessionCookie, value, url: origin, secure: true, httpOnly: true, sameSite: 'Lax' }]);
 }
 
-function browserRequest(page, path, session) {
-  return page.evaluate(async ({ path, session, install }) => {
+function browserRequest(page, path, session, body) {
+  return page.evaluate(async ({ path, session, install, body }) => {
     const headers = session ? { authorization: `Bearer ${session}`, 'X-Gridex-App': install } : {};
-    const response = await fetch(path, { headers, cache: 'no-store' });
+    const response = await fetch(path, body === undefined ? { headers, cache: 'no-store' } : {
+      method:'POST', headers:{...headers,'content-type':'application/json'}, body:JSON.stringify(body),
+    });
     return {
       status: response.status, cache: response.headers.get('cache-control'),
       requestId: response.headers.get('x-request-id'), data: await response.json(),
     };
-  }, { path, session, install });
+  }, { path, session, install, body });
 }
 
 test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback use the isolated charging platform', { timeout: 45_000 }, async t => {
@@ -591,7 +595,12 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
     GRIDEX_MOBILE_CHARGING_ENABLED: 'true', GRIDEX_MOBILE_CHARGING_BUILDS: 'ios/preview/se.gridex.fixture/1.2.3/4',
     GRIDEX_MOBILE_CONFIG_ENABLED: 'false',
   });
+  if (planEnabled) {
+    applyEnv({GRIDEX_PLAN_PILOT:'true', GRIDEX_PLAN_EXCEPTIONS:'false', GRIDEX_DEPARTURE_GRANTS:'false'});
+    await stack.pg.exec(readFileSync(join(chargingCheckout,'database/optional/gridex-customer-schedules.sql'),'utf8'));
+  }
   const { GET: linkGet, POST: linkPost } = await import('../app/api/charging/link/[action]/route.ts');
+  const { POST: mobilePlan } = await import('../app/api/mobile/customer/charging/plan/route.ts');
   const { GET: mobileOverview } = await import('../app/api/mobile/customer/charging/overview/route.ts');
   const { GET: mobileOrders } = await import('../app/api/mobile/customer/charging/orders/route.ts');
   const { GET: mobileDetail } = await import('../app/api/mobile/customer/charging/[kind]/[reference]/route.ts');
@@ -640,6 +649,7 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
       }
       if (url.pathname.startsWith(mobile)) {
         const resource = url.pathname.slice(mobile.length);
+        if (resource === 'plan' && request.method === 'POST') return mobilePlan(request);
         const readList = mobileReads.get(resource);
         if (readList) return readList(request);
         const totals = mobileBreakdown && vehicleTotalsPath.exec(resource);
@@ -790,6 +800,55 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
     assert.equal((await browserRequest(page, '/fixture/web/laddsession/' + customer.chargingSession)).data.id, customer.chargingSession);
   }
 
+  if (process.env.CHARGING_FIXTURE_RECEIPT === 'true') await t.test('one verified meter receipt reaches both Gridex Web and mobile history and detail', async () => {
+    const { recordSessionReceipt } = await fromCharging('src/session-receipt.mjs');
+    const {account, vehicle, chargingSession, webSession} = combined;
+    const providerSessionId='sim-'+chargingSession;
+    const endedAtMs=Date.now()-10000;
+    await stack.pg.query(`UPDATE charging_subscription.sessions SET provider_session_id=$2,
+      created_at=now()-interval '1 hour',updated_at=now() WHERE id=$1`,[chargingSession,providerSessionId]);
+    const receipt={provider:'fixture',evseId:'fixture',vehicleId:vehicle,providerSessionId,
+      verified:true,reference:'simulation',revision:1,meterEpoch:'meter',endMeterEpoch:'meter',
+      startedAtMs:endedAtMs-1800000,endedAtMs,startWh:10000,endWh:22345,
+      currency:'SEK',vatIncluded:true,costIncludingVatMinor:1724};
+    assert.equal(await recordSessionReceipt(stack.db,{accountId:account,sessionId:chargingSession,receipt}),'stored');
+    const webHistory=await browserRequest(second.page,'/fixture/web/overview');
+    const webDetail=await browserRequest(second.page,'/fixture/web/laddsession/'+chargingSession);
+    const appHistory=await browserRequest(second.page,mobile+'overview',webSession);
+    const appDetail=await browserRequest(second.page,mobile+'sessions/'+chargingSession,webSession);
+    for(const row of [webHistory.data.sessions[0],webDetail.data,appHistory.data.data.charging.sessions[0],appDetail.data.data.charging]){
+      assert.equal(row.id,chargingSession);
+      assert.equal(row.energyWh,12345);
+      assert.equal(row.costIncludingVatMinor,1724);
+      assert.equal(row.meterEpoch,undefined);
+    }
+  });
+
+  const planRequest = (action, input = {}) => browserRequest(first.page, mobile+'plan', chargingOnly.webSession, {
+    apiVersion:2, account:chargingOnly.account, vehicle:chargingOnly.vehicle, action, ...input,
+  });
+  if (planEnabled) await t.test('owner can plan without sharing departures, and a repeated save cannot overwrite a schedule', async () => {
+    const account = (await browserRequest(first.page,mobile+'overview',chargingOnly.webSession)).data.data.charging.accounts[0];
+    assert.equal(account.energyAccess,'plan');
+    const schedule = {days:[(new Date().getUTCDay()+2)%7+1],departure:'07:00',kw:6,goal:{unit:'kWh',amount:0.5},tariff:{kind:'fixed',ore:112}};
+    const read = async (action, input) => {
+      const result = await planRequest(action,input);
+      assert.equal(result.status,200);
+      assert.ok(result.requestId);
+      assert.equal(result.data.data.charging.account,chargingOnly.account);
+      assert.equal(result.data.data.charging.vehicle,chargingOnly.vehicle);
+      return result.data.data.charging;
+    };
+    assert.equal((await read('load')).version,0);
+    assert.equal((await read('save',{version:0,schedule})).version,1);
+    assert.equal((await read('save',{version:0,schedule})).conflict,true);
+    assert.deepEqual((await read('load')).rule,schedule);
+    const preview = await read('preview',{schedule});
+    assert.equal(preview.execution,'not_dispatched');
+    assert.equal(preview.cost,0.56);
+    assert.equal((await read('clear',{version:1})).version,2);
+    assert.equal((await read('load')).rule,null);
+  });
   if (fleet) await t.test('fleet vehicles and sealed costs honor live company membership across Web and app', async () => {
     const connect = async person => {
       const customer = registerBrowserCustomer(person, sessions, tokens);
@@ -805,6 +864,7 @@ test('Gridex Web browser linking, scoped Web and app reads, revoke and rollback 
   assert.equal((await revoked).status(), 303);
   await first.page.waitForURL(sites.webOrigin + overview);
   assert.equal((await browserRequest(first.page, '/fixture/web/overview')).status, 403);
+  if (planEnabled) assert.equal((await planRequest('load')).status,403);
   assert.equal((await browserRequest(first.page, mobile + 'orders/' + chargingOnly.order, chargingOnly.webSession)).status, 403);
   assert.equal((await browserRequest(second.page, '/fixture/web/overview')).status, 200);
 

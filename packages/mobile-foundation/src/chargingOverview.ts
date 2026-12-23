@@ -71,7 +71,7 @@ export type ChargingOverview = {
     id:string; vehicleId:string; contract:string; billing:string; endsAt:string
     plate?:string; withdrawalState?:'paused'|'ended'; cancellation?:ChargingCancellation; homeSettlementAvailable?:boolean
   }[]
-  sessions: {id:string; vehicleId:string; status:string; createdAt:string; energyWh:number|null}[]
+  sessions: {id:string; vehicleId:string; status:string; createdAt:string; energyWh:number|null; costIncludingVatMinor?:number|null}[]
   activeSessions?: {items:ActiveChargingSession[]; hasMore:boolean}
   page: { hasMore:boolean; nextCursor:string|null }
 }
@@ -258,6 +258,22 @@ export function formatChargingFleetEnergy(wh: string) {
   return `${formatFleetQuantity(wh, 3, false)}\u00a0kWh`
 }
 
+function sessionCost(row: Record<string,unknown>) {
+  const cost = row.costIncludingVatMinor
+  if (row.status !== 'completed' || cost === undefined || row.energyWh == null) return {}
+  return {costIncludingVatMinor: typeof cost === 'number' && Number.isSafeInteger(cost) ? cost : null}
+}
+
+export function formatChargingSession(session: {status:string; energyWh?:number|null; costIncludingVatMinor?:number|null}) {
+  if (session.status !== 'completed') return ''
+  const {energyWh, costIncludingVatMinor:cost} = session
+  if (energyWh == null || !Number.isSafeInteger(energyWh) || energyWh < 0) return 'Mätvärde saknas'
+  const energy = formatChargingFleetEnergy(String(energyWh))
+  if (cost === undefined) return energy
+  if (cost === null || !Number.isSafeInteger(cost)) return energy + ' · Kostnad saknas'
+  return energy + ' · ' + formatChargingFleetAmount(String(cost)) + ' inkl. moms'
+}
+
 function parsePage(value: unknown): ChargingOverview['page'] {
   const page = record(value)
   if (page.hasMore === true && isChargingCursor(page.nextCursor)) return {hasMore:true,nextCursor:page.nextCursor}
@@ -310,6 +326,7 @@ export function parseChargingOverview(payload: unknown, requestedAccount?: strin
     })),
     sessions: rows(result.sessions,row => ({
       id:id(row.id),vehicleId:id(row.vehicleId),status:member(row.status,chargingSessionStatuses),createdAt:date(row.createdAt),
+      ...sessionCost(row),
       energyWh:typeof row.energyWh === 'number' && Number.isSafeInteger(row.energyWh) && row.energyWh >= 0 ? row.energyWh : null,
     })),
     ...(result.activeSessions === undefined ? {} : {activeSessions:parseActiveSessions(result.activeSessions)}),
@@ -325,6 +342,7 @@ export type ChargingDetail = {
   status: string
   createdAt: string
   energyWh: number | null
+  costIncludingVatMinor?: number | null
   withdrawalDeadline?: string
   paymentHeldForElectricity?: true
   checkoutFailure?: ChargingCheckoutFailure
@@ -353,7 +371,7 @@ type ChargingTermsDocumentEvidence = {
 }
 
 const refundLabels={partial:'Delvis återbetald',pending:'Återbetalning behandlas',review:'Ärendet stäms av'}
-export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'agreement' | 'initialInvoiceAvailable' | 'withdrawal' | 'withdrawalDeadline'> & {refundStatus?:keyof typeof refundLabels}
+export type ChargingOrder = Omit<ChargingDetail, 'energyWh' | 'costIncludingVatMinor' | 'agreement' | 'initialInvoiceAvailable' | 'withdrawal' | 'withdrawalDeadline'> & {refundStatus?:keyof typeof refundLabels}
 
 export type ChargingOrders = {
   accountId: string
@@ -591,6 +609,7 @@ export function parseChargingDetail(payload: unknown, target: ChargingAppTarget)
     status: member(row.status, session ? chargingSessionStatuses : chargingOrderStatuses),
     createdAt: date(row.createdAt),
     energyWh,
+    ...(session ? sessionCost(row) : {}),
     ...(!session ? parseChargingCheckoutFailure(row) : {}),
     ...(acceptedOrder && row.agreement !== undefined ? {agreement:parseChargingOrderAgreement(row.agreement)} : {}),
     ...(acceptedOrder && typeof row.withdrawalDeadline==='string' && /^\d{4}-\d{2}-\d{2}$/.test(row.withdrawalDeadline) &&

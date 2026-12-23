@@ -55,7 +55,10 @@ try {
     await expectPublicSkipLink(page)
     await expect(page.getByRole('link', { name: 'Fråga Gridex om kompatibilitet och täckning' }))
       .toHaveAttribute('href', 'mailto:support@gridex.se?subject=Laddkompatibilitet')
-    await expect(page.getByRole('link', { name: 'Öppna Energiguiden' })).toHaveAttribute('href', '/energiguide')
+    await expect(page.getByRole('link', { name: 'Energiguiden', exact: true })).toHaveAttribute('href', '/energiguide')
+    await expect(page.getByRole('link', { name: 'Logga in på Mina sidor för att se om du har tillgång till laddplanering' }))
+      .toHaveAttribute('href', '/mina-sidor/laddning#laddplan')
+    await expect(page.getByRole('link', { name: 'Öppna frågeformuläret' })).toHaveAttribute('href', '/kundservice/laddning')
     await expect(page.locator('a[href="https://flexexa.com/app"]')).toHaveCount(0)
     if (portalReady) {
       await expect(page.getByRole('link', { name: 'Logga in i laddportalen' })).toHaveAttribute('href', portal + '/')

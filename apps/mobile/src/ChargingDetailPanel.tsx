@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native'
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import type { ChargingAppTarget } from '../../../packages/mobile-foundation/src/customerAppLink';
 import {
-  chargingDetailLabel, chargingOrderTermsDocument, chargingWithdrawalLabel, formatChargingFleetAmount, type ChargingDetail,
+  formatChargingSession, chargingDetailLabel, chargingOrderTermsDocument, chargingWithdrawalLabel, formatChargingFleetAmount, type ChargingDetail,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import { customerWebOrigin } from './accountClient';
@@ -13,7 +13,6 @@ import type { ChargingReadError } from './ChargingPanel';
 export type ChargingDetailRead = (target: ChargingAppTarget, signal: AbortSignal) =>
   Promise<{data: ChargingDetail} | {error: ChargingReadError}>;
 
-const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 });
 
 export function ChargingDetailPanel({target, theme, read, back}: {
   target: ChargingAppTarget; theme: MobileBrand['theme']; read: ChargingDetailRead; back: () => void;
@@ -70,7 +69,8 @@ export function ChargingDetailPanel({target, theme, read, back}: {
       <Text style={text}>{chargingDetailLabel(target, value.data)}</Text>
       <Text style={text}>{formatCustomerDate(value.data.createdAt)}</Text>
       {value.data.plate && <Text style={text}>Bil: {value.data.plate}</Text>}
-      {value.data.energyWh !== null && <Text style={text}>{energy.format(value.data.energyWh / 1000)} kWh</Text>}
+      {target.section === 'laddsession' && value.data.status === 'completed' &&
+        <Text style={text}>{formatChargingSession(value.data)}</Text>}
       {order?.initialInvoiceAvailable === true && (order.status === 'paid' || order.status === 'refunded') && <>
         <Pressable accessibilityRole="link" style={action} onPress={() => void openInitialInvoice(order)}>
           <Text style={{color:theme.accent}}>Kontrollera abonnemangets första faktura på webben</Text>

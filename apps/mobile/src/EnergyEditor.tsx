@@ -49,7 +49,7 @@ function Editor({account,vehicle,call,theme,onDirty}:Props&{vehicle:string;onDir
   accessibilityState={{selected:active,disabled:busy}} onPress={fn} style={{padding:12,minHeight:44,borderRadius:8,borderWidth:1,borderColor:active?theme.accent:theme.muted}}>
   <Text style={{color:active?theme.accent:theme.text,textDecorationLine:active?'underline':'none'}}>{label}</Text></Pressable>
  const inputs=(keys:(keyof Form)[])=>fields(f).filter(([k])=>keys.includes(k)).map(([k,label])=><View key={k}><Text style={text}>{label}</Text>
-   <TextInput accessibilityLabel={label} editable={!busy} value={String(f[k]??'')} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/>{validate&&<Text style={text}>{fieldError(f,k)}</Text>}</View>)
+   <TextInput inputAccessoryViewID="gridex-keyboard-tools" accessibilityLabel={label} editable={!busy} value={String(f[k]??'')} onChangeText={v=>change({[k]:v})} style={{...text,minHeight:44,borderBottomWidth:1,borderColor:theme.muted}}/>{validate&&<Text style={text}>{fieldError(f,k)}</Text>}</View>)
  return <View style={{gap:10}}>
   <Text style={text}>Förslag från nu i svensk tid. Du styr själv laddningen. Hämta schemat innan du ändrar det.</Text>
   {planningSites&&<View><Text style={text}>Plats för veckoschemat</Text>

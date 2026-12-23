@@ -1,4 +1,4 @@
-import { chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
+import { formatChargingSession, chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, isActiveChargingSession } from '@/packages/mobile-foundation/src/chargingOverview'
 import {FamilySharing,Plan,Battery,IndependentBattery} from './Plan'
 import Link from 'next/link'
 import type { Metadata } from 'next'
@@ -10,7 +10,6 @@ import { chargingSessionTime, formatCustomerDateTime } from '@/packages/mobile-f
 
 const path = '/mina-sidor/laddning'
 const date = new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'})
-const energy = new Intl.NumberFormat('sv-SE',{maximumFractionDigits:2})
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title:'Laddning – Mina sidor',robots:{index:false,follow:false} }
@@ -214,7 +213,7 @@ async function ChargingContent({searchParams}: {searchParams: Record<string,stri
           <ChargingSessionLink id={session.id} createdAt={session.createdAt} plate={plate.get(session.vehicleId)} />
           {plate.has(session.vehicleId) && <span>{plate.get(session.vehicleId)}</span>}
           <span>{chargingSessionLabels[session.status] ?? 'Status saknas'}</span>
-          {session.energyWh !== null && <span>{energy.format(session.energyWh / 1000)} kWh</span>}
+          {session.status === 'completed' && <span>{formatChargingSession(session)}</span>}
         </li>)}</ul> : <p>{historyEmpty}</p>}
         {overview.page.hasMore && <Link className="inline-flex min-h-11 items-center underline" href={path + '?' + next.toString()}>Visa äldre laddningar</Link>}
       </section>

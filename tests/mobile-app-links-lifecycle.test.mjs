@@ -126,7 +126,7 @@ test('a cold charging link waits for login and keeps its bound session away from
     if (url.pathname === detailPath) {
       assert.equal(new Headers(options.headers).get('authorization'), 'Bearer session-for-customer-a');
       return Response.json({ data:{ charging:{ id:chargingSession, accountId:'11111111-1111-4111-8111-111111111111',
-        vehicleId:'22222222-2222-4222-8222-222222222222', plate, status:'completed', createdAt:'2026-12-10T12:00:00.000Z', energyWh:2400 } } });
+        vehicleId:'22222222-2222-4222-8222-222222222222', plate, status:'completed', createdAt:'2026-12-10T12:00:00.000Z', energyWh:12345, costIncludingVatMinor:1724 } } });
     }
     if (url.pathname === '/api/mobile/customer/contracts') return contracts();
     assert.fail(`Unexpected synthetic customer path: ${url.pathname}`);
@@ -147,6 +147,7 @@ test('a cold charging link waits for login and keeps its bound session away from
   });
   await act(async () => view.root.findAllByType('Pressable').find(node => node.props.testID === 'customer-login-submit').props.onPress());
   assert.match(content(), /Laddsession.*OWN123/);
+  assert.match(content(), /12,345\s*kWh · 17,24\s*kr inkl\. moms/);
   assert.deepEqual(detailReads().map(({ auth }) => auth), ['Bearer session-for-customer-a']);
   const savedLink = JSON.parse(storage.get(key));
   assert.equal(savedLink.account, 'customer-a');
@@ -489,4 +490,61 @@ test('Android back leaves an open detail for its list and is otherwise left to t
     screen(list);
     assert.equal(listeners.length, 0);
   }
+});
+
+test('partner optimizer loads and previews a car without commerce, and drops the editor on a pause', async t => {
+  await setup(t, null, 'customer-a');
+  const { ChargingOptimizerApp } = await import('../apps/mobile/src/ChargingOptimizerApp.tsx');
+  const { gridexBrand } = await import('../apps/mobile/brands/gridex.mjs');
+  const brand = { ...gridexBrand, id:'partner-test', displayName:'Partner Demo', supportUrl:'https://partner.test/help' };
+  const fixture = globalThis.__customerAppLinkFixture;
+  const config = {charging:'available',chargingModules:{planning:true, independent:true, battery:true, family:true}};
+  const opened = [];
+  fixture.open = async url => opened.push(url);
+  fixture.mobileConfig = {config};
+  t.after(() => { delete fixture.mobileConfig; delete fixture.open; });
+  const account='22222222-2222-4222-8222-222222222222';
+  const vehicle='33333333-3333-4333-8333-333333333333';
+  let energyAccess = 'plan';
+  const actions = [];
+  const rule = {days:[1,2],departure:'07:00',kw:6,goal:{unit:'kWh',amount:.5},tariff:{kind:'fixed',ore:112}};
+  stub = (url, options) => {
+    if (new URL(url).pathname.endsWith('/overview')) return Response.json({data:{charging:{
+      accountId:account, accounts:[{id:account,name:'Demo',kind:'personal',energyAccess}],
+      vehicles:[{id:vehicle,plate:'DEMO11',verified:true}],subscriptions:[],sessions:[],page:{hasMore:false,nextCursor:null},
+    }}});
+    const body = JSON.parse(options.body);
+    actions.push(body);
+    const from = Date.now(), deadline = from+900000;
+    return Response.json({data:{charging:body.action==='load' ? {account,vehicle,version:1,rule} :
+      {account,vehicle,deadline,required:.5,delivered:.5,missing:0,ready:from+300000,earliest:from+300000,
+       execution:'not_dispatched',complete:true,cost:.56,projected:null,slots:[{from,to:deadline,kwh:.5,ore:112,cost:.56}]}}});
+  };
+  const render = () => React.createElement(ChargingOptimizerApp,{brand});
+  const content = () => view.root.findAllByType('Text').map(node=>node.children.join('')).join(' ');
+  await act(async () => { view = Renderer.create(render()); });
+  assert.match(content(), /Partner Demo/);
+  assert.doesNotMatch(content(),/Gridex|Laddhistorik|Abonnemang|Batteri|Elavtal/i);
+  await tap('DEMO11');
+  await tap('Hämta schema');
+  const keyboardTools = view.root.findByType('InputAccessoryView');
+  assert.equal(keyboardTools.props.nativeID,'gridex-keyboard-tools');
+  assert.equal(view.root.findByProps({accessibilityLabel:'Mål (kWh)'}).props.inputAccessoryViewID,keyboardTools.props.nativeID);
+  await tap('Visa förslag');
+  assert.match(content(), /0,56 kr/);
+  assert.deepEqual(actions.map(x=>[x.action,x.account,x.vehicle]),[['load',account,vehicle],['preview',account,vehicle]]);
+  assert.deepEqual(actions[1].schedule,rule);
+  assert.deepEqual(requests.map(x=>x.path),['overview','plan','plan'].map(path=>'/api/mobile/customer/charging/'+path));
+  await tap('Kundservice');
+  assert.deepEqual(opened,[brand.supportUrl]);
+  fixture.mobileConfig = {config:null,verificationFailed:true};
+  await act(async () => view.update(render()));
+  assert.doesNotMatch(content(), /DEMO11|0,56 kr/);
+  assert.ok(pressable('Logga ut'));
+  energyAccess = 'none';
+  fixture.mobileConfig = {config};
+  await act(async () => view.update(render()));
+  assert.match(content(), /inte aktiverad/);
+  assert.doesNotMatch(content(), /DEMO11|Visa förslag/);
+  assert.equal(requests.length,4);
 });

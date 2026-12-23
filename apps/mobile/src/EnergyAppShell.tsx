@@ -65,14 +65,19 @@ export function EnergyAppShell({ brand, customerPanel, contractPanel, pricePanel
         <Text style={{ color: tab === active ? t.accent : t.muted, fontSize: 12, textDecorationLine: tab === active ? 'underline' : 'none', textAlign:'center', flexShrink:1, fontWeight: tab === active ? '700' : '400' }}>{tab}</Text>
       </Pressable>)}
     </View>
-    {Platform.OS === 'ios' && <InputAccessoryView nativeID="gridex-keyboard-tools">
+    <KeyboardTools theme={t} />
+  </View>;
+}
+
+export function KeyboardTools({ theme: t }: { theme: MobileBrand['theme'] }) {
+  if (Platform.OS !== 'ios') return null;
+  return <InputAccessoryView nativeID="gridex-keyboard-tools">
       <View style={{ backgroundColor: t.surface, alignItems: 'flex-end', paddingHorizontal: 20 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Stäng tangentbord" onPress={Keyboard.dismiss} style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 }}>
           <Text style={{ color: t.accent, fontWeight: '600' }}>Klart</Text>
         </Pressable>
       </View>
-    </InputAccessoryView>}
-  </View>;
+    </InputAccessoryView>;
 }
 
 const styles = StyleSheet.create({

@@ -7,6 +7,20 @@ import addFormats from 'ajv-formats';
 import { defaultMobileConfig } from '../packages/mobile-foundation/src/mobileConfig.ts';
 import {productionTermsEvidence,sandboxTermsEvidence} from './fixtures/charging-terms-evidence.mjs';
 
+import {formatChargingSession} from '../packages/mobile-foundation/src/chargingOverview.ts';
+
+test('charging history preserves zero, signed credits and missing or restricted figures',()=>{
+  const text=(energyWh,costIncludingVatMinor,status='completed')=>
+    formatChargingSession({status,energyWh,costIncludingVatMinor}).replaceAll('\u00a0',' ');
+  assert.equal(text(0,0),'0 kWh · 0,00 kr inkl. moms');
+  assert.equal(text(1,-1),'0,001 kWh · −0,01 kr inkl. moms');
+  assert.equal(text(12345,null),'12,345 kWh · Kostnad saknas');
+  assert.equal(text(500),'0,5 kWh');
+  assert.equal(text(null,0),'Mätvärde saknas');
+  assert.equal(text(-1,20),'Mätvärde saknas');
+  assert.equal(text(12345,1724,'charging'),'');
+});
+
 const spec = JSON.parse(await readFile(new URL('../docs/charging/mobile-v1.openapi.json', import.meta.url), 'utf8'));
 const schemas = JSON.parse(JSON.stringify(spec.components.schemas).replaceAll('#/components/schemas/', '#/$defs/'));
 const ajv = new Ajv2020({ allowUnionTypes:true });
@@ -34,7 +48,7 @@ const uuid4 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{
 const chargingRequestId = '95dd3ee3-4ad0-419e-8e90-458fc0506dc0';
 const untrustedRequestId = '00949a68-dc54-4026-bf82-ead708bb5d7a';
 const order = { accountId:account,id:reference,vehicleId:null,plate:null,status:'paid',createdAt };
-const session = { id:reference,vehicleId:vehicle,status:'completed',createdAt,energyWh:4000 };
+const session = { id:reference,vehicleId:vehicle,status:'completed',createdAt,energyWh:12345,costIncludingVatMinor:1724 };
 const overview = {
   accountId:account,accounts:[{id:account,kind:'personal',name:'Testkund'}],
   vehicles:[{id:vehicle,plate:'TEST123',verified:true}],

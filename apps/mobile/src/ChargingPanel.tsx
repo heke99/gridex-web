@@ -5,7 +5,7 @@ import { useAndroidBack } from './useAndroidBack';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand';
 import {
-  chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, homeSurchargeBasis, formatChargingFleetAmount, formatChargingFleetEnergy,
+  formatChargingSession, chargingCancellationLabel, chargingSessionLabels, chargingSubscriptionLabel, homeSurchargeBasis, formatChargingFleetAmount, formatChargingFleetEnergy,
   isActiveChargingSession, type ChargingHomeSettlements, type ChargingOverview,
 } from '../../../packages/mobile-foundation/src/chargingOverview';
 import { chargingSessionTime, formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
@@ -22,7 +22,6 @@ export type ChargingRead = (query: {account?:string; cursor?:string}, signal:Abo
 export type ChargingHomeSettlementsRead = (query: {account:string; subscription:string; cursor?:string}, signal:AbortSignal) =>
   ReturnType<ChargingPageRead<ChargingHomeSettlements>>;
 
-const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 });
 const action = {minHeight:48,justifyContent:'center' as const};
 const homeSettlementErrors: Record<ChargingReadError, string> = {
   link:'Koppla ditt laddkonto för att se hemunderlaget.',
@@ -70,8 +69,9 @@ function HomeSettlementPanel({account,subscription,theme,read,back}: {
   </View>;
 }
 
-export function ChargingPanel({modules,planEnergy,theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
+export function ChargingPanel({optimizerOnly = false,modules,planEnergy,theme,read,readOrders,readVehicles,readFleetCosts,readFleetVehicleCosts,readFleetUnassignedCosts,
   readHomeSettlements,openSession,openOrder}: {
+  optimizerOnly?:boolean;
   modules?:import('../../../packages/mobile-foundation/src/mobileConfig').ChargingModules;
   planEnergy?:PlanCall; theme:MobileBrand['theme']; read:ChargingRead; readOrders:ChargingOrdersRead;
   readVehicles:ChargingVehiclesRead; readFleetCosts:ChargingFleetCostsRead; readFleetVehicleCosts:ChargingFleetVehicleCostsRead;
@@ -149,14 +149,37 @@ export function ChargingPanel({modules,planEnergy,theme,read,readOrders,readVehi
   const account = overview.accounts.find(item => item.id === overview.accountId);
   const pageButton=(label:string,cursor?:string)=><Pressable accessibilityRole="button" style={action}
     onPress={()=>selectOverview({account:overview.accountId,cursor})}><Text style={{color:theme.accent}}>{label}</Text></Pressable>;
+  const canPlan = optimizerOnly
+    ? modules?.planning === true && (account?.energyAccess === 'plan' || account?.energyAccess === 'next')
+    : (modules?.planning ?? (process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true')) && account?.energyAccess !== 'none';
+  const planningControls = <>
+    {overview.accounts.length > 1 && <View style={{gap:6}}>
+      <Text accessibilityRole="header" style={text}>Laddkonton</Text>
+      {overview.accounts.map(item => <Pressable key={item.id} accessibilityRole="button" style={action}
+        accessibilityState={{selected:item.id === overview.accountId}} onPress={() => selectOverview({account:item.id})}>
+        <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
+      </Pressable>)}
+    </View>}
+    {!optimizerOnly && (modules?.battery ?? (process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true')) && (!account?.energyAccess||account.energyAccess==='plan') && planEnergy &&
+      <BatteryEditor key={'battery'+overview.accountId} account={overview.accountId} theme={theme} call={planEnergy}/>}
+    {selection.cursor && pageButton('Tillbaka till första sidan')}
+    {overview.vehicleCursor && pageButton('Visa nästa sida med bilar',overview.vehicleCursor)}
+    {canPlan && planEnergy && overview.vehicles.length>0 &&
+      <EnergyEditor onDirty={setDraftDirty} family={!optimizerOnly && account?.kind==='personal'&&(modules?.family ?? (process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true'))} nextOnly={account?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
+  </>;
+  if (optimizerOnly) return <View style={{gap:12}}>
+    {planningControls}
+    {!canPlan ? <Text accessibilityRole="alert" style={text}>Laddplanering är inte aktiverad för det här kontot.</Text>
+      : !overview.vehicles.length && <Text style={text}>Det finns inga bilar att visa på den här sidan.</Text>}
+  </View>;
   const active = overview.activeSessions;
   const activeIds = new Set(active?.items.map(session => session.id));
   const history = active ? overview.sessions.filter(session => !isActiveChargingSession(session.status) && !activeIds.has(session.id)) : overview.sessions;
   const historyEmpty = active && (selection.cursor || overview.page.hasMore) ? 'Inga avslutade laddningar på den här sidan.'
     : active && (active.items.length || overview.sessions.length) ? 'Inga avslutade laddningar ännu.' : 'Inga laddningar ännu.';
-  const sessionRow = (session: {id:string; createdAt:string; status:string}, plate?:string|null, energyWh:number|null = null) => {
+  const sessionRow = (session: {id:string; createdAt:string; status:string; energyWh?:number|null; costIncludingVatMinor?:number|null}, plate?:string|null) => {
     const label = [chargingSessionTime(session.createdAt,session.id),plate,chargingSessionLabels[session.status] ?? 'Status saknas',
-      energyWh === null ? null : energy.format(energyWh / 1000) + ' kWh'
+      formatChargingSession(session)
     ].filter(Boolean).join(' · ');
     return openSession ? <Pressable key={session.id} accessibilityRole="button" style={action} onPress={() => openSession(session.id)}>
       <Text style={{color:theme.accent}}>{label}</Text>
@@ -173,19 +196,7 @@ export function ChargingPanel({modules,planEnergy,theme,read,readOrders,readVehi
       {showTerms && <Text selectable style={text}>{modules.product.termsText}</Text>}
     </View>}
     {unassignedRecheck === selection && <Text accessibilityRole="alert" style={text}>Åtkomsten till laddfunktionen ändrades. Laddkontot har lästs om.</Text>}
-    {overview.accounts.length > 1 && <View style={{gap:6}}>
-      <Text accessibilityRole="header" style={text}>Laddkonton</Text>
-      {overview.accounts.map(item => <Pressable key={item.id} accessibilityRole="button" style={action}
-        accessibilityState={{selected:item.id === overview.accountId}} onPress={() => selectOverview({account:item.id})}>
-        <Text style={{color:item.id === overview.accountId ? theme.accent : theme.text}}>{item.name}</Text>
-      </Pressable>)}
-    </View>}
-    {(modules?.battery ?? (process.env.EXPO_PUBLIC_GRIDEX_BATTERY_PREVIEW==='true')) && (!account?.energyAccess||account.energyAccess==='plan') && planEnergy &&
-      <BatteryEditor key={'battery'+overview.accountId} account={overview.accountId} theme={theme} call={planEnergy}/>}
-    {selection.cursor && pageButton('Tillbaka till första sidan')}
-    {overview.vehicleCursor && pageButton('Visa nästa sida med bilar',overview.vehicleCursor)}
-    {(modules?.planning ?? (process.env.EXPO_PUBLIC_GRIDEX_PLAN_PILOT==='true')) && planEnergy && account?.energyAccess!=='none' && overview.vehicles.length>0 &&
-      <EnergyEditor onDirty={setDraftDirty} family={account?.kind==='personal'&&(modules?.family ?? (process.env.EXPO_PUBLIC_GRIDEX_FAMILY_DEPARTURES==='true'))} nextOnly={account?.energyAccess==='next'} key={overview.accountId} account={overview.accountId} theme={theme} call={planEnergy} cars={overview.vehicles}/>}
+    {planningControls}
     <ChargingVehiclesPanel key={`vehicles:${overview.accountId}`} account={overview.accountId} theme={theme} vehicles={overview.vehicles}
       hasMore={overview.vehiclesHasMore} read={readVehicles} />
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Abonnemang</Text>
@@ -229,7 +240,7 @@ export function ChargingPanel({modules,planEnergy,theme,read,readOrders,readVehi
       </Pressable>
     </View>}
     <Text accessibilityRole="header" style={[text,{fontWeight:'700'}]}>Laddhistorik</Text>
-    {history.length ? history.map(session => sessionRow(session,plates.get(session.vehicleId),session.energyWh)) : <Text style={text}>{historyEmpty}</Text>}
+    {history.length ? history.map(session => sessionRow(session,plates.get(session.vehicleId))) : <Text style={text}>{historyEmpty}</Text>}
     {overview.page.nextCursor && <Pressable accessibilityRole="button" style={action}
       onPress={() => selectOverview({account:overview.accountId,cursor:overview.page.nextCursor ?? undefined})}>
       <Text style={{color:theme.accent}}>Visa äldre laddningar</Text>

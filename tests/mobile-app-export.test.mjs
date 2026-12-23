@@ -131,3 +131,17 @@ test('export includes a runnable provider-neutral backend without OPS dependenci
  assert.equal(response.status,200);assert.equal((await response.json()).data.profile[0].reference,'demo-one');
  const pkg=JSON.parse(await readFile(join(target,'packages/customer-backend/package.json'),'utf8'));assert.equal(pkg.dependencies,undefined);
 }));
+
+test('a dedicated partner optimizer exports its own entrypoint, configuration hook and API contract',()=>temporary(async base=>{
+ const target=await exportMobileApp(join(base,'partner'),{...fixture,variant:'charging-optimizer'});
+ const app=await readFile(join(target,'apps/mobile/App.tsx'),'utf8');
+ assert.match(app,/ChargingOptimizerApp/);
+ assert.doesNotMatch(app,/ContractActions|MarketPrices|gridex\.se/);
+ const manifest=JSON.parse(await readFile(join(target,'source-manifest.json'),'utf8'));
+ assert.equal(manifest.variant,'charging-optimizer');
+ for (const path of ['apps/mobile/src/ChargingOptimizerApp.tsx','apps/mobile/src/useMobileConfig.ts',
+   'packages/charging-optimizer/ChargingOptimizer.tsx','packages/charging-optimizer/VehiclePlan.tsx','charging.openapi.json']){
+   assert.ok(manifest.files.some(f=>f.path===path),path);
+ }
+ await assert.rejects(exportMobileApp(join(base,'typo'),{...fixture,variant:'charging-optimiser'}),/variant/);
+}));

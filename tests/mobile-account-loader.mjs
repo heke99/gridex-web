@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 const moduleUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
-const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:EnergyAppShell|SupportComposer|CustomerAccess|CustomerInvoiceList|ChargingPanel|EnergyEditor|RetailQuarter|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
+const chargingPushView = url => /\/apps\/mobile\/(?:App|src\/(?:ChargingOptimizerApp|EnergyAppShell|SupportComposer|CustomerAccess|CustomerInvoiceList|ChargingPanel|EnergyEditor|RetailQuarter|ChargingDetailPanel|ChargingFleetPanels))\.tsx$/.test(url ?? '');
 const chargingPushStubs = {
   './src/ContractActions': 'export const ContractActions = () => null;',
   './src/MarketPrices': 'export const MarketPrices = () => null;',
@@ -27,6 +27,9 @@ export async function resolve(specifier, context, next) {
     if (specifier === './src/accountClient' || specifier === './accountClient') return { url: moduleUrl(`
       export const customerApi='https://tenant.test', customerWebOrigin='https://customer-web.test';
     `), shortCircuit: true };
+    if (specifier === './useMobileConfig' && context.parentURL.endsWith('/ChargingOptimizerApp.tsx')) {
+      return { url: moduleUrl(chargingPushStubs['./src/useMobileConfig']), shortCircuit: true };
+    }
     if (Object.hasOwn(chargingPushStubs, specifier)) return { url: moduleUrl(chargingPushStubs[specifier]), shortCircuit: true };
     if (specifier.startsWith('.') && !/\.[a-z]+$/i.test(specifier)) {
       const url = new URL(`${specifier}.tsx`, context.parentURL);

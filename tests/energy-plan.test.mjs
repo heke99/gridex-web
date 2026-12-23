@@ -181,10 +181,26 @@ test('summary joins adjacent charging quarters, lists all runs and explains a ga
  const quarter=900000
  const slots=[1,1,0,1].map((kwh,i)=>({from:i*quarter,to:(i+1)*quarter,kwh,ore:i===2?null:30}))
  const lines=summary({deadline:4*quarter,ready:4*quarter,required:3,delivered:3,projected:null,missing:0,
-   complete:false,cost:null,slots},{...form,kind:'spot'})
+   complete:false,cost:null,slots},{...form,kw:'4',kind:'spot'})
  const runs=lines.filter(line=>line.startsWith('Laddpass '))
  assert.equal(runs.length,2)
  assert.match(runs[0],/01:00 .*01:30 /)
  assert.match(runs[1],/01:45 .*02:00 /)
  assert.match(lines.join(' '),/kan inte prisoptimeras/)
+})
+
+test('constant-power charging runs end when energy is delivered, even in an earlier, partially used quarter',()=>{
+ const from=Date.parse('2026-12-01T04:00Z')
+ const slot=(i,kwh)=>({from:from+i*900000,to:from+(i+1)*900000,kwh,ore:100,cost:kwh})
+ const plan={deadline:from+1800000,required:.5,delivered:.5,projected:null,missing:0,
+   complete:true,cost:.5,slots:[slot(0,.5)],ready:from+300000}
+ const runs=p=>summary(p,{...form,kw:'6,0'}).filter(line=>line.startsWith('Laddpass '))
+ assert.match(runs(plan)[0],/05:00 .*05:05 /)
+ assert.match(runs({...plan,ready:from+330000,slots:[{...slot(0,.5),from:from+30000}]})[0],/05:00:30 .*05:05:30 /)
+ // A cheaper second quarter is filled first. Charging should pause for ten minutes.
+ const split=runs({...plan,required:2,delivered:2,ready:plan.deadline,slots:[slot(0,.5),slot(1,1.5)]})
+ assert.equal(split.length,2)
+ assert.match(split[0],/05:00 .*05:05 /)
+ assert.match(split[1],/05:15 .*05:30 /)
+ assert.match(runs({...plan,shared:true,ready:from+900000})[0],/05:00 .*05:15 /)
 })

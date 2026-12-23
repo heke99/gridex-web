@@ -4,12 +4,11 @@ import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getPortalSession } from '@/lib/customerPortal/service'
 import { ChargingServiceError, chargingLinkEnabled, loadChargingDetail } from '@/lib/charging/accountLink'
-import { chargingDetailLabel, chargingOrderTermsDocument, chargingWithdrawalLabel, formatChargingFleetAmount } from '@/packages/mobile-foundation/src/chargingOverview'
+import { formatChargingSession, chargingDetailLabel, chargingOrderTermsDocument, chargingWithdrawalLabel, formatChargingFleetAmount } from '@/packages/mobile-foundation/src/chargingOverview'
 import { customerAppTarget, customerAppWebPath, isChargingAppTarget } from '@/packages/mobile-foundation/src/customerAppLink'
 import { formatCustomerDate, formatCustomerDateTime } from '@/packages/mobile-foundation/src/customerDate'
 
 export const dynamic = 'force-dynamic'
-const energy = new Intl.NumberFormat('sv-SE', { maximumFractionDigits:2 })
 const overview = '/mina-sidor/laddning'
 const detailLabels = { laddsession: 'Laddsession', laddorder: 'Laddorder' }
 
@@ -57,7 +56,8 @@ export default async function ChargingDetailPage(props: ChargingDetailProps) {
           <div><dt className="text-[var(--gx-text-muted)]">Status</dt><dd>{chargingDetailLabel(target,detail)}</dd></div>
           <div><dt className="text-[var(--gx-text-muted)]">Datum</dt><dd>{formatCustomerDate(detail.createdAt)}</dd></div>
           {detail.plate && <div><dt className="text-[var(--gx-text-muted)]">Bil</dt><dd>{detail.plate}</dd></div>}
-          {detail.energyWh !== null && <div><dt className="text-[var(--gx-text-muted)]">Energi</dt><dd>{energy.format(detail.energyWh / 1000)} kWh</dd></div>}
+          {target.section === 'laddsession' && detail.status === 'completed' &&
+            <div><dt className="text-[var(--gx-text-muted)]">Laddpass</dt><dd>{formatChargingSession(detail)}</dd></div>}
         </dl>
       ) : (
         <p role="status">{subject ? 'Öppna laddportalen för att läsa dina uppgifter.' : 'Inloggningen kan inte verifieras just nu.'}</p>

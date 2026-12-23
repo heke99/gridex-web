@@ -14,6 +14,8 @@ export const weekdays=['Mån','Tis','Ons','Tor','Fre','Lör','Sön']
 export const areas=['SE1','SE2','SE3','SE4']
 const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',day:'numeric',month:'short',weekday:'short',hour:'2-digit',minute:'2-digit',timeZoneName:'short'})
 export const local=(t:number)=>formatter.format(t)
+const seconds=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',day:'numeric',month:'short',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'})
+const chargingTime=(t:number)=>t%60000===0?local(t):seconds.format(t)
 export const num=(n:number)=>n.toLocaleString('sv-SE',{maximumFractionDigits:2})
 export function fields(f:Form):[keyof Form,string][]{
  const list:[keyof Form,string][]=[['departure','Klar senast (TT:MM)'],['once','Bara nästa gång (TT:MM, valfritt)'],['amount','Mål ('+f.unit+')']]
@@ -103,21 +105,26 @@ export function summary(plan:Preview,form:Form){
  const minimum=min&&plan.createdAt&&Number.isFinite(min.percent)&&min.percent===Number(form.minSoc?.replace(',','.'))?
    'Lägsta nivå '+num(min.percent)+' % · '+(min.state==='shortfall'?'hinns inte med vid angiven effekt':min.state==='reachable'?'beräknas nås':'kan inte bedömas'):''
  const first=plan.slots?.find(s=>s.kwh>0)
+ // A price slot can be only partly used. Mirror the allocator's constant-power
+ // duration, including when a cheaper later quarter is already full.
+ const kw=Number(form.kw?.replace(',','.'))
  const windows:{from:number;to:number}[]=[]
  for(const slot of plan.slots??[]){
    if(slot.kwh<=0)continue
    const previous=windows.at(-1)
-   if(previous?.to===slot.from)previous.to=slot.to
-   else windows.push({from:slot.from,to:slot.to})
+   const to=!plan.shared&&Number.isFinite(kw)&&kw>0
+     ?Math.min(slot.to,slot.from+Math.ceil(slot.kwh/kw*3600000)):slot.to
+   if(previous?.to===slot.from)previous.to=to
+   else windows.push({from:slot.from,to})
  }
  return ['Laddförslag – bilen styrs inte',minimum,plan.ruleId==='extra'?'Andra daggruppen · mål '+form.extraAmount+' '+form.unit:'',plan.createdAt?'Serverprognos från '+local(plan.createdAt):'',plan.level&&Number.isFinite(plan.level.value)&&plan.level.value>=0&&plan.level.value<=100&&plan.createdAt&&
    Number.isSafeInteger(plan.level.measuredAt)&&plan.level.measuredAt<=plan.createdAt&&plan.createdAt-plan.level.measuredAt<300000?
    'Uppmätt batterinivå '+num(plan.level.value)+' % · '+local(plan.level.measuredAt):'',
    plan.shared&&plan.existingOverload?'Platsens övriga last överskrider redan en gräns.':'',
-   plan.ready===null?(plan.earliest===null?'Målet hinns inte med vid delad effekt. Ny klartid är okänd.':'Målet hinns inte med. Tidigast klar '+local(Math.ceil(plan.earliest/60000)*60000)):'Beräknas klar '+local(plan.ready),
+   plan.ready===null?(plan.earliest===null?'Målet hinns inte med vid delad effekt. Ny klartid är okänd.':'Målet hinns inte med. Tidigast klar '+local(Math.ceil(plan.earliest/60000)*60000)):'Beräknas klar '+chargingTime(plan.ready),
  Number.isFinite(plan.required)?'Behövs '+num(plan.required)+' kWh vid boxen · '+(plan.shared?'delad platseffekt efter prioritet och avresa':'planerad energi med konstant effekt'):'',
- first?'Första laddkvart '+local(first.from)+' – '+local(first.to):'',
- ...windows.map((w,i)=>'Laddpass '+(i+1)+' · '+local(w.from)+' – '+local(w.to)),
+ first?'Första laddstart '+chargingTime(first.from):'',
+ ...windows.map((w,i)=>'Laddpass '+(i+1)+' · '+chargingTime(w.from)+' – '+chargingTime(w.to)),
  plan.shared?'Platsen fördelar effekt efter prioritet och avresa. Lägsta pris kan inte garanteras.':'',
  !plan.complete&&form.kind==='spot'?'Pris saknas för delar av tiden. Förslaget kan inte prisoptimeras för hela perioden.':'',
  'Avresa '+local(plan.deadline)+' · '+num(plan.delivered)+' kWh'+(plan.projected===null?'':' · cirka '+num(plan.projected)+' %'),
