@@ -81,7 +81,22 @@ import { activeBrand, activeCompany } from './brands/active.mjs';
 import { ChargingOptimizerApp } from './src/ChargingOptimizerApp';
 export default function App() { return <ChargingOptimizerApp brand={activeBrand} company={activeCompany} />; }
 ` : "import React from 'react';\nimport { SafeAreaProvider } from 'react-native-safe-area-context';\nimport { activeBrand } from './brands/active.mjs';\nimport { EnergyAppShell } from './src/EnergyAppShell';\nimport { CustomerAccess } from './src/CustomerAccess';\nimport { ContractActions } from './src/ContractActions';\nimport { MarketPrices } from './src/MarketPrices';\nexport default function App(){return <SafeAreaProvider><EnergyAppShell brand={activeBrand} pricePanel={<MarketPrices origin={process.env.EXPO_PUBLIC_PRICES_ORIGIN} theme={activeBrand.theme}/>} contractPanel={<ContractActions origin={process.env.EXPO_PUBLIC_CONTRACT_WEB_ORIGIN} theme={activeBrand.theme}/>} customerPanel={tab=><CustomerAccess brand={activeBrand} consumption={tab==='Förbrukning'}/>} /></SafeAreaProvider>;}\n",
-   'apps/mobile/app.config.ts':`import type { ExpoConfig } from 'expo/config';\nconst config: ExpoConfig = ${JSON.stringify({name:brand.displayName,slug:brand.id,version:'0.1.0',orientation:'portrait',userInterfaceStyle:'dark',scheme,ios:{bundleIdentifier:applicationId},android:{package:applicationId},updates:{enabled:false},plugins:[['expo-secure-store',{faceIDPermission:false}]]},null,2)};\nexport default config;\n`,
+   'apps/mobile/app.config.ts':`import type { ExpoConfig } from 'expo/config';\nconst config: ExpoConfig = ${JSON.stringify({name:brand.displayName,slug:brand.id,version:'0.1.0',orientation:'portrait',userInterfaceStyle:'dark',scheme,ios:{bundleIdentifier:applicationId},android:{package:applicationId},updates:{enabled:false},plugins:[['expo-secure-store',{faceIDPermission:false}]]},null,2)};
+${partner ? `const projectId = process.env.PARTNER_EAS_PROJECT_ID;
+if (projectId || process.env.EAS_BUILD === 'true') {
+  if (!projectId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId)) {
+    throw new Error('Set PARTNER_EAS_PROJECT_ID to the project for this company');
+  }
+  config.extra = { eas: { projectId } };
+}
+` : ''}export default config;\n`,
+   ...(partner ? {'apps/mobile/eas.json':JSON.stringify({
+     cli:{appVersionSource:'remote'},
+     build:{
+       internal:{distribution:'internal',environment:'preview',env:{EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL:'preview'},credentialsSource:'remote',autoIncrement:true,android:{buildType:'apk'}},
+       store:{distribution:'store',environment:'production',env:{EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL:'store'},credentialsSource:'remote',autoIncrement:true,android:{buildType:'app-bundle'}},
+     },
+   },null,2)+'\n'} : {}),
    '.gitignore':'node_modules/\n.expo/\ndist-android/\ndist-ios/\n.env*\n*.tsbuildinfo\n',
    'README.md':await readFile(await reviewedSource(optimizer ? 'docs/mobile/portable-optimizer.md' : 'docs/mobile/portable-app.md'),'utf8'),
    'backend-contract.md':await readFile(await reviewedSource('docs/mobile/backend-contract.md'),'utf8'),

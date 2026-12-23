@@ -106,6 +106,13 @@ function configuredUpdates(projectRoot: string): { projectId: string; updates: N
     throw new Error('OTA requires a PEM public certificate');
   }
   const certificate = new X509Certificate(pem);
+  if (signedBuild) {
+    // EAS can run this config independently of the local preflight.
+    const fingerprint = process.env.GRIDEX_OTA_CERT_SHA256?.replaceAll(':', '').toUpperCase();
+    if (!fingerprint || certificate.fingerprint256.replaceAll(':', '') !== fingerprint) {
+      throw new Error('Unexpected OTA certificate. Set GRIDEX_OTA_CERT_SHA256 from the approved public certificate.');
+    }
+  }
   const key = certificate.publicKey;
   if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
     Date.parse(certificate.validFrom) > Date.now() || Date.parse(certificate.validTo) <= Date.now()) {
@@ -120,6 +127,25 @@ function configuredUpdates(projectRoot: string): { projectId: string; updates: N
   } };
 }
 
+function androidPushRegistration(projectRoot: string) {
+  if (!pushProjectId || platform === 'ios') return {};
+  const file = process.env.GRIDEX_ANDROID_GOOGLE_SERVICES_JSON;
+  if (!file && !signedBuild) return {};
+  try {
+    if (!file) throw new Error();
+    const registration = JSON.parse(readFileSync(resolve(projectRoot, file), 'utf8'));
+    const number = registration.project_info?.project_number;
+    const client = registration.client?.find((entry: { client_info?: { android_client_info?: { package_name?: string } } }) =>
+      entry.client_info?.android_client_info?.package_name === androidPackage);
+    if (!/^\d+$/.test(number) || !client?.client_info?.mobilesdk_app_id?.startsWith(`1:${number}:android:`) ||
+        !client.api_key?.some((key: { current_key?: string }) => key.current_key?.trim())) throw new Error();
+    return { googleServicesFile: file };
+  } catch {
+    // Firebase client configuration only. Keep the file contents out of build logs.
+    throw new Error('Android push requires GRIDEX_ANDROID_GOOGLE_SERVICES_JSON for the selected application ID');
+  }
+}
+
 export default function gridexConfig({ projectRoot }: ConfigContext): ExpoConfig {
   const ota = configuredUpdates(projectRoot);
   const projectId = ota?.projectId ?? easProjectId;
@@ -131,10 +157,16 @@ export default function gridexConfig({ projectRoot }: ConfigContext): ExpoConfig
       ...(associatedDomains.length ? { associatedDomains } : {}),
       infoPlist: { ITSAppUsesNonExemptEncryption: false } },
     android: { package: androidPackage, versionCode: Number(androidBuild),
+      ...androidPushRegistration(projectRoot),
       ...(intentFilters.length ? { intentFilters } : {}) },
     updates: ota?.updates ?? { enabled: false },
     ...(ota ? { runtimeVersion: { policy: 'fingerprint' } } : {}),
     ...(projectId ? { extra: { eas: { projectId } } } : {}),
-    plugins: [['expo-secure-store', { faceIDPermission: false }], ...(pushProjectId ? [['expo-notifications', { defaultChannel: 'gridex-meddelanden' }] as [string, { defaultChannel: string }]] : [])],
+    plugins: [
+      ['expo-secure-store', { faceIDPermission: false }],
+      ...(pushProjectId ? [['expo-notifications', {
+        defaultChannel: 'gridex-meddelanden', mode: signedBuild ? 'production' : 'development',
+      }] as [string, { defaultChannel: string; mode: string }]] : []),
+    ],
   };
 }

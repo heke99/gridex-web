@@ -1,6 +1,7 @@
 import { privateJsonResponse } from '@/lib/api/webBoundary'
 import { oldestWaitingSupportReceiptAge, processPublicSupportReceipts } from '@/lib/customerPortal/publicSupportReceipts'
 import { verifyCronBearer } from '@/lib/integrations/auth'
+import { withAbort } from '@/lib/ops/httpSafety'
 import { sendStaffInquiryAlert } from '@/lib/support/staffAlert'
 
 export const dynamic = 'force-dynamic'
@@ -11,10 +12,14 @@ export async function POST(request: Request) {
   if (!verifyCronBearer(request)) {
     return privateJsonResponse({ error: 'Unauthorized' }, { status: 401 })
   }
-  // Four sequential provider calls leave room for database I/O. Unclaimed
-  // receipts stay queued for the next scheduled run. The staff alert runs
-  // beside them, so neither can delay or stop the other.
-  const [receipts, alert] = await Promise.allSettled([processPublicSupportReceipts(4), sendStaffInquiryAlert()])
+  // Reserve time after the last send for its database receipt, the age
+  // metric and the HTTP response, even if a transport ignores cancellation.
+  const sendDeadline = AbortSignal.timeout(50_000)
+  const batchDeadline = AbortSignal.timeout(54_000)
+  const [receipts, alert] = await Promise.allSettled([
+    withAbort(processPublicSupportReceipts(4, sendDeadline), batchDeadline),
+    withAbort(sendStaffInquiryAlert(sendDeadline), batchDeadline),
+  ])
   if (alert.status === 'rejected') {
     console.error('[public support alert] customer service was not notified', {
       message: alert.reason instanceof Error ? alert.reason.message : 'unknown',
@@ -23,7 +28,7 @@ export async function POST(request: Request) {
   if (receipts.status === 'rejected') {
     return privateJsonResponse({ error: 'Bekräftelsekön kunde inte behandlas.' }, { status: 503 })
   }
-  const oldestWaitingAgeMs = await oldestWaitingSupportReceiptAge().catch(() => {
+  const oldestWaitingAgeMs = await withAbort(oldestWaitingSupportReceiptAge(), AbortSignal.timeout(3_000)).catch(() => {
     console.error('[public support receipts] queue age unavailable')
     return null
   })

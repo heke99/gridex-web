@@ -2,6 +2,10 @@
 
 Varianten `charging-optimizer` innehåller en Expo-app och en React-komponent för en inloggad webbplats. Båda delar formulärlogik, beräkningssvar och visning av laddpass. Förslaget skickar inga kommandon. Partnern ansvarar för sin kundtjänst, inloggning, koppling till laddtjänsten och publicering.
 
+## Byggprofiler för företagsappen
+
+En export med `company` innehåller ett separat `apps/mobile/eas.json`. Profilen `internal` gäller interna prov och `store` butikspaket. Appen hämtar inga trådlösa koduppdateringar. Koppla ett eget EAS-projekt per app och ange dess publika UUID i `PARTNER_EAS_PROJECT_ID` lokalt och i motsvarande byggmiljö. Kontrollera projekt, företagskonto, app-id, inloggning och API före bygge. Använd företagets rättigheter och befintliga distributionsnycklar i EAS. Inga nycklar eller produktionskonton följer med exporten.
+
 ## Skapa ett eget paket
 
 För ett företag i white label-registret använder du mallen `docs/mobile/optimizer.company.example.json`.

@@ -5,6 +5,7 @@ import {
   assignSupportTicketAction,
   updateSupportTicketStatusAction,
 } from './actions'
+import { isTicketPriority, isTicketStatus, priorityLabels, statusLabels } from './options'
 import LocalSupportNoteForm from './LocalSupportNoteForm'
 
 export const dynamic = 'force-dynamic'
@@ -70,44 +71,16 @@ function getStatusBadgeClass(status: string) {
 
 function getPriorityBadgeClass(priority: string) {
   switch (priority) {
+    case 'urgent':
+      return 'border-rose-400/50 bg-rose-500/25 text-rose-100'
     case 'high':
       return 'border-rose-500/30 bg-rose-500/10 text-rose-200'
-    case 'medium':
+    case 'normal':
       return 'border-amber-500/30 bg-amber-500/10 text-amber-200'
     case 'low':
       return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
     default:
       return 'border-white/10 bg-white/5 text-white/70'
-  }
-}
-
-function getStatusLabel(status: string) {
-  switch (status) {
-    case 'open':
-      return 'Öppet'
-    case 'waiting_on_customer':
-      return 'Väntar på kund'
-    case 'waiting_on_internal':
-      return 'Under behandling'
-    case 'resolved':
-      return 'Löst'
-    case 'closed':
-      return 'Avslutat'
-    default:
-      return status
-  }
-}
-
-function getPriorityLabel(priority: string) {
-  switch (priority) {
-    case 'high':
-      return 'Hög'
-    case 'medium':
-      return 'Medel'
-    case 'low':
-      return 'Låg'
-    default:
-      return priority
   }
 }
 
@@ -134,10 +107,11 @@ export default async function AdminSupportTicketsPage({
   const ctx = await requireOperationsPage('support')
 
   const params = (await searchParams) ?? {}
-  const selectedStatus = typeof params.status === 'string' ? params.status : ''
-  const selectedPriority =
-    typeof params.priority === 'string' ? params.priority : ''
-  const selectedScope = typeof params.scope === 'string' ? params.scope : ''
+  const selectedStatus = isTicketStatus(params.status) ? params.status : ''
+  // Existing bookmarks used medium for the database priority normal.
+  const priority = params.priority === 'medium' ? 'normal' : params.priority
+  const selectedPriority = isTicketPriority(priority) ? priority : ''
+  const selectedScope = params.scope === 'mine' || params.scope === 'unassigned' ? params.scope : ''
 
   const supabase = ctx.supabase
 
@@ -204,6 +178,10 @@ export default async function AdminSupportTicketsPage({
     (ticket) => ticket.assigned_user_id === ctx.userId
   ).length
 
+  const statusOptions = Object.entries(statusLabels).map(([value, label]) => (
+    <option key={value} value={value}>{label}</option>
+  ))
+
   return (
     <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
       <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
@@ -243,40 +221,40 @@ export default async function AdminSupportTicketsPage({
       </div>
 
       <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
-        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <form key={`${selectedStatus}/${selectedPriority}/${selectedScope}`}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div>
-            <label className="mb-2 block text-xs text-white/60">Status</label>
+            <label htmlFor="support-status" className="mb-2 block text-xs text-white/60">Status</label>
             <select
+              id="support-status"
               name="status"
               defaultValue={selectedStatus}
               className="h-11 w-full rounded-2xl border border-white/10 bg-black/40 px-3 text-sm"
             >
               <option value="">Alla</option>
-              <option value="open">Öppet</option>
-              <option value="waiting_on_internal">Under behandling</option>
-              <option value="waiting_on_customer">Väntar på kund</option>
-              <option value="resolved">Löst</option>
-              <option value="closed">Avslutat</option>
+              {statusOptions}
             </select>
           </div>
 
           <div>
-            <label className="mb-2 block text-xs text-white/60">Prioritet</label>
+            <label htmlFor="support-priority" className="mb-2 block text-xs text-white/60">Prioritet</label>
             <select
+              id="support-priority"
               name="priority"
               defaultValue={selectedPriority}
               className="h-11 w-full rounded-2xl border border-white/10 bg-black/40 px-3 text-sm"
             >
               <option value="">Alla</option>
-              <option value="high">Hög</option>
-              <option value="medium">Medel</option>
-              <option value="low">Låg</option>
+              {Object.entries(priorityLabels).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </div>
 
           <div>
-            <label className="mb-2 block text-xs text-white/60">Tilldelning</label>
+            <label htmlFor="support-scope" className="mb-2 block text-xs text-white/60">Tilldelning</label>
             <select
+              id="support-scope"
               name="scope"
               defaultValue={selectedScope}
               className="h-11 w-full rounded-2xl border border-white/10 bg-black/40 px-3 text-sm"
@@ -293,7 +271,7 @@ export default async function AdminSupportTicketsPage({
             </button>
             <Link
               href="/admin/support-tickets"
-              className="inline-flex h-11 items-center justify-center rounded-2xl border border-white/10 bg-black/30 px-4 text-sm text-white/80 transition hover:bg-white/5"
+              className="inline-flex h-11 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-black/30 px-4 text-sm text-white/80 transition hover:bg-white/5"
             >
               Rensa
             </Link>
@@ -323,7 +301,7 @@ export default async function AdminSupportTicketsPage({
                         ticket.status
                       )}`}
                     >
-                      {getStatusLabel(ticket.status)}
+                      {isTicketStatus(ticket.status) ? statusLabels[ticket.status] : ticket.status}
                     </span>
 
                     <span
@@ -331,7 +309,7 @@ export default async function AdminSupportTicketsPage({
                         ticket.priority
                       )}`}
                     >
-                      {getPriorityLabel(ticket.priority)}
+                      {isTicketPriority(ticket.priority) ? priorityLabels[ticket.priority] : ticket.priority}
                     </span>
 
                     {isMine ? (
@@ -352,7 +330,7 @@ export default async function AdminSupportTicketsPage({
                     <span>•</span>
                     <span>Kund: {ticket.user_id || 'Ej inloggad'}</span>
                     <span>•</span>
-                    {thread && <span>{messages.length} meddelanden</span>}
+                    {thread && <span>{messages.length} {messages.length === 1 ? 'meddelande' : 'meddelanden'}</span>}
                   </div>
                 </div>
 
@@ -388,17 +366,15 @@ export default async function AdminSupportTicketsPage({
                   className="rounded-2xl border border-white/10 bg-white/5 p-4"
                 >
                   <input type="hidden" name="ticket_id" value={ticket.id} />
-                  <div className="text-sm font-medium">Uppdatera status</div>
+                  <label htmlFor={`status-${ticket.id}`} className="block text-sm font-medium">Uppdatera status</label>
                   <select
+                    key={ticket.status}
+                    id={`status-${ticket.id}`}
                     name="status"
                     defaultValue={ticket.status}
                     className="mt-3 h-10 w-full rounded-xl border border-white/10 bg-black/40 px-3 text-sm"
                   >
-                    <option value="open">Öppet</option>
-                    <option value="waiting_on_internal">Under behandling</option>
-                    <option value="waiting_on_customer">Väntar på kund</option>
-                    <option value="resolved">Löst</option>
-                    <option value="closed">Avslutat</option>
+                    {statusOptions}
                   </select>
                   <button className="mt-3 h-10 w-full rounded-xl bg-white px-4 text-sm font-semibold text-black transition hover:bg-white/90">
                     Spara status

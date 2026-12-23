@@ -17,7 +17,8 @@ const stockholmTime = new Intl.DateTimeFormat('sv-SE', {
  * new request, so a burst never becomes a burst of mail. It carries no personal
  * data: contact details stay behind the support login.
  */
-export async function sendStaffInquiryAlert(): Promise<{ alerted: number }> {
+export async function sendStaffInquiryAlert(sendDeadline?: AbortSignal): Promise<{ alerted: number }> {
+  sendDeadline?.throwIfAborted()
   const { data, error } = await supabaseService
     .from('customer_support_tickets')
     .select('id,created_at,updated_at,metadata')
@@ -27,6 +28,7 @@ export async function sendStaffInquiryAlert(): Promise<{ alerted: number }> {
     .is('metadata->>staff_alert_at', null)
     .order('created_at', { ascending: true })
     .limit(BATCH)
+    .abortSignal(AbortSignal.timeout(5_000))
   if (error || !Array.isArray(data)) throw new Error('Public inquiries are unavailable.')
   const tickets = data as Ticket[]
   if (tickets.length === 0) return { alerted: 0 }
@@ -41,6 +43,8 @@ export async function sendStaffInquiryAlert(): Promise<{ alerted: number }> {
   // The same waiting requests always give the same message and key, so a retry
   // after a lost answer is not delivered twice.
   const operation = createHash('sha256').update([from, to, ...tickets.map(ticket => ticket.id).sort()].join('\n')).digest('hex')
+  sendDeadline?.throwIfAborted()
+  const timeout = AbortSignal.timeout(12_000)
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'Idempotency-Key': `staff-inquiry-alert:${operation}` },
@@ -56,18 +60,20 @@ export async function sendStaffInquiryAlert(): Promise<{ alerted: number }> {
         'Kontaktuppgifterna visas när du har loggat in.',
       ].join('\n'),
     }),
-    signal: AbortSignal.timeout(12_000),
+    signal: sendDeadline ? AbortSignal.any([sendDeadline, timeout]) : timeout,
     redirect: 'error',
   })
   if (!response.ok) throw new Error(`Staff alert was not accepted (http_${response.status}).`)
 
   // A ticket changed meanwhile keeps its new data and is included next time.
   const alertedAt = new Date().toISOString()
+  const markDeadline = AbortSignal.timeout(5_000)
   const marks = await Promise.all(tickets.map(ticket => supabaseService
     .from('customer_support_tickets')
     .update({ metadata: { ...ticket.metadata, staff_alert_at: alertedAt } })
     .eq('id', ticket.id)
-    .eq('updated_at', ticket.updated_at)))
+    .eq('updated_at', ticket.updated_at)
+    .abortSignal(markDeadline)))
   if (marks.some(mark => mark.error)) throw new Error('Staff alert was sent but could not be recorded.')
   return { alerted: tickets.length }
 }

@@ -146,6 +146,106 @@ test('support actions recheck the department before assignment, status or a priv
   }
 })
 
+test('support filters use database priorities and the status control follows assignment',async () => {
+  const {default:page} = await import('../app/admin/support-tickets/page.tsx')
+  const {renderToStaticMarkup} = await import('react-dom/server')
+  const db = globalThis.__adminBoundary.client, from = db.from
+  const ticket = {id:'22222222-2222-4222-8222-222222222222',subject:'Obetald faktura',
+    priority:'normal',status:'open',assigned_user_id:null}
+  const filters = []
+  db.from = table => {
+    if (table === 'user_roles') return from()
+    if (table === 'customer_support_messages') {
+      return {select(){return this},eq(){return this},order(){return this},returns:async()=>({data:[]})}
+    }
+    assert.equal(table,'customer_support_tickets')
+    return {
+      select(){return this},order(){return this},limit(){return this},
+      update(row){Object.assign(ticket,row);return this},single:async()=>({data:{id:ticket.id}}),
+      eq(key,value){filters.push([key,value]);return this},is(key,value){return this.eq(key,value)},
+      returns:async()=>({data:[{...ticket}]}),
+    }
+  }
+  async function render(searchParams) {
+    filters.length = 0
+    return page({searchParams:Promise.resolve(searchParams)})
+  }
+  const priorities = {urgent:'Brådskande',high:'Hög',normal:'Normal',low:'Låg'}
+  for (const [priority,label] of Object.entries(priorities)) {
+    ticket.priority = priority
+    const html = renderToStaticMarkup(await render({priority,status:'open',scope:'unassigned'}))
+    assert.deepEqual(filters,[['status','open'],['priority',priority],['assigned_user_id',null]])
+    assert.ok(html.includes('<option value="'+priority+'" selected="">'+label+'</option>'))
+    assert.ok(html.includes('>'+label+'</span>'))
+    assert.doesNotMatch(html,/value="medium"/)
+  }
+  await render({priority:'medium'})
+  assert.deepEqual(filters,[['priority','normal']])
+  await render({priority:'unexpected',status:'constructor',scope:'unknown'})
+  assert.deepEqual(filters,[])
+
+  // A defaultValue alone leaves React's uncontrolled select on the old status after revalidation.
+  function statusControl(node) {
+    if (Array.isArray(node)) return node.map(statusControl).find(Boolean)
+    if (!node?.props) return
+    if (node.type==='select' && node.props.id==='status-'+ticket.id) return node
+    return statusControl(node.props.children)
+  }
+  const before = statusControl(await render({}))
+  const form = new FormData()
+  form.set('ticket_id',ticket.id)
+  await assignSupportTicketAction(form)
+  const after = statusControl(await render({scope:'mine'}))
+  assert.deepEqual(filters,[['assigned_user_id',user.id]])
+  assert.equal(before.props.defaultValue,'open')
+  assert.equal(after.props.defaultValue,'waiting_on_internal')
+  assert.notEqual(after.key,before.key)
+  form.set('status','constructor')
+  await assert.rejects(updateSupportTicketStatusAction(form),/Invalid status/)
+  assert.equal(ticket.status,'waiting_on_internal')
+})
+
+test('billing keeps the selected environment and status through filters and reloads',async t => {
+  const {default:page} = await import('../app/admin/billing/page.tsx')
+  const {renderToStaticMarkup} = await import('react-dom/server')
+  const db = globalThis.__adminBoundary.client, from = db.from
+  db.from = table => ({...from(table),limit:async()=>({data:roles})})
+  permissions = ['admin.access']
+  const environment = {GRIDEX_CHARGING_AUTH_URL:'https://fixture.supabase.co',
+    GRIDEX_CHARGING_READER:'fixture',GRIDEX_CHARGING_PUBLISHABLE_KEY:'fixture'}
+  for (const [key,value] of Object.entries(environment)) {
+    const saved = process.env[key]
+    process.env[key] = value
+    t.after(()=>{if(saved===undefined)delete process.env[key];else process.env[key]=saved})
+  }
+  const calls = []
+  const at = '2026-03-05T19:00:00Z'
+  t.mock.method(globalThis,'fetch',async (_,init)=>{
+    const query = JSON.parse(init.body)
+    calls.push(query)
+    const test = query.test_mode
+    const kind = test ? 'customer.subscription.deleted' : 'invoice.payment_failed'
+    return Response.json({test,asOf:at,linked:test?null:7,done:0,pending:1,failed:1,
+      events:[{state:query.event_status,kind,at,attempts:1,reason:null}]})
+  })
+  const render = async (mode,status) => renderToStaticMarkup(await page({searchParams:Promise.resolve({mode,status})}))
+  await assert.rejects(render('test','failed'),/REDIRECT:\/admin/)
+  assert.deepEqual(calls,[])
+  roles = [{role:'super_admin',is_active:true}]
+  for (const [mode,status] of [['test','pending'],['live','failed']]) {
+    const html = await render(mode,status)
+    assert.deepEqual(calls.at(-1),{test_mode:mode==='test',event_status:status})
+    assert.equal(html.includes('Abonnemang avslutat'),mode==='test')
+    assert.equal(html.includes('Fakturabetalning nekad'),mode==='live')
+    assert.equal(html.includes('Kopplade konton'),mode==='live')
+    assert.ok(html.includes('name="mode" value="'+mode+'"'))
+    assert.ok(html.includes('name="status" value="'+status+'"'))
+    for (const filter of ['pending','failed','done','all']) {
+      assert.ok(html.includes('/admin/billing?mode='+mode+'&amp;status='+filter))
+    }
+  }
+})
+
 test('pricing CSV is gated and respects action, limit and the entire Swedish daylight-saving transition day', async () => {
   const db=globalThis.__adminBoundary.client, from=db.from
   const calls=[]

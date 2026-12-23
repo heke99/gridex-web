@@ -4,6 +4,7 @@ import { syncFacilityData } from '@/lib/customerPortal/writeValidation'
 import { moveOutProviderOutcome, type MoveOutReceipt } from '@/lib/customerPortal/writeResponse'
 import { portalCustomerReferences } from '@/lib/customerPortal/identityReferences'
 import { OpsError } from '@/lib/ops/errors'
+import { fetchWithin, withAbort } from '@/lib/ops/httpSafety'
 import {
   isOpsError,
   markOpsCustomerNotificationsRead,
@@ -65,11 +66,18 @@ function env(name: string): string | null {
   return value || null
 }
 
-function serviceClient() {
+function serviceClient(signal?: AbortSignal) {
   const url = env('NEXT_PUBLIC_SUPABASE_URL')
   const key = env('SUPABASE_SERVICE_ROLE_KEY')
   if (!url || !key) throw new Error('Customer portal outbox is not configured.')
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+  const workerFetch: typeof fetch | undefined = signal ? (input, init) => {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+    return fetchWithin(deadline)(input, init)
+  } : undefined
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    ...(workerFetch ? { global: { fetch: workerFetch } } : {}),
+  })
 }
 
 
@@ -269,7 +277,15 @@ function recordArrayPayload(value: unknown): Record<string, unknown>[] {
 }
 
 export async function processPortalWriteOutbox(limit = 50) {
-  const supabase = serviceClient()
+  // Stop reserving rows before the next two-minute tick. Allow the last
+  // reservation its full OPS timeout (up to 60s) and time to record the result.
+  const deadline = AbortSignal.timeout(180_000)
+  return withAbort(processBatch(limit, deadline), deadline)
+}
+
+async function processBatch(limit: number, signal: AbortSignal) {
+  const stopClaimingAt = Date.now() + 90_000
+  const supabase = serviceClient(signal)
   const now = new Date().toISOString()
   const staleBefore = new Date(Date.now() - 15 * 60_000).toISOString()
   const eligible = `and(status.in.(pending,failed),next_attempt_at.lte.${now}),and(status.eq.processing,last_attempt_at.lt.${staleBefore})`
@@ -283,11 +299,15 @@ export async function processPortalWriteOutbox(limit = 50) {
     .returns<Array<OutboxRow & { status: string; next_attempt_at: string }>>()
   if (error) throw new Error(error.message)
 
+  let processed = 0
   let completed = 0
   let failed = 0
   let retriesStarted = 0
   let maxRetryLagMs = 0
   for (const row of data ?? []) {
+    signal.throwIfAborted()
+    if (Date.now() >= stopClaimingAt) break
+    processed++
     const attempt = row.attempt_count + 1
     const maxAttempts = Math.max(1, row.max_attempts)
     const exhausted = attempt > maxAttempts
@@ -310,6 +330,7 @@ export async function processPortalWriteOutbox(limit = 50) {
       .or(eligible)
       .select('id')
       .maybeSingle()
+    signal.throwIfAborted()
     if (claimed.error) {
       console.error('[customer portal outbox] reservation failed', { code: claimed.error.code })
       failed += 1
@@ -330,6 +351,7 @@ export async function processPortalWriteOutbox(limit = 50) {
     }
     try {
       const receipt = await dispatch({ ...row, attempt_count: attempt }, supabase)
+      signal.throwIfAborted()
       if (row.operation_type === 'privacy_request') {
         if (typeof receipt !== 'string') throw new Error('Privacy request receipt is missing.')
         const { data: completedReceipt, error: receiptError } = await supabase.rpc('gridex_complete_privacy_request_v1', {
@@ -358,6 +380,7 @@ export async function processPortalWriteOutbox(limit = 50) {
       }
       completed += 1
     } catch (dispatchError) {
+      signal.throwIfAborted()
       const errorCode = outboxErrorCode(dispatchError)
       const permanent = isOpsError(dispatchError) && !dispatchError.retryable
       const failureTime = Date.now()
@@ -397,7 +420,7 @@ export async function processPortalWriteOutbox(limit = 50) {
   }
 
   if (retriesStarted) console.info('[customer portal outbox] retry delay', { retriesStarted, maxRetryLagMs })
-  return { processed: (data ?? []).length, completed, failed }
+  return { processed, completed, failed }
 }
 
 export async function replayPortalWriteOutbox(id: string, expectedUpdatedAt: string | undefined, actorId: string, reason?: string): Promise<void> {

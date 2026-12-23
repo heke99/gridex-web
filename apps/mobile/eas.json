@@ -10,6 +10,8 @@
     },
     "internal": {
       "distribution": "internal",
+      "credentialsSource": "remote",
+      "android": { "buildType": "apk" },
       "environment": "preview",
       "channel": "gridex-preview",
       "autoIncrement": true,
@@ -21,6 +23,8 @@
     },
     "store": {
       "distribution": "store",
+      "credentialsSource": "remote",
+      "android": { "buildType": "app-bundle" },
       "environment": "production",
       "channel": "gridex-production",
       "autoIncrement": true,

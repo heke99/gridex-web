@@ -31,6 +31,7 @@ beforeEach(() => {
       is(column, value) { filters.push([column, value]); return query },
       order() { return query },
       limit(value) { limit = value; return query },
+      abortSignal(signal) { assert.ok(signal instanceof AbortSignal); return query },
       then(resolve, reject) {
         const found = tickets.filter(ticket => filters.every(([column, value]) => read(ticket, column) === value))
           .sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, limit)
@@ -90,4 +91,14 @@ test('a missing sender is an error only when somebody is waiting', async () => {
   assert.deepEqual(await sendStaffInquiryAlert(), { alerted: 0 })
   tickets = [row('a', '2026-12-14T09:00:00Z')]
   await assert.rejects(sendStaffInquiryAlert(), /not configured/)
+})
+
+test('a late database read cannot start a staff alert after the send deadline', async () => {
+  const deadline = new AbortController()
+  tickets = [row('a', '2026-12-14T09:00:00Z')]
+  const pending = sendStaffInquiryAlert(deadline.signal)
+  deadline.abort()
+  await assert.rejects(pending, {name:'AbortError'})
+  assert.equal(mail.length,0)
+  assert.equal(tickets[0].metadata.staff_alert_at,undefined)
 })

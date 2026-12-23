@@ -3,14 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { getAdminContext } from '@/lib/admin/getAdminContext'
 import { canOperate } from '@/lib/admin/operationsAccess'
-
-const ALLOWED_STATUSES = new Set([
-  'open',
-  'waiting_on_internal',
-  'waiting_on_customer',
-  'resolved',
-  'closed',
-])
+import { isTicketStatus } from './options'
 
 function pick(formData: FormData, key: string): string {
   const value = formData.get(key)
@@ -60,7 +53,7 @@ export async function updateSupportTicketStatusAction(formData: FormData) {
     throw new Error('Missing ticket_id or status')
   }
 
-  if (!ALLOWED_STATUSES.has(status)) {
+  if (!isTicketStatus(status)) {
     throw new Error('Invalid status')
   }
 

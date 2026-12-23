@@ -612,7 +612,8 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  process.env.GRIDEX_SUPPORT_RECEIPT_RESEND_KEY='offline-provider-key';process.env.GRIDEX_SUPPORT_RECEIPT_FROM='Gridex <receipt@example.invalid>'
  const receipt={operation_id:uid,recipient:'customer@example.invalid',body:'Syntetiskt test',claim_token:'claim-a',attempt_count:1,first_attempt_at:new Date().toISOString()}
  let patch,providerKeys=[],providerBodies=[]
- globalThis.__auditRegression.db={rpc:async()=>({data:[receipt],error:null}),from:()=>({update(value){patch=value;return this},eq(){return this},select(){return this},maybeSingle:async()=>({data:{operation_id:uid},error:null})})}
+ const abortSignal = function(signal) {assert.ok(signal instanceof AbortSignal);return this}
+ globalThis.__auditRegression.db={rpc:()=>({abortSignal,data:[receipt],error:null}),from:()=>({abortSignal,update(value){patch=value;return this},eq(){return this},select(){return this},maybeSingle:async()=>({data:{operation_id:uid},error:null})})}
  globalThis.fetch=async(_url,init)=>{providerKeys.push(init.headers['Idempotency-Key']);providerBodies.push(init.body);return new Response('{}',{status:503})}
  assert.equal((await processPublicSupportReceipts()).failed,1);assert.equal(patch.status,'failed')
  receipt.attempt_count=2;receipt.claim_token='claim-b'

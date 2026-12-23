@@ -63,8 +63,53 @@ function fixture(error, { attemptCount = 0, maxAttempts = 10 } = {}) {
     client: { from: table => new Query(table) },
     async dispatch() { dispatched += 1; throw error },
   }
-  return { row, dispatchCount: () => dispatched }
+  return { row, rows: tables.customer_portal_write_outbox, dispatchCount: () => dispatched }
 }
+
+test('a slow outbox finishes its current row and leaves subsequent work for the next tick', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { row, rows } = fixture()
+  const second = { ...row, id:'33333333-3333-4333-8333-333333333333', idempotency_key:'operation-2' }
+  rows.push(second)
+  let calls = 0
+  globalThis.__auditOutbox.dispatch = async () => {
+    calls++
+    t.mock.timers.tick(91_000)
+  }
+  assert.deepEqual(await processPortalWriteOutbox(), { processed:1, completed:1, failed:0 })
+  assert.equal(row.status,'completed')
+  assert.equal(second.status,'pending')
+  assert.equal(second.attempt_count,0)
+  assert.equal(calls,1)
+  assert.deepEqual(await processPortalWriteOutbox(), { processed:1, completed:1, failed:0 })
+  assert.equal(second.status,'completed')
+  assert.equal(calls,2)
+})
+
+test('a stalled reservation cannot start a dispatch after the outbox deadline', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { dispatchCount } = fixture()
+  const deadline = new AbortController()
+  t.mock.method(AbortSignal,'timeout',ms => {
+    assert.ok(ms < 300_000)
+    return deadline.signal
+  })
+  const {client} = globalThis.__auditOutbox
+  const from = client.from
+  const started = Promise.withResolvers(), delayed = Promise.withResolvers()
+  client.from = table => {
+    const query = from(table)
+    query.maybeSingle = () => { started.resolve(); return delayed.promise }
+    return query
+  }
+  const pending = processPortalWriteOutbox()
+  await started.promise
+  deadline.abort()
+  await assert.rejects(pending,{name:'AbortError'})
+  delayed.resolve({data:{id:'late'}})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dispatchCount(),0)
+})
 
 test('an expired final lease goes to manual handling without another API call', async t => {
   t.mock.timers.enable({ apis: ['Date'], now })

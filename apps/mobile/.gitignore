@@ -4,3 +4,10 @@ dist-android/
 dist-ios/
 *.tsbuildinfo
 .env*
+google-services*.json
+credentials.json
+*.keystore
+*.jks
+*.p8
+*.p12
+*.mobileprovision

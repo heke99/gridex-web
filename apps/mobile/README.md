@@ -42,6 +42,10 @@ the TestFlight candidate for the existing App Store Connect app. Both signed
 profiles request centralized, incrementing build numbers from the linked EAS
 project.
 
+See the [physical device and signed build procedure](../../docs/mobile/device-release.md).
+The Android internal package is an APK. Android store builds use an app bundle.
+Both profiles use existing credentials managed by EAS.
+
 Configure `GRIDEX_EAS_PROJECT_ID`, `GRIDEX_APP_VERSION`, `GRIDEX_APP_SCHEME` and
 the existing store application's `GRIDEX_IOS_BUNDLE_IDENTIFIER` or
 `GRIDEX_ANDROID_APPLICATION_ID` in the signed build environment. The profile
@@ -103,6 +107,10 @@ signed build and set `EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL` to its distribution
 channel. Android uses the `gridex-meddelanden` notification channel. Configure APNs
 and FCM credentials for the same signed application identities. The app asks
 for notification permission when the signed-in customer turns on notifications.
+For Android push, point `GRIDEX_ANDROID_GOOGLE_SERVICES_JSON` to Firebase's
+client configuration file for this application ID. Keep the FCM service account
+on the sending service. The iOS plugin requests the production APNs entitlement
+for ad hoc and store distributions.
 
 On the web server, apply the push migration and set
 `GRIDEX_CUSTOMER_PUSH_ENABLED=true` and `GRIDEX_CUSTOMER_MESSAGES_ENABLED=true`.
@@ -125,6 +133,8 @@ have passed with the corresponding release configuration.
 Both internal and store profiles require signed OTA updates. The profiles set
 `GRIDEX_OTA_ENABLED=true`. Supply the tenant’s `GRIDEX_EAS_PROJECT_ID` and
 `GRIDEX_OTA_CERTIFICATE` pointing to the public RSA X.509 PEM certificate.
+Set `GRIDEX_OTA_CERT_SHA256` in the EAS build environment as well as locally.
+Signed builds compare the certificate to the approved fingerprint.
 `GRIDEX_OTA_KEY_ID` defaults to `main`. When the build also enables push, both
 project IDs must match. `EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL=preview` uses
 `gridex-preview`. `store` uses `gridex-production`. Match the EAS build profile

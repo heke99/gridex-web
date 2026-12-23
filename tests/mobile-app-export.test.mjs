@@ -19,6 +19,8 @@ test('native build profiles separate the simulator and centrally counted distrib
  assert.equal(eas.build.internal.autoIncrement,true);
  assert.equal(eas.build.store.autoIncrement,true);
  assert.equal(eas.build.store.distribution,'store');
+ assert.equal(eas.build.internal.android.buildType,'apk');
+ assert.equal(eas.build.store.android.buildType,'app-bundle');
  const configUrl=pathToFileURL(join(projectRoot,'app.config.ts')).href;
  const evaluate=(profile,vars={})=>spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','-e',
   `import config from ${JSON.stringify(configUrl)};const x=config({projectRoot:${JSON.stringify(projectRoot)}}); console.log(JSON.stringify({updates:x.updates,runtime:x.runtimeVersion,scheme:x.scheme,ios:x.ios,android:x.android,version:x.version,project:x.extra?.eas?.projectId}));`],
@@ -32,14 +34,15 @@ test('native build profiles separate the simulator and centrally counted distrib
  const cert=join(dir,'public.pem');
  const generated=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=fixture','-keyout','/dev/null','-out',cert]);
  assert.equal(generated.status,0);
- const signed={GRIDEX_OTA_CERTIFICATE:cert,EXPO_PUBLIC_CUSTOMER_API_URL:'https://api.example.test',
+ const fingerprint=new X509Certificate(await readFile(cert)).fingerprint256;
+ const signed={GRIDEX_OTA_CERTIFICATE:cert,GRIDEX_OTA_CERT_SHA256:fingerprint,EXPO_PUBLIC_CUSTOMER_API_URL:'https://api.example.test',
   EXPO_PUBLIC_SUPABASE_URL:'https://auth.example.test',EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture',GRIDEX_EAS_PROJECT_ID:project,GRIDEX_APP_VERSION:'2.5.1',GRIDEX_APP_SCHEME:'gridex-fixture',
   GRIDEX_IOS_BUNDLE_IDENTIFIER:'example.gridex.ios',GRIDEX_ANDROID_APPLICATION_ID:'example.gridex.android'};
  for (const profile of ['internal','store']) {
   const check=(fingerprint,overrides={})=>spawnSync(process.execPath,[join(source,'scripts/check-mobile-release.mjs'),profile],{
     env:{PATH:process.env.PATH,...signed,GRIDEX_OTA_CERT_SHA256:fingerprint,...overrides},encoding:'utf8',
   });
-  const fingerprint=new X509Certificate(await readFile(cert)).fingerprint256;
+  assert.equal(eas.build[profile].credentialsSource,'remote');
   const verified=check(fingerprint);
   assert.equal(verified.status,0,verified.stderr);
   assert.equal(JSON.parse(verified.stdout).channel,eas.build[profile].channel);
@@ -49,7 +52,7 @@ test('native build profiles separate the simulator and centrally counted distrib
   const result=evaluate(profile,signed);assert.equal(result.status,0,result.stderr);
   const status=JSON.parse(result.stdout);assert.equal(status.version,'2.5.1');assert.equal(status.project,project);
   assert.notEqual(evaluate(profile,{...signed,GRIDEX_OTA_CERTIFICATE:''}).status,0);
-  for(const invalid of [{GRIDEX_OTA_ENABLED:'false'},{EXPO_PUBLIC_CUSTOMER_API_URL:''},
+  for(const invalid of [{GRIDEX_OTA_ENABLED:'false'},{GRIDEX_OTA_CERT_SHA256:''},{GRIDEX_OTA_CERT_SHA256:'0'.repeat(64)},{EXPO_PUBLIC_CUSTOMER_API_URL:''},
     {EXPO_PUBLIC_SUPABASE_URL:'http://auth.example.test'},{EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'sb_secret_fixture'},
     {EXPO_PUBLIC_CUSTOMER_API_PATH:'//other.example.test'}]){
     assert.notEqual(evaluate(profile,{...signed,...invalid}).status,0);
@@ -60,6 +63,31 @@ test('native build profiles separate the simulator and centrally counted distrib
   assert.equal(status.updates.codeSigningMetadata.alg,'rsa-v1_5-sha256');
   assert.equal(status.scheme,'gridex-fixture');assert.equal(status.ios.bundleIdentifier,'example.gridex.ios');
   assert.equal(status.android.package,'example.gridex.android');
+ }
+ const push={...signed,EXPO_PUBLIC_GRIDEX_PUSH_PROJECT_ID:project};
+ const androidRegistration=join(dir,'google-services.json');
+ const androidPush={...push,GRIDEX_ANDROID_GOOGLE_SERVICES_JSON:androidRegistration};
+ const writeRegistration=package_name=>writeFile(androidRegistration,JSON.stringify({
+   project_info:{project_number:'1234567890'},
+   client:[{client_info:{android_client_info:{package_name},mobilesdk_app_id:'1:1234567890:android:abc123'},
+     api_key:[{current_key:'fixture-public-client-key'}]}],
+ }));
+ assert.equal(evaluate('store',{...push,EAS_BUILD_PLATFORM:'ios'}).status,0);
+ assert.notEqual(evaluate('store',{...push,EAS_BUILD_PLATFORM:'android'}).status,0);
+ await writeRegistration('example.foreign.android');
+ const wrongPackage=evaluate('internal',androidPush);
+ assert.notEqual(wrongPackage.status,0);
+ assert.match(wrongPackage.stderr,/GRIDEX_ANDROID_GOOGLE_SERVICES_JSON/);
+ assert.doesNotMatch(wrongPackage.stderr,/fixture-public-client-key/);
+ await writeRegistration(signed.GRIDEX_ANDROID_APPLICATION_ID);
+ for (const profile of ['internal','store']) {
+   const native=spawnSync(process.execPath,['node_modules/expo/bin/cli','config','--type','introspect','--json'],{
+     cwd:projectRoot,env:{PATH:process.env.PATH,...eas.build[profile].env,...androidPush,EXPO_NO_DOTENV:'1',EXPO_NO_TELEMETRY:'1'},encoding:'utf8',
+   });
+   assert.equal(native.status,0,native.stderr);
+   const app=JSON.parse(native.stdout);
+   assert.equal(app.android.googleServicesFile,androidRegistration);
+   assert.equal(app._internal.modResults.ios.entitlements['aps-environment'],'production');
  }
  const chargingLinks={...signed,EXPO_PUBLIC_APP_LINK_ORIGIN:'https://existing.example.test',
   EXPO_PUBLIC_CHARGING_APP_LINK_ORIGIN:'https://charging.example.test',EXPO_PUBLIC_CUSTOMER_API_URL:'https://api.example.test'};
@@ -151,6 +179,24 @@ test('company optimizer exports a distinct app, logo and fixed account with no a
    supportUrl:'https://norr.example/hjalp',privacyUrl:'https://norr.example/integritet',accountId:'11111111-1111-4111-8111-111111111111'};
  const options={variant:'charging-optimizer',company,applicationId:'se.norr.smartladdning',scheme:'norr-smart'};
  const target=await exportMobileApp(join(base,'partner'),options);
+ const profiles=JSON.parse(await readFile(join(target,'apps/mobile/eas.json'),'utf8'));
+ assert.equal(profiles.build.store.android.buildType,'app-bundle');
+ assert.equal(profiles.build.store.credentialsSource,'remote');
+ assert.equal(profiles.build.internal.environment,'preview');
+ assert.equal(profiles.build.internal.env.EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL,'preview');
+ assert.equal(profiles.build.store.env.EXPO_PUBLIC_APP_DISTRIBUTION_CHANNEL,'store');
+ const config=pathToFileURL(join(target,'apps/mobile/app.config.ts')).href;
+ const evaluate=(projectId)=>spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','-e',
+   `import config from '${config}'; console.log(JSON.stringify(config));`],
+   {env:{EAS_BUILD:'true',PARTNER_EAS_PROJECT_ID:projectId},encoding:'utf8'});
+ assert.notEqual(evaluate('').status,0);
+ const project='c77a9aeb-98c1-49f7-859b-2324d40354cb';
+ const appConfig=JSON.parse(evaluate(project).stdout);
+ assert.equal(appConfig.extra.eas.projectId,project);
+ assert.equal(appConfig.name,company.name);
+ assert.equal(appConfig.android.package,options.applicationId);
+ assert.equal(appConfig.ios.bundleIdentifier,options.applicationId);
+ assert.equal(appConfig.updates.enabled,false);
  const {activeBrand,activeCompany}=await import(pathToFileURL(join(target,'apps/mobile/brands/active.mjs')).href);
  assert.deepEqual(activeCompany,{accountId:company.accountId,webOrigin:'https://norr.example'});
  assert.equal(activeBrand.logoUrl,company.logoUrl);

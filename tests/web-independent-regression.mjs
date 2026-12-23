@@ -1311,12 +1311,15 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
   let writeFailure
   const providerErrors = new Map()
   const db = {
-    rpc: async (name, params) => {
+    rpc: (name, params) => {
       assert.equal(name, 'gridex_claim_public_receipts_v1')
       assert.equal(params.p_limit, 4)
       const batch = operations.filter(row => row.status === 'pending').slice(0, params.p_limit)
       for (const row of batch) row.status = 'processing'
-      return { data: batch, error: null }
+      return { abortSignal(signal) {
+        assert.ok(signal instanceof AbortSignal)
+        return { data: batch, error: null }
+      } }
     },
     from(name) {
       assert.equal(name, 'public_support_receipts')
@@ -1326,6 +1329,7 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
           const query = {
             eq(key, value) { filters[key] = value; return this },
             select() { return this },
+            abortSignal(signal) { assert.ok(signal instanceof AbortSignal); return this },
             async maybeSingle() {
               const row = operations.find(candidate => Object.entries(filters).every(([key, value]) => candidate[key] === value))
               assert.ok(row, 'the original claim token must still own the receipt')
@@ -1370,12 +1374,13 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
   const route = harness(`app${routePath}/route.ts`, {
     '@/lib/api/webBoundary': webBoundary,
     '@/lib/integrations/auth': cronAuth,
+    '@/lib/ops/httpSafety': httpSafety,
     '@/lib/customerPortal/publicSupportReceipts': receipts,
     '@/lib/support/staffAlert': { sendStaffInquiryAlert: async () => {
       if (alertFailure) throw new Error('Synthetic alert failure')
       return { alerted: 0 }
     } },
-  }, { console: { error() {}, info() {} } }).exports
+  }, { AbortSignal, console: { error() {}, info() {} } }).exports
   const request = () => new Request(`https://example.invalid${routePath}`, { headers: { authorization: 'Bearer synthetic-cron-secret' } })
   const first = await route.GET(request())
   assert.equal(first.status, 200)
@@ -1421,6 +1426,40 @@ test('support receipt cron preserves four-item claims and reports oldest waiting
   assert.equal(operations[1].status, 'sent', 'a failed staff alert does not stop the customer receipts')
   const config = JSON.parse(fs.readFileSync(resolve(root, 'vercel.json'), 'utf8'))
   assert.equal(config.crons.find(job => job.path === routePath).schedule, '*/2 * * * *')
+})
+
+test('support receipt cron returns before its host deadline and a late claim cannot send mail', async () => {
+  const deadlines = new Map()
+  const stalled = Promise.withResolvers()
+  let sends = 0
+  const db = { rpc: () => ({ abortSignal: () => stalled.promise }) }
+  const receipts = harness('lib/customerPortal/publicSupportReceipts.ts', { '@/lib/supabase/service': { supabaseService: db } }, {
+    process: { env: { GRIDEX_SUPPORT_RECEIPT_RESEND_KEY: 'synthetic-key', GRIDEX_SUPPORT_RECEIPT_FROM: 'synthetic@example.invalid' } },
+    AbortSignal, fetch: async () => { sends++; return Response.json({ id: 'late' }) },
+  }).exports
+  const route = harness('app/api/internal/support/receipts/process/route.ts', {
+    '@/lib/api/webBoundary': webBoundary,
+    '@/lib/integrations/auth': cronAuth,
+    '@/lib/ops/httpSafety': httpSafety,
+    '@/lib/customerPortal/publicSupportReceipts': receipts,
+    '@/lib/support/staffAlert': { sendStaffInquiryAlert: () => new Promise(() => {}) },
+  }, {
+    AbortSignal: { timeout(ms) {
+      const controller = new AbortController()
+      deadlines.set(ms,controller)
+      return controller.signal
+    } },
+    console: { error() {} },
+  }).exports
+  const pending = route.GET(new Request('https://example.invalid/', { headers: { authorization: 'Bearer synthetic-cron-secret' } }))
+  const [send, batch] = [...deadlines.keys()].sort((a,b) => a-b)
+  assert.ok(send < batch && batch + 3_000 < route.maxDuration * 1000)
+  deadlines.get(send).abort()
+  deadlines.get(batch).abort()
+  assert.equal((await pending).status,503)
+  stalled.resolve({ data: [{ operation_id:'late', first_attempt_at:new Date().toISOString(), attempt_count:1 }] })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(sends,0)
 })
 
 test('password recovery carries the safe invoice destination from login through password update', async () => {
