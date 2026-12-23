@@ -29,12 +29,16 @@ unknown, never invented defaults. List all required projected fields explicitly,
 including nulls. A normal list has shape {"data":{"profile":[{"reference":"...", ...}]}}.
 Electricity invoice rows may include `periodStart` and `periodEnd` as verified
 Stockholm calendar dates in `YYYY-MM-DD` format.
-Support GET accepts only a bounded cursor and returns page.hasMore (boolean or null)
-and page.nextCursor (string or null). hasMore=true requires a nonempty nextCursor.
+In Gridex Web, GET requests for contracts, sites, invoices, notifications, documents, powers,
+acceptances and support accept one opaque `cursor` of up to 2048 characters.
+Read `page.hasMore` and `page.nextCursor` on the response envelope. A true
+`hasMore` requires a nonempty cursor. Continue through empty pages. Stop
+on repeated cursors, cancellation or account changes.
 The first support detail request returns the case and the first message page. A request
 to the same path with the returned cursor contains only the case reference and the
 next messages in the supportDetail row, plus the top-level page object.
-Other list routes currently reject query parameters. Document results contain
+Profile rejects query parameters. The separate provider-neutral demo under
+`/customer/v1` accepts a cursor only for the support list. Document results contain
 reference and HTTPS url; recheck unique ownership and an approved provider origin
 when clicked. The OS receives the URL only, never the session bearer header.
 
@@ -75,8 +79,8 @@ its provider must implement the same confirmation and durable idempotency rules.
 
 `GET /consumption?facility=<owned reference>&from=<UTC ISO instant>&to=<UTC ISO instant>`
 uses the same verified bearer identity. Only these three query keys, exactly once,
-are accepted; periods must be positive and at most32 days. Instants use canonical
-millisecond UTC ISO format. The native screen selects7/30 Stockholm calendar days,
+are accepted. Periods must be positive and at most 32 days. Instants use canonical
+millisecond UTC ISO format. The native screen selects 7 or 30 Stockholm calendar days,
 including DST transitions. A facility selection is never an ownership grant.
 
 The provider-neutral adapter invokes `provider.read(verifiedBinding,
@@ -92,17 +96,27 @@ contract and must not be disguised as consumption.
 The adapter requires verified windows, strips raw fields and excludes any whole
 interval crossing a rights/selection boundary. It rejects mixed facilities,
 duplicate references, overlapping revisions, invalid dates/quantities and more
-than 6,400 rows. Resolve authoritative revisions before returning data. Never mark
+than 6,400 raw rows or 12,800 rows for a daily summary. Resolve authoritative revisions before returning data. Never mark
 `complete:true` after a truncated page; `complete` means the available authorized
 readings were fully fetched, not that every expected meter interval exists.
 Gaps are not synthesized as zero. Returned data is
 `{data:{consumption:{facility,from,to,items,totalKwh,complete}}}`; rights are not
 returned to the device. The demo has no authoritative consumption capability.
 
-Gridex currently returns503 for authenticated consumption requests without
-fetching raw meter values. The reviewed OPS route does not enforce delivery
-windows, and its public DTO has no authoritative facility delivery rights. This
-is an explicit integration blocker, not a completed live consumption feature.
+Gridex uses the customer-consumption-v1 supplement. Verify customer, facility,
+meter and complete delivery windows before requesting readings. Missing proof
+returns 503. Only current, stored consumption values in kWh inside the window
+are counted. The provider may confirm a market closure or a recorded end date.
+The server uses the exclusive window end supplied by the provider.
+
+For multi-page results with a snapshot revision, every page must match the
+delivery revision. Without revisions, repeat the bounded cursor scan and check
+delivery rights again. Matching reads return `consistency: "rechecked"`.
+The app labels these results provisional because they lack an atomic snapshot.
+Conflicts return 503. Both scans share the same 15-second request budget.
+Time segmentation requires an explicit period-start basis and a shared revision.
+The daily media type `application/vnd.gridex.consumption-daily+json` returns
+Stockholm calendar days and coverage instead of raw items.
 
 ### Multiple meter series
 

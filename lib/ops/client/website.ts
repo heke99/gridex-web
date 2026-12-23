@@ -409,7 +409,7 @@ export async function validateOpsWebsiteQuote(
     !Number.isFinite(Date.parse(validUntil)) ||
     resolverVersion === undefined ||
     geodataVersion === undefined ||
-    !marketReference ||
+    (row.market_reference !== null && !marketReference) ||
     !energyDirection ||
     !selectedAreaPricePresent ||
     (row?.selected_area_price !== null && !selectedAreaPrice) ||

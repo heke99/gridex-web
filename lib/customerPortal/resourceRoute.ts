@@ -35,7 +35,7 @@ export async function customerResourceResponse(
 
 export function customerResourceResponseForPage(
   request: Request,
-  resource: 'sites' | 'legal-acceptances' | 'powers-of-attorney',
+  resource: 'sites' | 'legal-acceptances' | 'powers-of-attorney' | 'contracts' | 'events',
 ) {
   const query = new URL(request.url).searchParams
   const supportsLimit = resource !== 'sites'

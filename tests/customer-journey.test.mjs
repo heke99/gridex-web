@@ -233,6 +233,35 @@ test('each contract page keeps the signup action hidden when contract data is un
   for (const page of [MinaSidor, Dashboard, Contracts]) assert.match(renderToStaticMarkup(await page({})), /Teckna ett elavtal/)
 })
 
+test('web contracts and events accept a bounded page size and continue past empty pages', async () => {
+  const { customerResourceResponseForPage } = await import('../lib/customerPortal/resourceRoute.ts')
+  for (const resource of ['contracts', 'events']) {
+    const calls = []
+    state.resource = async (_identity, name, _id, query) => {
+      assert.equal(name, resource)
+      calls.push(query.toString())
+      return { data: [], page: query.has('cursor') ? { has_more: false, next_cursor: null } : { has_more: true, next_cursor: 'older' } }
+    }
+    const get = query => customerResourceResponseForPage(new Request('https://gridex.invalid/?' + query), resource)
+    assert.equal((await get('limit=101')).status, 400)
+    assert.equal((await get('cursor=a&cursor=b')).status, 400)
+    assert.deepEqual((await (await get('limit=100')).json()).page, { hasMore: true, nextCursor: 'older' })
+    assert.deepEqual((await (await get('limit=100&cursor=older')).json()).page, { hasMore: false, nextCursor: null })
+    assert.deepEqual(calls, ['limit=100', 'limit=100&cursor=older'])
+  }
+})
+
+test('unlinked documents stay out of the contract view with a route to the full list', async () => {
+  delete state.contract.facility_reference
+  state.resource = async () => ({ data: [{ document_reference: 'document_unlinked', title: 'Unlinked document', version: '1' }] })
+  const card = renderToStaticMarkup(await Contracts({}))
+  assert.match(card, /Kopplingen till en anläggning saknas/)
+  const history = renderToStaticMarkup(await Documents({ searchParams: Promise.resolve({ contract: state.contract.contract_reference }) }))
+  assert.match(history, /saknas uppgift om vilket avtal/)
+  assert.match(history, /href="\/dashboard\/documents"/)
+  assert.doesNotMatch(history, /Inga dokument för avtalet|Unlinked document/)
+})
+
 test('agreement documents match the owned contract and each approved document version', async t => {
   const previous = process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS
   t.after(() => {
@@ -618,6 +647,21 @@ test('Mina sidor verifies Auth once per request and keeps sequential customer id
   assert.deepEqual(state.identities, [])
 })
 
+test('approval histories follow independent cursors and preserve verified rows on partial reads', async () => {
+  state.resource = async (_identity, resource, _id, query) => {
+    if (resource === 'documents') return { data: [] }
+    if (!query.has('cursor')) return { data: [], page: { has_more: true, next_cursor: resource } }
+    assert.equal(query.get('cursor'), resource)
+    if (resource === 'legal-acceptances') return { data: [{ acceptance_reference: 'second', title: 'Äldre villkor' }], page: { has_more: false, next_cursor: null } }
+    return { data: [{ power_of_attorney_reference: 'power', title: 'Äldre fullmakt' }], page: { has_more: true, next_cursor: resource } }
+  }
+  const html = renderToStaticMarkup(await Approvals())
+  assert.match(html, /Äldre villkor/)
+  assert.match(html, /Äldre fullmakt/)
+  assert.match(html, /Alla fullmakter kunde inte hämtas/)
+  assert.doesNotMatch(html, /Alla godkännanden kunde inte hämtas/)
+})
+
 test('approvals reads only three relevant sections in parallel under one verified customer identity', async () => {
   let authReads = 0
   let profileReads = 0
@@ -656,7 +700,7 @@ test('approvals reads only three relevant sections in parallel under one verifie
   assert.equal(calls.length, 5)
   assert.equal(calls[3].cursor, 'next-documents')
   assert.equal(calls[4].cursor, 'third-documents')
-  assert.ok(calls.every(call => call.identity === calls[0].identity && call.identity.userId === state.user.id && call.limit === null))
+  assert.ok(calls.every(call => call.identity === calls[0].identity && call.identity.userId === state.user.id && call.limit === '100'))
 })
 
 test('approval opens the verified older OPS version and rejects untrusted link paths', async () => {

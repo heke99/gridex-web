@@ -7,7 +7,8 @@ import { ConsumptionReadError, parseCustomerRows, type CustomerRow } from './cus
 
 type Read = (kind: 'sites' | 'consumption', query: Record<string, string>, signal: AbortSignal) => Promise<unknown>;
 const stockholmDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit'});
-const formatKwh = (value: number) => value.toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatKwh = new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format;
+const stockholmClock = new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 const localDate = (value: Date) => stockholmDate.format(value);
 /** Calendar days in Stockholm, including 23/25-hour DST days. Wire instants stay UTC. */
 export function consumptionPeriod(days: number, now = new Date()) {
@@ -15,7 +16,7 @@ export function consumptionPeriod(days: number, now = new Date()) {
   const [year,month,day] = localDate(now).split('-').map(Number);
   const end = Date.UTC(year,month-1,day+1);
   const midnight = (utc: number) => {
-    const parts = new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(utc));
+    const parts = stockholmClock.formatToParts(new Date(utc));
     const n = (key: string) => Number(parts.find(p=>p.type===key)?.value);
     const offset = Date.UTC(n('year'),n('month')-1,n('day'),n('hour'),n('minute'),n('second'))-utc;
     return new Date(utc-offset).toISOString();
@@ -35,7 +36,8 @@ export function parseConsumption(body: unknown, expected: ConsumptionSelection):
     seen.add(row.reference); seriesEnds.set(series,Date.parse(row.to)); sum += row.kwh;
   }
   if (!Number.isFinite(sum) || !Number.isFinite(value.totalKwh) || Math.abs(sum - value.totalKwh) > 0.000001) throw new Error('Invalid consumption total');
-  return { ...expected, items: value.items.map(r=>({reference:r.reference,from:r.from,to:r.to,kwh:r.kwh,...(r.series===undefined?{}:{series:r.series})})), totalKwh:sum, complete:value.complete };
+  return { ...expected, items: value.items.map(r=>({reference:r.reference,from:r.from,to:r.to,kwh:r.kwh,...(r.series===undefined?{}:{series:r.series})})), totalKwh:sum, complete:value.complete,
+    ...(value.consistency === 'rechecked' ? { consistency: 'rechecked' } : {}) };
 }
 export function parseDailyConsumption(body: unknown, expected: ConsumptionSelection): DailyConsumption {
   const value = (body as { data?: { consumption?: DailyConsumption } })?.data?.consumption;
@@ -96,6 +98,7 @@ export function parseDailyConsumption(body: unknown, expected: ConsumptionSelect
     }) || from !== expected.to || value.complete !== segments.every(segment => segment.complete)) throw new Error('Invalid consumption segments');
   }
   return { ...expected, days, totalKwh: total, complete: value.complete,
+    ...(value.consistency === 'rechecked' ? { consistency: 'rechecked' } : {}),
     ...(unallocatedIntervals ? { unallocatedKwh, unallocatedIntervals } : {}), ...(coverage ? { coverage } : {}), ...(segments ? { segments } : {}) };
 }
 export function ConsumptionPanel({ theme:t, read, initialPreference, onPreferenceChange }: {
@@ -221,6 +224,7 @@ export function ConsumptionPanel({ theme:t, read, initialPreference, onPreferenc
         : 'Mätvärden saknas'}</Text>
       <Text style={{color:t.muted}}>{localDate(new Date(data.from))} – {localDate(new Date(data.to))} (slutgränsen ingår inte). {data.complete?'Alla tillgängliga sidor har hämtats.':'Fler sidor kan finnas.'}</Text>
       <Text style={{color:t.muted}}>Dagar med hämtade mätvärden: {daily.length} av {days}.</Text>
+      {data.consistency === 'rechecked' && <Text style={{color:t.muted}}>Preliminära värden. Två läsningar gav samma resultat, men mätvärdena kan korrigeras.</Text>}
       {data.segments && !data.complete && <Text style={{color:t.muted}}>Färdiga delperioder: {data.segments.filter(segment => segment.complete).length} av {data.segments.length}.</Text>}
       {Boolean(data.unallocatedIntervals) && <Text style={{color:t.muted}}>Vissa intervall passerar midnatt. {data.unallocatedKwh?.toLocaleString('sv-SE', { maximumFractionDigits: 2 })} kWh ingår i periodens summa och visas utan fördelning per dygn.</Text>}
       {daily.map(({date,kwh})=>{

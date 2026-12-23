@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { sha, fetchManifestSpecification } from '../scripts/openapi-common.mjs'
+import { sha, fetchManifestSpecification, readSupplement } from '../scripts/openapi-common.mjs'
 import { compareContractVersions } from '../lib/ops/contractCompatibility.ts'
+
+for (const name of ['poa-archive-v1.json', 'customer-consumption-v1.json']) {
+  const local = await readSupplement(name, 'local')
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async url => {
+      assert.equal(url, 'https://app.gridex.se/api/v1/openapi/' + name)
+      return new Response(local.rawText + ' ', { headers: { 'Content-Type': 'application/json' } })
+    }
+    await assert.rejects(() => readSupplement(name, 'live'), /SHA-256 mismatch/)
+  } finally { globalThis.fetch = originalFetch }
+}
 
 const websiteRaw = await readFile(new URL('../docs/openapi/website-integration-v1.json', import.meta.url), 'utf8')
 const portalRaw = await readFile(new URL('../docs/openapi/customer-portal-v1.json', import.meta.url), 'utf8')

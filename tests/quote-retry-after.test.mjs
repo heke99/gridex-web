@@ -16,7 +16,7 @@ const defaultOption = { price_option_reference: 'synthetic-default', customer_ty
 // Execute both actual HTTP handlers and their shared error module. OPS I/O,
 // signature verification and admission control are isolated synthetic boundaries;
 // no external network, account or business operation is reachable.
-function harness(route, { wait = 25, nested = false, localLimit = false, startWindow, observeAbort, knownOffer = true, catalogueEmpty = false, catalogueGate, observeQuote, quoteEnvelope, catalogueTag, quoteTag, catalogueRevision, quoteRevision, onPersist, handoff, contractTerms, priceOptions = [defaultOption], quotedOption = defaultOption.price_option_reference } = {}) {
+function harness(route, { wait = 25, terminalFailure = false, nested = false, localLimit = false, startWindow, observeAbort, knownOffer = true, catalogueEmpty = false, catalogueGate, observeQuote, quoteEnvelope, catalogueTag, quoteTag, catalogueRevision, quoteRevision, onPersist, handoff, contractTerms, priceOptions = [defaultOption], quotedOption = defaultOption.price_option_reference } = {}) {
   const modules = new Map(), counts = { snapshots: 0, quotes: 0 }
   const now = Date.now()
   let upstream
@@ -98,7 +98,9 @@ function harness(route, { wait = 25, nested = false, localLimit = false, startWi
   }
   const { OpsError } = load('lib/ops/errors.ts')
   const details = { code: 'rate_limited', retry_after_seconds: wait, request_id: 'synthetic-upstream', retryable: false }
-  upstream = new OpsError('Synthetic rate limit', 429, nested ? { error: details } : details)
+  upstream = terminalFailure
+    ? new OpsError('Synthetic failure', 409, { code: 'idempotency_previous_attempt_failed', retryable: false })
+    : new OpsError('Synthetic rate limit', 429, nested ? { error: details } : details)
   const { POST } = load(route)
   return { counts, call: (overrides = {}, signal) => POST(new Request('https://gridex.test/api/checkout/quote', { method: 'POST',
     signal, headers: { 'Content-Type': 'application/json', Origin: 'https://gridex.test' },
@@ -132,6 +134,14 @@ test('local quote-validation admission limit exposes its own reset without reach
   const wait = Number(response.headers.get('Retry-After'))
   assert.ok(wait >= 59 && wait <= 60)
   assert.equal(h.counts.snapshots, 0)
+})
+
+test('a definitive previous attempt failure lets the next customer action start a fresh quote', async () => {
+  const h = harness('app/api/checkout/quote/route.ts', { terminalFailure: true })
+  const response = await h.call()
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).code, 'idempotency_previous_attempt_failed')
+  assert.equal(h.counts.quotes, 1)
 })
 
 test('a new quote rejects a past start date before any OPS requests', async () => {

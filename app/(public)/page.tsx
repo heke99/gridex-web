@@ -133,6 +133,7 @@ function HeroBlock() {
           </a>
 
           <Link
+            prefetch={false}
             href="/elavtal"
             className="group inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--gx-radius-sm)] border border-white/40 bg-[var(--gx-surface-raised)] px-6 py-3 text-sm font-semibold text-[var(--gx-text)] transition-[background-color,border-color] duration-200 hover:border-[var(--gx-accent)] hover:bg-white/10"
           >

@@ -29,7 +29,7 @@ import { isPushMessageReference, type PushRegistration } from '../../../packages
 export type ConsumptionPreference = { facility: string; days: number };
 export type { SupportDraft } from './supportDraftStorage';
 const defaultConsumptionPreference = { facility: '', days: 7 };
-const paginatedViews = new Set<CustomerView>(['sites', 'documents', 'notifications', 'invoices', 'support']);
+const paginatedViews = new Set<CustomerView>(['sites', 'documents', 'notifications', 'invoices', 'support', 'contracts', 'powers', 'acceptances']);
 const linkedViews: Record<ElectricityAppTarget['section'], CustomerView> = { faktura: 'invoiceDetail', avtal: 'contracts', support: 'supportDetail', inkorg: 'notifications' };
 type InvoiceList = { account: string; rows: CustomerRow[]; nextCursor: string | null; cursors: Set<string>; notice: string };
 type NotificationList = { account: string; rows: CustomerRow[]; nextCursor: string | null };
@@ -114,9 +114,11 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
   const invoiceList = useRef<InvoiceList | null>(null);
   const notificationList = useRef<NotificationList | null>(null);
   const notificationReads = useRef(new Map<string, string | null>());
+  const listCursors = useRef(new Set<string>());
   const notificationCursors = useRef(new Set<string>());
   const supportMessageCursors = useRef(new Set<string>());
   const selected = useRef<{ view: CustomerView; reference?: string }>({ view: 'contracts' });
+  const firstContractPage = useRef<{ account: string; rows: CustomerRow[]; nextCursor: string | null; until: number } | null>(null);
   const linkedRead = useRef<{ sequence: number; controller: AbortController | null } | null>(null);
   const needsRestore = useRef(true); const wantsLogout = useRef(false);
   const expectedSignout = useRef(false);
@@ -140,7 +142,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
   }, [client]);
 
   const invalidate = useCallback(() => { generation.current++; pending.current?.abort(); cancelAccountAuth(client); }, [client]);
-  const clearDetails = useCallback(() => { failedCursor.current = undefined; setRows(null); setInvoice(null); setSupport(null); setNextCursor(null); setListError(''); }, []);
+  const clearDetails = useCallback(() => { firstContractPage.current = null; failedCursor.current = undefined; setRows(null); setInvoice(null); setSupport(null); setNextCursor(null); setListError(''); }, []);
   const clearCustomerViews = useCallback(() => {
     clearDetails();
     supportList.current = null;
@@ -148,6 +150,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     notificationList.current = null;
     notificationReads.current.clear();
     notificationCursors.current.clear();
+    listCursors.current.clear();
     supportMessageCursors.current.clear();
   }, [clearDetails]);
   const clear = useCallback(() => {
@@ -215,6 +218,7 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     const expectedAccount = link?.account ?? (reference ? verifiedAccount.current : null);
     const timeout = setTimeout(() => controller.abort(), 20000);
     failedCursor.current = undefined;
+    const linkedPage = link && next === 'contracts' && reference ? firstContractPage.current : null;
     setBusy(true); setError(''); setListError(''); if (!cursor) clearDetails();
     if (!link) selected.current = { view: next, reference };
     setResource(next);
@@ -251,6 +255,20 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       setAuthenticated(true);
       if (currentMode.current) return;
       if (link && link.expiresAt <= Date.now()) return 'missing';
+      // Restore and link delivery race on startup. Reuse the just-rendered page
+      // once, only after checking the restored session and destination account.
+      if (linkedPage && linkedPage.account === account && linkedPage.until > Date.now()) {
+        const matches = linkedPage.rows.filter(row => row.reference === reference);
+        if (matches.length > 1) throw new Error('Ambiguous contract reference');
+        if (matches.length === 1) {
+          setRows(matches);
+          selected.current = { view: next, reference };
+          return 'opened';
+        }
+        if (!linkedPage.nextCursor) return 'missing';
+        cursor = linkedPage.nextCursor;
+        listCursors.current.add(cursor);
+      }
       const cachedSupport = supportList.current;
       const cachedInvoices = invoiceList.current?.account === account ? invoiceList.current : null;
       if (next === 'invoices' && !cursor && !reload && cachedInvoices) {
@@ -273,7 +291,10 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       loadingList = true;
       replaceableRead.current = controller;
       setReadingList(true);
-      {
+      if (!cursor) listCursors.current.clear();
+      // A linked contract may be beyond the first page. Keep all reads inside
+      // the original account, cancellation and timeout boundary.
+      for (;;) {
         const response = await abortable(fetchMobileCustomer(customerEndpoint(customerApi, customerViewPath(next, reference), cursor, process.env.EXPO_PUBLIC_CUSTOMER_API_PATH), {
           headers: { Authorization: `Bearer ${session.access_token}` }, signal: controller.signal,
         }), controller.signal);
@@ -366,7 +387,17 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
           const parsed = parseCustomerRows(next, body);
           if (next === 'contracts' && reference) {
             const matches = parsed.filter(row => row.reference === reference);
-            if (matches.length === 0 && !body.page?.hasMore && !body.page?.nextCursor) return 'missing';
+            if (matches.length === 0) {
+              const continuation = body.page?.nextCursor;
+              if (!body.page?.hasMore && !continuation) return 'missing';
+              if (body.page?.hasMore !== true || typeof continuation !== 'string' || !continuation.trim() ||
+                  continuation.length > 2048 || listCursors.current.has(continuation) || listCursors.current.size >= 9) {
+                throw new Error('Unverified contract continuation');
+              }
+              listCursors.current.add(continuation);
+              cursor = continuation;
+              continue;
+            }
             if (matches.length !== 1) throw new Error('Contract reference could not be verified');
             setRows(matches);
             if (link) selected.current = { view: next, reference };
@@ -422,10 +453,19 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
             if (account) notificationList.current = { account, rows: merged, nextCursor: continuation };
             setRows(merged);
           } else {
+            if (next === 'contracts' && account) {
+              firstContractPage.current = cursor ? null : { account, rows: parsed, nextCursor: continuation, until: Date.now() + 5000 };
+            }
+            if (cursor) listCursors.current.add(cursor);
+            if (page?.hasMore && listCursors.current.has(page.nextCursor)) {
+              continuation = null;
+              setListError('Fler sidor kunde inte bekräftas. Hämta listan igen.');
+            }
             setRows(previous => cursor ? [...new Map([...(previous ?? []), ...parsed].map(row => [row.reference, row])).values()] : parsed);
           }
           setNextCursor(continuation);
         }
+        break;
       }
       if (link) selected.current = { view: next, reference };
       return 'opened';

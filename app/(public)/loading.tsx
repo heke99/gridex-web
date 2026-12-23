@@ -1,7 +1,7 @@
 export default function PublicLoading() {
   return (
     <div
-      className="mx-auto min-h-[34vh] w-full max-w-6xl px-6 py-8 md:py-10"
+      className="mx-auto min-h-[100svh] w-full max-w-6xl px-6 py-8 md:py-10"
       aria-live="polite"
       aria-busy="true"
       aria-label="Laddar sidan"

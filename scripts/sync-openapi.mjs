@@ -7,6 +7,8 @@ import {
   fetchManifestSpecification,
   fetchReleaseManifest,
   SPECS,
+  SUPPLEMENTS,
+  readSupplement,
 } from './openapi-common.mjs'
 
 const outputDirectory = path.join('docs', 'openapi')
@@ -92,11 +94,17 @@ for (const [specName] of SPECS) {
   })
 }
 
+for (const name of SUPPLEMENTS) {
+  const live = await readSupplement(name, 'live')
+  const previous = await maybeRead(path.join(outputDirectory, name))
+  downloaded.push({ ...live, previous: previous.exists ? JSON.parse(previous.content.toString('utf8')) : null })
+}
+
 const contractPath = path.join('lib', 'ops', 'contract.ts')
 const verificationPath = path.join(outputDirectory, 'verification-status.json')
 const diffPath = path.join(outputDirectory, 'last-sync-diff.json')
 const managedFiles = [
-  ...SPECS.map(([specName]) => path.join(outputDirectory, specName)),
+  ...downloaded.map(({ specName }) => path.join(outputDirectory, specName)),
   ...SPECS.map(([, typeName]) => path.join('lib', 'ops', 'generated', typeName)),
   contractPath,
   path.join(outputDirectory, 'manifest.json'),
@@ -110,7 +118,7 @@ for (const file of managedFiles) backups.set(file, await maybeRead(file))
 
 const temporaryFiles = []
 try {
-  // Stage both live specifications before replacing either checked-in file.
+  // Stage all approved specifications before replacing any checked-in file.
   for (const { specName, rawText } of downloaded) {
     const target = path.join(outputDirectory, specName)
     const temporary = `${target}.${process.pid}.tmp`

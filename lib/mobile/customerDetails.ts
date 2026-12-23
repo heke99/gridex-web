@@ -31,8 +31,10 @@ export function configuredDocumentOrigins(): string[] {
 export function documentAllowsLookup(row: Record<string, unknown>, origins: readonly string[], invoiceAttachment = false): boolean {
   const status = text(row, 'status')
   if (status && ['revoked', 'deleted', 'withdrawn', 'draft', 'pending', 'unpublished', 'unavailable'].includes(status)) return false
+  // A list can omit the link pending a fresh lookup. Explicit null means no link.
+  if (invoiceAttachment && row.secure_url === null) return false
   if (status && ['available', 'published', 'sent', 'signed', 'released'].includes(status)) return true
-  return (!status && invoiceAttachment && row.secure_url == null) || approvedDocumentUrl(row.secure_url, origins) !== null
+  return (!status && invoiceAttachment && !Object.hasOwn(row, 'secure_url')) || approvedDocumentUrl(row.secure_url, origins) !== null
 }
 
 function invoiceData(payload: unknown, expected: string) {

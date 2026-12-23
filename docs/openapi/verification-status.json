@@ -1,6 +1,6 @@
 {
   "live_sync_verified": true,
-  "verified_at": "2026-12-12T10:21:49.607Z",
+  "verified_at": "2026-12-23T16:33:47.553Z",
   "contract_version": "2026-12-10.1",
   "runtime_contract_version": "2026-10-09.1",
   "specifications": {
@@ -12,6 +12,12 @@
     },
     "staff-v1.json": {
       "sha256": "5b12354480f17662050db45573c7afedfbf934f3bba57aef1d4f9047793718fa"
+    },
+    "customer-consumption-v1.json": {
+      "sha256": "506de5cf3a74c1f97cc9405eb836cd0c077fd60b291edf2aef14b376ead2ece9"
+    },
+    "poa-archive-v1.json": {
+      "sha256": "73e570d3aed55a6255cba7ce5efe7478d022cc2c0816f4f2feb8bc7a3821c304"
     }
   }
 }

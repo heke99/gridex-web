@@ -184,6 +184,28 @@ test('actual detail and document routes deny cross-customer access without refle
     const body = await response.text(); assert.ok(!body.includes('10001')); assert.ok(!body.includes('signature'));
   }
 });
+test('a retired invoice link is not offered for opening', async () => {
+  documentUrl = null;
+  const listed = (await (await invoice(request(), context())).json()).data.invoiceDetail[0].documents[0];
+  assert.equal(listed.available, false);
+});
+
+for (const [kind, field] of [['contracts','contract_reference'], ['powers','power_of_attorney_reference'], ['acceptances','acceptance_reference']]) {
+  test(kind + ' exposes and consumes the continuation under the verified account', async t => {
+    const get = (await import('../app/api/mobile/customer/'+kind+'/route.ts')).GET;
+    const original = globalThis.__mobileReadFixture.resource;
+    t.after(() => { globalThis.__mobileReadFixture.resource = original; });
+    globalThis.__mobileReadFixture.resource = async (identity, resource, id, cursor) => {
+      assert.equal(identity.userId, 'customer-one');
+      return { data: [{ [field]: cursor || 'first' }], page: { has_more: !cursor, next_cursor: cursor ? null : 'second' } };
+    };
+    assert.equal((await (await get(request())).json()).page?.nextCursor, 'second');
+    const last = await (await get(request(undefined, '?cursor=second'))).json();
+    assert.equal(last.data[kind][0].reference, 'second');
+    assert.equal(last.page.hasMore, false);
+    assert.equal((await get(request(undefined, '?cursor=x&cursor=y'))).status, 400);
+  });
+}
 test('document route rechecks Auth/OPS and only returns an attached approved link', async () => {
   const response = await document(request(), context()); assert.equal(response.status, 200);
   assert.ok(calls.includes('ops-document-projection'));

@@ -55,9 +55,9 @@ export function customerResourceRoute(resource: Resource) {
     contracts: async (subject, token, cursor, signal) => {
       const payload = await fetchOpsCustomerResource(await mobileIdentity(subject, token, signal), resource, undefined, cursor, signal);
       const items = normalizeResource(resource, payload);
-      return resource === 'invoices' || resource === 'sites' ? { items, page: customerListPage(payload, cursor, resource) } : items;
+      return { items, page: customerListPage(payload, cursor, resource) };
     },
-  }, resource, resource === 'invoices' || resource === 'sites'));
+  }, resource, true));
 }
 export function customerDetailRoute(kind: 'invoiceDetail' | 'invoiceDocument' | 'support' | 'supportDetail', reference?: string, documentReference?: string) {
   return withMobileFeature(mobileFeatureForResource(kind), createContractsHandler({
@@ -98,7 +98,7 @@ export function customerDetailRoute(kind: 'invoiceDetail' | 'invoiceDocument' | 
 }
 
 export function customerExtraRoute(kind: Extra) {
- const paginated = kind === 'documents' || kind === 'notifications';
+ const paginated = kind !== 'profile';
  return withMobileFeature(mobileFeatureForResource(kind), createContractsHandler({enabled:()=>process.env.GRIDEX_MOBILE_API_ENABLED==='true',authenticate:authenticateMobile,
  contracts:async(subject,token,cursor,signal)=>{
    const resource = extraResources[kind];

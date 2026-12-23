@@ -352,15 +352,16 @@ export async function fetchOpsCustomerResource(
 ): Promise<unknown> {
   const basePath = OPS_CUSTOMER_READ_PATHS[resource];
   const init = signal ? { signal } : undefined;
+  const listInit = resource === 'contracts' ? { ...init, headers: CONTRACT_READ_HEADERS } : init;
   if (listQuery instanceof URLSearchParams && opaqueId == null) {
-    if (!['metering-values', 'documents', 'legal-acceptances', 'powers-of-attorney'].includes(resource)) {
+    if (!['metering-values', 'documents', 'legal-acceptances', 'powers-of-attorney', 'contracts', 'events'].includes(resource)) {
       throw new Error('Invalid customer list query target')
     }
-    return opsCustomerFetch(listQuery.size ? `${basePath}?${listQuery}` : basePath, identity, init);
+    return opsCustomerFetch(listQuery.size ? `${basePath}?${listQuery}` : basePath, identity, listInit);
   }
   if (typeof listQuery === 'string' && listQuery) {
-    if (!['invoices', 'sites', 'documents', 'notifications'].includes(resource) || opaqueId != null) throw new Error('Invalid customer pagination target')
-    return opsCustomerFetch(`${basePath}?${new URLSearchParams({ cursor: listQuery })}`, identity, init);
+    if (!['invoices', 'sites', 'documents', 'notifications', 'contracts', 'events', 'legal-acceptances', 'powers-of-attorney'].includes(resource) || opaqueId != null) throw new Error('Invalid customer pagination target')
+    return opsCustomerFetch(`${basePath}?${new URLSearchParams({ cursor: listQuery })}`, identity, listInit);
   }
   if (opaqueId !== undefined && opaqueId !== null) {
     const id = opaqueId.trim();
@@ -374,9 +375,7 @@ export async function fetchOpsCustomerResource(
     const query = listQuery instanceof URLSearchParams ? `?${listQuery}` : '';
     return opsCustomerFetch(detailPath + query, identity, init);
   }
-  return opsCustomerFetch(basePath, identity, resource === "contracts"
-    ? { ...init, headers: CONTRACT_READ_HEADERS }
-    : init);
+  return opsCustomerFetch(basePath, identity, listInit);
 }
 
 export function rowsAsObjects(payload: unknown): Record<string, unknown>[] {

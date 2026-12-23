@@ -30,6 +30,21 @@ test('dated lists sort known dates while preserving missing dates and input orde
  }
 });
 
+test('contract order respects lifecycle, date fallbacks and stable ties across pages', () => {
+ const rows = [
+  {reference:'old',lifecycle:'ended',actualStartDate:'2025-11-14'},
+  {reference:'next',lifecycle:'upcoming',confirmedStartDate:'2027-03-01'},
+  {reference:'tie-a',lifecycle:'current',startDate:'2026-10-25'},
+  {reference:'unknown'},
+  {reference:'tie-b',lifecycle:'current',actualStartDate:'2026-10-25'},
+  {reference:'recent',lifecycle:'current',actualStartDate:'2026-11-20'},
+ ];
+ assert.deepEqual(visibleCustomerRows('contracts',rows,'','all').map(r=>r.reference),
+  ['recent','tie-a','tie-b','next','unknown','old']);
+ assert.equal(calendarDate('2026-10-24T22:00:00Z'),'25 oktober 2026');
+ assert.equal(calendarDate('2026-02-29'),'Uppgift saknas');
+});
+
 test('statuses are shown in Swedish and an unknown code gets a neutral text', () => {
  for (const [resource, status, label] of [
   ['support', 'in_progress', 'Under behandling'], ['support', 'received', 'Öppet'], ['contracts', 'active', 'Aktivt'], ['contracts', 'pending_signature', 'Väntar på signering'],

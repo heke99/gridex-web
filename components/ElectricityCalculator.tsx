@@ -21,6 +21,7 @@ import {
 import {
   normalizeWebsitePostalCode,
   previewWebsitePricing,
+  WebsiteApiError,
   type WebsiteEnergyResolveInput,
   type WebsiteEnergyResolution,
   type WebsitePriceArea,
@@ -750,6 +751,10 @@ export default function ElectricityCalculator({
     } catch (err) {
       if (generation !== calculationGeneration.current) return;
       onQuoteContextChange?.(null);
+      // Only a definitive failed receipt retires the key. Preserve it for an uncertain outcome.
+      if (err instanceof WebsiteApiError && err.status === 409 && err.code === 'idempotency_previous_attempt_failed') {
+        quoteAttempt.current = null;
+      }
       setError(customerSafeError(err));
     } finally {
       if (generation === calculationGeneration.current) setLoading(false);

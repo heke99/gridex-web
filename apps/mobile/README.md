@@ -264,13 +264,15 @@ The core A/B customer flow and Android lifecycle passed against a real isolated
 OPS/Auth stack in run42912180714 (OPS81e9e6a, Web2495703). This is version-bound
 core evidence; it does not qualify every additional account resource or iOS.
 The current cross-platform candidate and receipts are tracked in
-quality/mobile-cross-platform/plan.md. Production OpenAPI revision2026-11-10.1
-is synchronized; no contract gate is relaxed.
+quality/mobile-cross-platform/plan.md. The production API documentation uses
+release `2026-12-10.1` and runtime version `2026-10-09.1`. The backend checks
+the independent consumption and archive specifications during API preflight.
 
-Positive real consumption still needs authoritative delivery windows and current
-metering revision fields exposed by OPS. The existing adapter deliberately fails
-closed; it never infers supply entitlement from contract/move-in dates or treats
-missing readings as zero. Attachments, in-app PDF rendering and native contract
+The consumption adapter requires verified delivery windows and current readings.
+Multi-page readings without snapshot metadata are compared on two passes and
+displayed as provisional. Missing intervals remain visible as gaps. See
+[the backend contract](../../docs/mobile/backend-contract.md) for limits and
+failure handling. Attachments, in-app PDF rendering and native contract
 signing remain outside the implemented mobile feature set. Case lists/messages
 are bounded API results and do not prove complete historical retrieval.
 

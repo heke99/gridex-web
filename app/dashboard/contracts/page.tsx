@@ -79,7 +79,7 @@ export default async function DashboardContractsPage({ searchParams }: { searchP
               {typeof contract.pricing_snapshot.withdrawal_deadline_at === 'string' && contract.pricing_snapshot.withdrawal_deadline_at
                 ? <Info label="Ångerfrist" value={formatDate(contract.pricing_snapshot.withdrawal_deadline_at)} /> : null}
               <Info label="Avtalsreferens" value={contract.contract_number || contract.contract_external_ref || '—'} />
-              <Info label="Anläggning" value={site ? [site.address, site.city].filter(Boolean).join(', ') || site.facility_id || site.site_reference : 'Behöver bekräftas'} />
+              <Info label="Anläggning" value={site ? [site.address, site.city].filter(Boolean).join(', ') || site.facility_id || site.site_reference : 'Kopplingen till en anläggning saknas. Se dina anläggningar nedan.'} />
               <Info label="Skapat" value={formatDate(contract.created_at)} />
               <Info label="Energiriktning" value={contract.pricing_snapshot.energy_direction === 'production' ? 'Produktion' : contract.pricing_snapshot.energy_direction === 'consumption' ? 'Förbrukning' : 'Inväntas'} />
               <Info label="Bindningstid" value={priceValue(contract.pricing_snapshot.binding_months, 'mån')} />

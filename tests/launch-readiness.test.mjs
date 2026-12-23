@@ -326,8 +326,8 @@ assertIncludes(
 );
 assertIncludes(
   "app/api/web/customer/events/route.ts",
-  "customerResourceResponse('events')",
-  "web must expose customer events route",
+  "customerResourceResponseForPage(request, 'events')",
+  "web must expose paginated customer events",
 );
 assertIncludes(
   "app/api/web/customer/metering-values/route.ts",

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 
 export const BASE_URL = 'https://app.gridex.se/api/v1/openapi'
 export const RELEASE_MANIFEST_URL = `${BASE_URL}/release-manifest.json`
@@ -7,6 +8,24 @@ export const SPECS = [
   ['customer-portal-v1.json', 'customer-portal-api.d.ts'],
   ['staff-v1.json', 'staff-api.d.ts'],
 ]
+
+// These two published contracts are outside the release manifest. An alias
+// changing upstream must fail until its exact bytes have been reviewed.
+export const SUPPLEMENTS = ['customer-consumption-v1.json', 'poa-archive-v1.json']
+export async function readSupplement(specName, source) {
+  if (!SUPPLEMENTS.includes(specName)) throw new Error('Unknown OpenAPI supplement')
+  const approvals = JSON.parse(await readFile('docs/openapi/supplements.json', 'utf8'))
+  const approval = approvals[specName]
+  if (!approval?.version || !/^[a-f0-9]{64}$/.test(approval.sha256)) throw new Error(`Missing approval for ${specName}`)
+  const rawText = source === 'local'
+    ? await readFile(`docs/openapi/${specName}`, 'utf8')
+    : (await fetchManifestSpecification({ url: `${BASE_URL}/${specName}`, sha256: approval.sha256 })).rawText
+  const sha256 = sha(rawText)
+  if (sha256 !== approval.sha256) throw new Error(`${specName} ${source} differs from its reviewed SHA-256`)
+  const spec = JSON.parse(rawText)
+  const version = assertOpenApiDocument(spec, specName, source, approval.version)
+  return { specName, spec, rawText, sha256, version }
+}
 
 export function canonical(value) {
   return `${JSON.stringify(value)}\n`

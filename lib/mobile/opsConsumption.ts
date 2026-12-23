@@ -24,8 +24,11 @@ function nextPage(value: unknown): string | null {
   return p.has_more ? p.next_cursor as string : null;
 }
 function snapshotRevision(payload: Row): string | null {
-  const revision = record(payload.meta).snapshot_revision;
-  return typeof revision === 'string' && /^[\x21-\x7e]{1,240}$/.test(revision) ? revision : null;
+  const meta = record(payload.meta);
+  if (!('snapshot_revision' in meta)) return null;
+  const revision = meta.snapshot_revision;
+  if (typeof revision !== 'string' || !/^[\x21-\x7e]{1,240}$/.test(revision)) inconsistentSnapshot();
+  return revision;
 }
 function inconsistentSnapshot(): never {
   throw new OpsError('Förbrukningens underlag kunde inte läsas som en sammanhängande revision.', 503, {
@@ -72,33 +75,73 @@ export async function loadOpsConsumption(identity: OpsPortalIdentity, request: C
     if (Date.now() >= deadline) throw new Error('Consumption deadline exceeded');
     return record(value);
   };
-  let selected: Row | null = null; let windows: Window[] = [];
-  let deliveryRevision: string | null = null;
-  let supportsTimeSegments = false;
-  const points = new Map<string,string>(); const facilities = new Set<string>(); const siteCursors = new Set<string>();
-  let cursor: string | null = null;
-  for (let index=0;index<10;index++) {
-    const query = new URLSearchParams(); if(cursor){query.set('cursor',cursor);query.set('limit','100');}
-    const payload = await fetchPage('sites',query); const data=record(payload.data);
-    if (!Array.isArray(data.sites) || data.sites.length>100 || !Array.isArray(data.metering_points) || data.metering_points.length>1000) throw new Error('Invalid OPS sites');
-    const access=record(data.delivery_access);
-    if(access.version!=='customer-supply-periods-v1' || access.complete!==true || !Array.isArray(access.windows) || access.windows.length>1000)throw new Error('OPS delivery capability unavailable');
-    const pageFacilities = new Set<string>();
-    for(const value of data.sites){const site=record(value);if(!ref(site.facility_reference)||facilities.has(site.facility_reference))throw new Error('Ambiguous site reference');facilities.add(site.facility_reference);pageFacilities.add(site.facility_reference);if(site.facility_reference===selection.facility){if(typeof site.facility_id!=='string'||! /^[A-Za-z0-9_-]{1,64}$/.test(site.facility_id))throw new Error('Facility ID unavailable');selected=site;}}
-    for(const value of data.metering_points){const point=record(value);if(!ref(point.metering_point_reference)||!ref(point.facility_reference)||!pageFacilities.has(point.facility_reference)||points.has(point.metering_point_reference))throw new Error('Ambiguous meter scope');points.set(point.metering_point_reference,point.facility_reference);}
-    for(const value of access.windows){const w=record(value);if(!ref(w.facility_reference)||!pageFacilities.has(w.facility_reference)||!ref(w.metering_point_reference)||points.get(w.metering_point_reference)!==w.facility_reference)throw new Error('Foreign delivery window');const from=instant(w.from),to=w.to===null?openWindowEnd:instant(w.to);if(from.timestamp>=to.timestamp)throw new Error('Invalid delivery range');if(w.facility_reference===selection.facility)windows.push({point:w.metering_point_reference,from,to});}
-    cursor=nextPage(record(payload.page).sites);
-    if(selected){
-      deliveryRevision = snapshotRevision(payload);
-      supportsTimeSegments = Boolean(deliveryRevision && record(payload.meta).metering_range_basis === 'period_start');
-      break;
+  async function readSupply() {
+    const points = new Map<string, string>();
+    const facilities = new Set<string>();
+    const siteCursors = new Set<string>();
+    let cursor: string | null = null;
+    for (let index = 0; index < 10; index++) {
+      const query = new URLSearchParams();
+      if (cursor) {
+        query.set('cursor', cursor);
+        query.set('limit', '100');
+      }
+      const payload = await fetchPage('sites', query);
+      const data = record(payload.data);
+      const access = record(data.delivery_access);
+      if (!Array.isArray(data.sites) || data.sites.length > 100 ||
+          !Array.isArray(data.metering_points) || data.metering_points.length > 1000) {
+        throw new Error('Invalid OPS sites');
+      }
+      if (access.version !== 'customer-supply-periods-v1' || access.complete !== true ||
+          !Array.isArray(access.windows) || access.windows.length > 1000) {
+        throw new Error('OPS delivery capability unavailable');
+      }
+      const pageFacilities = new Set<string>();
+      let facilityId: string | null = null;
+      for (const value of data.sites) {
+        const site = record(value);
+        if (!ref(site.facility_reference) || facilities.has(site.facility_reference)) throw new Error('Ambiguous site reference');
+        facilities.add(site.facility_reference);
+        pageFacilities.add(site.facility_reference);
+        if (site.facility_reference !== selection.facility) continue;
+        if (typeof site.facility_id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(site.facility_id)) throw new Error('Facility ID unavailable');
+        facilityId = site.facility_id;
+      }
+      for (const value of data.metering_points) {
+        const point = record(value);
+        if (!ref(point.metering_point_reference) || !ref(point.facility_reference) ||
+            !pageFacilities.has(point.facility_reference) || points.has(point.metering_point_reference)) {
+          throw new Error('Ambiguous meter scope');
+        }
+        points.set(point.metering_point_reference, point.facility_reference);
+      }
+      const windows: Window[] = [];
+      for (const value of access.windows) {
+        const w = record(value);
+        if (!ref(w.facility_reference) || !pageFacilities.has(w.facility_reference) ||
+            !ref(w.metering_point_reference) || points.get(w.metering_point_reference) !== w.facility_reference) {
+          throw new Error('Foreign delivery window');
+        }
+        const from = instant(w.from), to = w.to === null ? openWindowEnd : instant(w.to);
+        if (from.timestamp >= to.timestamp) throw new Error('Invalid delivery range');
+        if (w.facility_reference === selection.facility) windows.push({ point: w.metering_point_reference, from, to });
+      }
+      cursor = nextPage(record(payload.page).sites);
+      if (facilityId) {
+        if (!windows.length) throw new Error('Owned facility delivery unavailable');
+        const deliveryRevision = snapshotRevision(payload);
+        const supportsTimeSegments = Boolean(deliveryRevision && record(payload.meta).metering_range_basis === 'period_start');
+        return { windows, points, deliveryRevision, supportsTimeSegments, facilityId };
+      }
+      if (!cursor) break;
+      if (siteCursors.has(cursor) || index === 9) throw new Error('Incomplete facility scan');
+      siteCursors.add(cursor);
     }
-    if(!cursor)break;
-    if(siteCursors.has(cursor)||index===9)throw new Error('Incomplete facility scan');siteCursors.add(cursor);
+    throw new Error('Owned facility delivery unavailable');
   }
-  if(!selected || !windows.length)throw new Error('Owned facility delivery unavailable');
-  // Disjoint meter histories retain their own rights even within the same facility.
-  windows=windows.filter(w=>points.get(w.point)===selection.facility);
+
+  const { windows, points, deliveryRevision, supportsTimeSegments, facilityId } = await readSupply();
   const providerWindows=windows.map(w=>({facility:selection.facility,series:w.point,from:w.from.iso,to:w.to.iso}));
   if(!windows.some(w=>w.from.timestamp<end&&w.to.timestamp>start))return {deliveryWindows:providerWindows,items:[],complete:true};
   const segments = consumptionSegments(start, end, daily && supportsTimeSegments);
@@ -108,7 +151,7 @@ export async function loadOpsConsumption(identity: OpsPortalIdentity, request: C
   // A daily response emits summaries. Raw callers keep the established row cap.
   const itemBudget = daily ? MAX_DAILY_CONSUMPTION_ITEMS : MAX_CONSUMPTION_ITEMS;
   const pageBudget = segmented ? Math.floor(itemBudget / (pageSize * segments.length)) : end - start > 20 * dayMs ? itemBudget / pageSize : 40;
-  const facilityId = selected.facility_id as string;
+  let recheck = false;
 
   async function readSegment(segment: Segment) {
     const items: Reading[] = [];
@@ -125,8 +168,8 @@ export async function loadOpsConsumption(identity: OpsPortalIdentity, request: C
       const payload = await fetchPage('metering-values', query);
       const next = nextPage(payload.page);
       const revision = snapshotRevision(payload);
-      if ((segmented || cursor || next) && (!deliveryRevision || revision !== deliveryRevision)) inconsistentSnapshot();
-      if (deliveryRevision && revision && revision !== deliveryRevision) inconsistentSnapshot();
+      if ((segmented || cursor || next || revision) && revision !== deliveryRevision) inconsistentSnapshot();
+      if (next && !deliveryRevision) recheck = true;
       if (!Array.isArray(payload.data) || payload.data.length > pageSize) throw new Error('Invalid metering page');
       for (const value of payload.data) {
         const row = record(value);
@@ -154,11 +197,32 @@ export async function loadOpsConsumption(identity: OpsPortalIdentity, request: C
     for (let offset = 0; offset < segments.length; offset += 2) {
       results.push(...await Promise.all(segments.slice(offset, offset + 2).map(readSegment)));
     }
+    // The published supplement has cursors but no snapshot token. Only accept
+    // provisional totals after two matching scans and a fresh delivery check.
+    // A provider advertising a revision always uses the strict path above.
+    if (recheck) {
+      seen.clear();
+      const first = results[0];
+      const second = await readSegment(segments[0]);
+      if (first.complete !== second.complete || first.items.length !== second.items.length ||
+          first.items.some((a, i) => {
+            const b = second.items[i];
+            return a.reference !== b.reference || a.series !== b.series ||
+              a.from !== b.from || a.to !== b.to || a.kwh !== b.kwh;
+          })) inconsistentSnapshot();
+      const current = await readSupply();
+      if (current.deliveryRevision || current.facilityId !== facilityId ||
+          current.windows.length !== windows.length || windows.some((w, i) => {
+            const other = current.windows[i];
+            return w.point !== other.point || w.from.timestamp !== other.from.timestamp || w.to.timestamp !== other.to.timestamp;
+          })) inconsistentSnapshot();
+    }
   } catch (error) {
     stop.abort();
     throw error;
   }
   return { deliveryWindows: providerWindows, items: results.flatMap(segment => segment.items),
+    ...(recheck ? { consistency: 'rechecked' as const } : {}),
     complete: results.every(segment => segment.complete),
     ...(segmented ? { segments: results.map(({ from, to, complete }) => ({ from, to, complete })) } : {}) };
 }

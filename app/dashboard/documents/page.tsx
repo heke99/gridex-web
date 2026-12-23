@@ -32,7 +32,10 @@ export default async function DashboardDocumentsPage({ searchParams }: { searchP
             ? <a href={`${document.download_url}&${new URLSearchParams({ contract: result.contract.contract_reference })}`} target="_blank" rel="noreferrer" className="mt-2 inline-block text-cyan-300 underline">Öppna version {document.version}</a>
             : <p className="mt-2 text-sm">Dokumentet går inte att öppna här.</p>}
         </article>)}
-        {result.documentListIncomplete ? <p role="status">Alla avtalsdokument kunde inte hämtas just nu.</p> :
+        {result.documentListIncomplete && <p role="status">Alla avtalsdokument kunde inte hämtas just nu.</p>}
+        {result.unlinkedDocuments && <p role="status">För vissa dokument saknas uppgift om vilket avtal de hör till.</p>}
+        {(result.unlinkedDocuments || result.documentListIncomplete) ?
+          <Link href="/dashboard/documents" className="block text-cyan-300 underline">Visa alla mina dokument</Link> :
           result.documents.length === 0 && <p role="status">Inga dokument för avtalet finns att visa.</p>}
         <Link href={`/dashboard/support?${new URLSearchParams({ contract: result.contract.contract_reference })}`} className="inline-block text-cyan-300 underline">Be om hjälp med avtalsdokumenten</Link>
       </> : <p role="status">Avtalet kunde inte verifieras. Försök igen från Mina avtal.</p>}

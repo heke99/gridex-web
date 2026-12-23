@@ -2,15 +2,15 @@ import { createSupabaseServerActionClient } from '@/lib/supabase/server'
 import { isOpsCustomerEventType, sendOpsCustomerEvent } from '@/lib/ops/client'
 import { getOpsPortalIdentityForUser } from '@/lib/customerPortal/service'
 import { customerApiErrorResponse, validationError } from '@/lib/customerPortal/apiErrors'
-import { customerResourceResponse } from '@/lib/customerPortal/resourceRoute'
+import { customerResourceResponseForPage } from '@/lib/customerPortal/resourceRoute'
 import { clientOperationId, object, text } from '@/lib/customerPortal/writeValidation'
 import { privateJsonResponse, readWebJson, webErrorResponse } from '@/lib/api/webBoundary'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-export async function GET() {
-  return customerResourceResponse('events')
+export async function GET(request: Request) {
+  return customerResourceResponseForPage(request, 'events')
 }
 
 export async function POST(req: Request) {

@@ -55,7 +55,7 @@ function read(path = '', value = reference) {
 
 test('checked-in independent contract has exact reviewed source bytes', () => {
   const bytes = readFileSync(new URL('../docs/openapi/poa-archive-v1.json', import.meta.url))
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), 'ec70eafa96d77563771af0b20eaa71ef2134eff96f75abfd4bb1942c94295d37')
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), '73e570d3aed55a6255cba7ce5efe7478d022cc2c0816f4f2feb8bc7a3821c304')
 })
 
 test('real transport signs the verified subject and retries with a fresh valid assertion/JTI', async t => {

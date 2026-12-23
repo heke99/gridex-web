@@ -108,6 +108,17 @@ test('unfiltered Web rows retain each stored direction and represent missing dir
   assert.deepEqual(calls, [period])
 })
 
+test('facility filters require 18 digits after separators have been removed', async () => {
+  calls.length = 0
+  for (const id of ['73512345678901234', '7351234567890123450', 'FAC-A', '73512345678901234A']) {
+    assert.equal((await GET(request(new URLSearchParams({ facility_id: id })))).status, 400)
+  }
+  assert.deepEqual(calls, [])
+  const formatted = '735 123-456 789 012 345'
+  assert.equal((await GET(request(new URLSearchParams({ facility_id: formatted })))).status, 200)
+  assert.equal(calls.length, 1)
+})
+
 test('Web rejects unknown or duplicate direction before making an OPS request', async () => {
   calls.length = 0
   for (const query of ['direction=import', 'direction=production&direction=production', 'direction=']) {

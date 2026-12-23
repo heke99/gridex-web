@@ -1,13 +1,10 @@
 # Fullmaktsarkiv i Mina sidor
 
-Webben använder det oberoende OPS-kontraktet `poa-archive-v1.json`, version
-`2026-10-19.1`. Den incheckade filen är byteidentisk med den granskade OPS-källan
-och har SHA-256
-`ec70eafa96d77563771af0b20eaa71ef2134eff96f75abfd4bb1942c94295d37`.
-Den förberedda oföränderliga dokumentvägen är
-`https://app.gridex.se/api/v1/openapi/2026-10-19.1/poa-archive-v1.json`.
-Denna separata kontraktsversion ersätter inte de tre befintliga API-paketen eller
-deras gemensamma release-manifest. Slutlig liveparitet kontrolleras efter OPS-release.
+Webben använder det oberoende kontraktet [poa-archive-v1.json](openapi/poa-archive-v1.json),
+version `2026-12-10.1`. [Godkänd SHA-256](openapi/supplements.json) kontrolleras
+mot [publicerad specifikation](https://app.gridex.se/api/v1/openapi/poa-archive-v1.json)
+av `npm run api:preflight` och `npm run api:sync`. Arkivet har en egen
+versionskontroll utanför det gemensamma manifestet för de tre huvudspecifikationerna.
 
 Mina dokument visar arkivets fullmakter med verifikationsnummer, en lokal
 inloggningsskyddad nedladdningslänk och sidindelning om 20 poster. Metadata märks

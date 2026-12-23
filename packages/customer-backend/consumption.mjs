@@ -67,7 +67,8 @@ export function projectConsumption(input, selection, { daily = false } = {}) {
     return { reference: row.reference, from: row.from, to: row.to, kwh: row.kwh, ...(row.series === undefined ? {} : { series: row.series }) };
   });
   if (!Number.isFinite(totalKwh)) throw new Error('Invalid total');
-  return { facility, from: selection.from, to: selection.to, items, totalKwh, complete: input.complete };
+  return { facility, from: selection.from, to: selection.to, items, totalKwh, complete: input.complete,
+    ...(input.consistency === 'rechecked' ? { consistency: 'rechecked' } : {}) };
 }
 export const DAILY_CONSUMPTION_MEDIA_TYPE = 'application/vnd.gridex.consumption-daily+json';
 
@@ -96,7 +97,7 @@ function coveredTime(ranges) {
   return length;
 }
 
-function deliveryCoverage(period, items, windows, segments) {
+function deliveryCoverage(period, observed, crossing, windows, segments) {
   const seriesWindows = new Map();
   for (const window of windows) {
     const group = seriesWindows.get(window.series ?? '') ?? [];
@@ -112,17 +113,13 @@ function deliveryCoverage(period, items, windows, segments) {
     const nextMidnight = localMidnight(nextDate);
     const from = Math.max(midnight, periodFrom), to = Math.min(nextMidnight, periodTo);
     const complete = ranges ? ranges.every(range => range.complete || range.from >= to || range.to <= from) : period.complete;
-    let expectedMs = 0, observedMs = 0, unallocated = false;
+    let expectedMs = 0;
+    const observedMs = observed.get(date) ?? 0;
+    const unallocated = crossing.some(([start, end]) => start < to && end > from);
     for (const group of seriesWindows.values()) {
       const eligible = group.filter(([start, end]) => start < to && end > from)
         .map(([start, end]) => [Math.max(start, from), Math.min(end, to)]);
       expectedMs += coveredTime(eligible);
-    }
-    for (const item of items) {
-      const start = Date.parse(item.from), end = Date.parse(item.to);
-      if (start >= to || end <= from) continue;
-      if (start >= from && end <= to) observedMs += end - start;
-      else unallocated = true;
     }
     const state = expectedMs === 0 ? 'outside_delivery' :
       observedMs === expectedMs && complete && !unallocated ? 'full' :
@@ -136,11 +133,20 @@ function deliveryCoverage(period, items, windows, segments) {
 
 export function summarizeDailyConsumption({ items, ...period }, deliveryWindows, segments) {
   const days = new Map();
+  const observed = new Map(), crossing = [];
+  const start = Date.parse(period.from), end = Date.parse(period.to);
   let unallocatedKwh = 0;
   let unallocatedIntervals = 0;
   for (const row of items) {
-    const date = stockholmDate.format(new Date(row.from));
-    if (date !== stockholmDate.format(new Date(Date.parse(row.to) - 1))) {
+    const from = Date.parse(row.from), to = Date.parse(row.to);
+    const date = stockholmDate.format(from);
+    const crossesMidnight = date !== stockholmDate.format(to - 1);
+    // Reuse the local day instead of parsing each interval again for every day.
+    if (deliveryWindows) {
+      if (crossesMidnight || from < start || to > end) crossing.push([from, to]);
+      else observed.set(date, (observed.get(date) ?? 0) + to - from);
+    }
+    if (crossesMidnight) {
       unallocatedKwh += row.kwh;
       unallocatedIntervals++;
       continue;
@@ -151,7 +157,7 @@ export function summarizeDailyConsumption({ items, ...period }, deliveryWindows,
     days.set(date, day);
   }
   return { ...period, days: [...days.values()], ...(unallocatedIntervals ? { unallocatedKwh, unallocatedIntervals } : {}),
-    ...(deliveryWindows ? { coverage: deliveryCoverage(period, items, deliveryWindows, segments) } : {}), ...(segments ? { segments } : {}) };
+    ...(deliveryWindows ? { coverage: deliveryCoverage(period, observed, crossing, deliveryWindows, segments) } : {}), ...(segments ? { segments } : {}) };
 }
 
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};

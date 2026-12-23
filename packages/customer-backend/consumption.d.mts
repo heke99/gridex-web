@@ -1,7 +1,7 @@
 export const MAX_CONSUMPTION_ITEMS: number;
 export const MAX_DAILY_CONSUMPTION_ITEMS: number;
 export type ConsumptionSelection = {facility:string;from:string;to:string};
-export type Consumption = ConsumptionSelection & {items:Array<{reference:string;from:string;to:string;kwh:number;series?:string}>;totalKwh:number;complete:boolean};
+export type Consumption = ConsumptionSelection & {items:Array<{reference:string;from:string;to:string;kwh:number;series?:string}>;totalKwh:number;complete:boolean;consistency?:"rechecked"};
 export function consumptionSelection(value:unknown):ConsumptionSelection;
 export function projectConsumption(input:unknown,selection:ConsumptionSelection,options?:{daily?:boolean}):Consumption;
 export type ConsumptionReadFailure = { status: number; code: string; message: string; headers?: Record<string,string> };

@@ -46,17 +46,16 @@ export function visibleCustomerRows(resource: Resource, rows: CustomerRow[], que
   : null;
  if (!sortDate) return visible;
  const direction = resource === 'invoices' && !orderByInvoicePeriod ? 1 : -1;
- return visible.sort((first, second) => {
-  if (resource === 'contracts') {
-   const rank = (row: CustomerRow) => row.lifecycle === 'current' ? 0 : row.lifecycle === 'upcoming' ? 1 : row.lifecycle === 'ended' ? 3 : 2;
-   const group = rank(first) - rank(second);
-   if (group) return group;
-  }
-  const a = sortDate(first), b = sortDate(second);
+ // Parse dates once per visible row, including when a search narrows the list.
+ const rank = (row: CustomerRow) => row.lifecycle === 'current' ? 0 : row.lifecycle === 'upcoming' ? 1 : row.lifecycle === 'ended' ? 3 : 2;
+ return visible.map(row => ({ row, date: sortDate(row), group: resource === 'contracts' ? rank(row) : 0 }))
+ .sort((first, second) => {
+  if (first.group !== second.group) return first.group - second.group;
+  const a = first.date, b = second.date;
   if (a === null) return b === null ? 0 : 1;
   if (b === null) return -1;
   return direction * (a - b);
- });
+ }).map(item => item.row);
 }
 export function loadedSummary(resource:Resource,rows:CustomerRow[]){
  const statuses=new Map<string,number>();for(const row of rows){const key=customerRowStatus(resource,row);statuses.set(key,(statuses.get(key)??0)+1);}

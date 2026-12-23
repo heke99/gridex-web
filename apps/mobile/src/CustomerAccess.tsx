@@ -193,7 +193,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
         read={config?.charging === 'available' ? a.readChargingInvoices : undefined} webOrigin={customerWebOrigin}
         loadMore={() => void a.loadMore()} reloadElectricity={() => void a.retry()}
         openElectricity={reference => void a.select('invoiceDetail',reference)} />}
-      {a.resource !== 'invoices' && visibleRows && <CustomerList key={a.resource} resource={listResource} rows={visibleRows} theme={t}>{row => {
+      {a.resource !== 'invoices' && visibleRows && <CustomerList key={a.resource} resource={listResource} rows={visibleRows} partial={Boolean(a.nextCursor || a.error)} theme={t}>{row => {
         const target = a.resource === 'notifications' && customerLinks ? notificationAppTarget(row.entityType, row.entityId) : null;
         return <View key={row.reference} style={{ gap: 6, paddingVertical: 10 }}>
         <Text style={{ color: t.text, fontWeight: '600' }}>{String(row.name ?? row.address ?? row.number ?? row.title ?? row.reference)}</Text>
@@ -233,7 +233,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
         draft={a.supportDrafts[`case:${a.support.reference}`]} changeDraft={draft => a.saveSupportDraft(`case:${a.support!.reference}`, draft)}
         submit={(title, message) => a.submitSupport(title, message, a.support!.reference)} />}
       {a.resource === 'support' && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler ärenden</Text></Pressable>}
-      {['sites', 'documents', 'notifications'].includes(a.resource) && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler</Text></Pressable>}
+      {['sites', 'documents', 'notifications', 'contracts', 'powers', 'acceptances'].includes(a.resource) && a.nextCursor && <Pressable accessibilityRole="button" disabled={a.busy} onPress={() => void a.loadMore()} style={button}><Text style={{ color: t.accentText }}>Visa fler</Text></Pressable>}
       {a.invoice && <InvoicePanel invoice={a.invoice} theme={t} busy={a.busy} back={() => void a.select('invoices')} openDocument={reference => void a.openDocument(a.invoice!.reference, reference, url => Linking.openURL(url))} />}
       {a.invoice && (!config || config.features.support === 'available') && <>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: invoiceQuestion === a.invoice.reference }} disabled={a.busy}

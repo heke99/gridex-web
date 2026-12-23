@@ -19,6 +19,52 @@ test('actual Gridex route reads only verified identity, traverses meter pages an
  calls.length=0;scoped=async(path,identity)=>{assert.equal(identity.userId,'subject-one');assert.equal(identity.customerNumber,'own-one');const u=new URL(path,'https://ops.test');if(u.pathname.endsWith('/sites'))return sites();assert.equal(u.searchParams.get('facility_id'),'735999123456789012');assert.equal(u.searchParams.get('from'),from);assert.equal(u.searchParams.get('to'),to);return u.searchParams.has('cursor')?{data:[reading('value_new',5,2)],page:page(),meta}:{data:[reading('value_before',1,90),reading('value_valid',4,0)],page:page(true,'next-page'),meta};};
  const response=await GET(request());assert.equal(response.status,200);const body=await response.json();assert.equal(body.data.consumption.totalKwh,2);assert.equal(body.data.consumption.complete,true);assert.deepEqual(body.data.consumption.items.map(r=>r.reference),['value_valid','value_new']);assert.ok(!JSON.stringify(body).includes('must-not-leak'));assert.equal(calls.length,3);
 });
+test('published pages without snapshot metadata support weeks and months on both routes, including empty scans', async () => {
+ globalThis.__mobileReadFixture.webUser={id:'subject-one',customerNumber:'own-one'};
+ for (const [count, minutes] of [[100,60],[101,60],[168,60],[2880,15]]) {
+  const iso = n => new Date(Date.parse(from)+minutes*n*60000).toISOString();
+  const query = new URLSearchParams({...selection,to:iso(count)});
+  scoped=async path=>{
+   if(path.includes('/sites')) {
+    const data=sites(); delete data.meta; data.data.delivery_access.windows[0].from=from; return data;
+   }
+   const cursor=new URL(path,'https://ops.test').searchParams.get('cursor');
+   if(count===101 && !cursor)return {data:[],page:page(true,'0')};
+   const start=Number(cursor), limit=Math.min(start+100,count);
+   const data=Array.from({length:limit-start},(_,i)=>({...reading('value_'+(start+i),4),period_start:iso(start+i),period_end:iso(start+i+1)}));
+   return {data,page:limit<count?page(true,String(limit)):page()};
+  };
+  for (const [route,handler] of [['web',getBrowserConsumption],['mobile',GET]]) {
+   calls.length=0;
+   const response=await handler(new Request(`https://test/api/${route}/customer/consumption?${query}`,{headers:{authorization:'Bearer verified-customer-token',accept:DAILY_CONSUMPTION_MEDIA_TYPE}}));
+   assert.equal(response.status,200);
+   const {data:{consumption}}=await response.json();
+   assert.equal(consumption.totalKwh,count);
+   assert.equal(consumption.complete,true);
+   assert.equal(consumption.consistency,count>100?'rechecked':undefined);
+   assert.equal(calls.length,count===100?2:2*(1+Math.ceil(count/100)+Number(count===101)));
+  }
+ }
+});
+test('an unversioned scan rejects corrections, delivery changes and malformed or mixed revisions',async()=>{
+ for(const change of ['quantity','rights','revision','invalid']){
+  let pass=0;
+  scoped=async path=>{
+   if(path.includes('/sites')){
+    const data=sites();delete data.meta;
+    if(pass && change==='rights') data.data.delivery_access.windows[0].from=from;
+    if(change==='invalid')data.meta={snapshot_revision:''};
+    return data;
+   }
+   if(path.includes('cursor=')) return {data:[reading('last',5)],page:page(),...(change==='revision'?{meta}:{})};
+   pass++;
+   return {data:[reading('first',4,pass===2&&change==='quantity'?2:1)],page:page(true,'next')};
+  };
+  const response=await GET(request());
+  assert.equal(response.status,503,change);
+  assert.equal((await response.json()).code,'consumption_snapshot_unverified');
+ }
+});
 test('an interrupted snapshot never mixes old measurements, corrected measurements and delivery scope', async () => {
  for (const failure of ['missing_revision', 'changed_measurements', 'changed_delivery_window']) {
   calls.length=0;

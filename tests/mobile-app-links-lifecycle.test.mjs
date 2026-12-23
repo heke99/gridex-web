@@ -330,6 +330,39 @@ test('the disabled charging fallback ignores older callbacks and rechecks the de
   assert.equal(requests.length,0);
 });
 
+test('the mobile contract list keeps already loaded pages and stops a cursor cycle', async t => {
+  await setup(t, null, 'customer-a');
+  const pages = [];
+  stub = async url => {
+    const cursor = new URL(url).searchParams.get('cursor');
+    pages.push(cursor);
+    const row = {reference:cursor ?? 'first', name:'Avtal', status:null, startDate:null};
+    return Response.json({data:{contracts:[row]},page:{hasMore:true,nextCursor:cursor==='a'?'b':'a'}});
+  };
+  await mount();
+  await act(async () => state.loadMore());
+  await act(async () => state.loadMore());
+  assert.deepEqual(pages,[null,'a','b']);
+  assert.deepEqual(state.rows.map(row => row.reference),['first','a','b']);
+  assert.equal(state.nextCursor,null);
+  assert.match(state.error,/Fler sidor/);
+});
+
+test('a contract link follows the account cursor past an empty page', async t => {
+  await setup(t, null, 'customer-a');
+  restored('customer-a', linkTo('avtal', 'contract-selected'));
+  const cursors = [];
+  stub = async url => {
+    const cursor = new URL(url).searchParams.get('cursor');
+    cursors.push(cursor);
+    return cursor ? contracts() : Response.json({data:{contracts:[]},page:{hasMore:true,nextCursor:'older'}});
+  };
+  await mount();
+  assert.deepEqual(cursors, [null, 'older'], JSON.stringify(requests.map(r=>r.path)));
+  assert.deepEqual(state.rows.map(row => row.reference), ['contract-selected']);
+  assert.equal(storage.has(key), false);
+});
+
 test('an exact matching agreement opens through a restored session, and expiry or a missing case opens inbox', async t => {
   await setup(t, null, 'customer-a');
   restored('customer-a', linkTo('avtal', 'contract-selected'));

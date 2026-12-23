@@ -1,0 +1,10 @@
+{
+  "customer-consumption-v1.json": {
+    "version": "2026-11-13.1",
+    "sha256": "506de5cf3a74c1f97cc9405eb836cd0c077fd60b291edf2aef14b376ead2ece9"
+  },
+  "poa-archive-v1.json": {
+    "version": "2026-12-10.1",
+    "sha256": "73e570d3aed55a6255cba7ce5efe7478d022cc2c0816f4f2feb8bc7a3821c304"
+  }
+}

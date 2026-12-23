@@ -72,6 +72,8 @@ export default async function DashboardApprovalsPage() {
               </div>
             )
           })}
+          {approvals.legalAcceptancesUnavailable && approvals.legalAcceptances.length > 0 &&
+            <p role="status">Alla godkännanden kunde inte hämtas. <Link className="underline" href="/dashboard/approvals">Försök igen</Link>.</p>}
           {approvals.legalAcceptances.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-white/60">
               {approvals.legalAcceptancesUnavailable ? 'Godkännanden kunde inte hämtas just nu.' : 'Inga godkännanden visas ännu.'}
@@ -107,6 +109,8 @@ export default async function DashboardApprovalsPage() {
               </div>
             </div>
           ))}
+          {approvals.powersOfAttorneyUnavailable && approvals.powersOfAttorney.length > 0 &&
+            <p role="status">Alla fullmakter kunde inte hämtas. <Link className="underline" href="/dashboard/approvals">Försök igen</Link>.</p>}
           {approvals.powersOfAttorney.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-white/60">
               {approvals.powersOfAttorneyUnavailable ? 'Fullmakter kunde inte hämtas just nu.' : 'Fullmakt visas när den är kopplad till din kundprofil.'}

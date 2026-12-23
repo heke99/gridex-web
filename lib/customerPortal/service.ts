@@ -797,7 +797,7 @@ export async function getCanonicalCustomerResource(
     detail: Boolean(opaqueId),
   })
   const cursor = listQuery instanceof URLSearchParams ? listQuery.get('cursor') : listQuery
-  const expectsPage = ['sites', 'legal-acceptances', 'powers-of-attorney'].includes(resource) &&
+  const expectsPage = ['sites', 'legal-acceptances', 'powers-of-attorney', 'contracts', 'events'].includes(resource) &&
     (Boolean(cursor) || Object.hasOwn(asRecord(payload), 'page'))
   return {
     data: canonicalData,
@@ -810,51 +810,58 @@ export async function getCanonicalCustomerResource(
   }
 }
 
-async function getCustomerDocumentHistory(identity: OpsPortalIdentity, query: URLSearchParams) {
+async function customerHistory<T extends { id: string }>(
+  identity: OpsPortalIdentity,
+  resource: 'documents' | 'legal-acceptances' | 'powers-of-attorney',
+  project: (row: Record<string, unknown>) => T,
+  key: (item: T) => string = item => item.id,
+) {
   const signal = AbortSignal.timeout(8_000)
-  const documents = new Map<string, CustomerDocument>()
+  const items = new Map<string, T>()
   const seen = new Set<string>()
+  const section = resource.replaceAll('-', '_')
   let cursor: string | null = null
   do {
     try {
-      const continuation = new URLSearchParams(query)
-      if (cursor) continuation.set('cursor', cursor)
+      const query = new URLSearchParams({ limit: '100' })
+      if (cursor) query.set('cursor', cursor)
       signal.throwIfAborted()
-      const payload = await fetchOpsCustomerResource(identity, 'documents', null, continuation, signal)
+      const payload = await fetchOpsCustomerResource(identity, resource, null, query, signal)
       signal.throwIfAborted()
-      for (const row of canonicalResourceRows(unwrapOpsData(payload), 'documents')) {
-        const document = mapOpsDocument(row)
-        documents.set(JSON.stringify([document.document_reference, document.version]), document)
+      for (const row of canonicalResourceRows(unwrapOpsData(payload), section)) {
+        const item = project(row)
+        items.set(key(item), item)
       }
-      const page = customerListPage(payload, cursor, 'documents')
-      cursor = page.nextCursor
+      cursor = customerListPage(payload, cursor, section).nextCursor
       if (cursor && (seen.has(cursor) || seen.size >= 9)) break
       if (cursor) seen.add(cursor)
     } catch {
-      return { documents: [...documents.values()], documentListIncomplete: true }
+      return { rows: [...items.values()], incomplete: true }
     }
   } while (cursor)
-  return { documents: [...documents.values()], documentListIncomplete: Boolean(cursor) }
+  return { rows: [...items.values()], incomplete: Boolean(cursor) }
+}
+
+function customerDocumentHistory(identity: OpsPortalIdentity) {
+  return customerHistory(identity, 'documents', mapOpsDocument,
+    document => JSON.stringify([document.document_reference, document.version]))
 }
 
 export async function getCustomerPortalApprovals() {
   const { supabase, user } = await getPortalSession()
   const identity = await getOpsPortalIdentityForUser(supabase, user)
-  const query = new URLSearchParams()
-  const [acceptances, powersOfAttorney, documentList] = await Promise.allSettled([
-    fetchOpsCustomerResource(identity, 'legal-acceptances', null, query).then(payload =>
-      canonicalResourceRows(unwrapOpsData(payload), 'legal_acceptances').map(mapOpsLegalAcceptance)),
-    fetchOpsCustomerResource(identity, 'powers-of-attorney', null, query).then(payload =>
-      canonicalResourceRows(unwrapOpsData(payload), 'powers_of_attorney').map(mapOpsPowerOfAttorney)),
-    getCustomerDocumentHistory(identity, query),
+  const [acceptances, powers, documents] = await Promise.all([
+    customerHistory(identity, 'legal-acceptances', mapOpsLegalAcceptance),
+    customerHistory(identity, 'powers-of-attorney', mapOpsPowerOfAttorney),
+    customerDocumentHistory(identity),
   ])
-
   return {
-    legalAcceptances: acceptances.status === 'fulfilled' ? acceptances.value : [],
-    legalAcceptancesUnavailable: acceptances.status === 'rejected',
-    powersOfAttorney: powersOfAttorney.status === 'fulfilled' ? powersOfAttorney.value : [],
-    powersOfAttorneyUnavailable: powersOfAttorney.status === 'rejected',
-    ...(documentList.status === 'fulfilled' ? documentList.value : { documents: [], documentListIncomplete: true }),
+    legalAcceptances: acceptances.rows,
+    legalAcceptancesUnavailable: acceptances.incomplete,
+    powersOfAttorney: powers.rows,
+    powersOfAttorneyUnavailable: powers.incomplete,
+    documents: documents.rows,
+    documentListIncomplete: documents.incomplete,
   }
 }
 
@@ -864,6 +871,10 @@ export async function getCustomerPortalOverview(
 ): Promise<CustomerPortalOverview> {
   const { supabase, user } = session ?? await getPortalSession()
   const localProfile = await getCustomerProfile(supabase, user.id, user)
+  return loadCustomerOverview(user, localProfile, view)
+}
+
+async function loadCustomerOverview(user: User, localProfile: CustomerProfile | null, view?: 'contracts' | 'summary'): Promise<CustomerPortalOverview> {
   const identity = portalIdentityFromProfile(user, localProfile)
 
   const [support, bundle] = await Promise.all([
@@ -921,7 +932,10 @@ export async function getCustomerPortalOverview(
 
 export async function getVerifiedContractContext(reference: string, session: Awaited<ReturnType<typeof getPortalSession>>) {
   if (!/^[A-Za-z0-9_-]{1,240}$/.test(reference)) return null
-  const overview = await getCustomerPortalOverview('contracts', session)
+  return verifiedContract(reference, await getCustomerPortalOverview('contracts', session))
+}
+
+function verifiedContract(reference: string, overview: CustomerPortalOverview) {
   if (!overview.verifiedCustomerAccess || !overview.opsAvailable || overview.unavailableSections?.includes('contracts')) return null
   const matches = overview.contracts.filter(contract => contract.contract_reference === reference)
   if (matches.length !== 1) return null
@@ -932,15 +946,17 @@ export async function getVerifiedContractContext(reference: string, session: Awa
 }
 
 export async function getContractDocumentHistory(reference: string) {
-  const session = await getPortalSession()
-  const context = await getVerifiedContractContext(reference, session)
+  if (!/^[A-Za-z0-9_-]{1,240}$/.test(reference)) return null
+  const { supabase, user } = await getPortalSession()
+  const profile = await getCustomerProfile(supabase, user.id, user)
+  const context = verifiedContract(reference, await loadCustomerOverview(user, profile, 'contracts'))
   if (!context) return null
-  const identity = await getOpsPortalIdentityForUser(session.supabase, session.user)
-  const result = await getCustomerDocumentHistory(identity, new URLSearchParams())
+  const { rows, incomplete } = await customerDocumentHistory(portalIdentityFromProfile(user, profile))
   return {
     ...context,
-    ...result,
-    documents: result.documents.filter(document => document.contract_reference === reference),
+    documentListIncomplete: incomplete,
+    unlinkedDocuments: rows.some(document => !document.contract_reference),
+    documents: rows.filter(document => document.contract_reference === reference),
   }
 }
 

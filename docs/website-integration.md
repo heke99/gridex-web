@@ -1,41 +1,45 @@
 # Gridex Web ↔ Gridex OPS
 
-Canonical kontraktsversion: `2026-08-04.3`.
-
-Gridex Web är en extern OPS-klient. `GRIDEX_API_KEY` väljer tenant server-side;
-webben skickar inte `company_id` och har ingen parallell lokal affärskälla.
+Webben och appens serverdel använder dokumentationsutgåva `2026-12-10.1`.
+Versionshuvudet `X-Gridex-Contract-Version` följer körkontraktet
+`2026-10-09.1`. Servern väljer organisation med `GRIDEX_API_KEY` och
+härleder kundens identitet från den verifierade sessionen.
 
 ## OpenAPI och releasekedja
 
-Följande filer är maskinella kontraktssnapshots:
+[Utgåvans manifest](openapi/release-manifest.json) anger versioner, adresser och
+SHA-256 för Website, Customer Portal och Staff. [Lokalt manifest](openapi/manifest.json)
+binder dessa tre filer till genererade typer. [Två separata specifikationer](openapi/supplements.json)
+har egna godkända versioner och SHA-256.
 
-```text
-docs/openapi/website-integration-v1.json
-docs/openapi/customer-portal-v1.json
-docs/openapi/manifest.json
-docs/openapi/release-manifest.json
-docs/openapi/verification-status.json
-```
+| Specifikation | Utgåva | Användning |
+| --- | --- | --- |
+| [Förbrukning](openapi/customer-consumption-v1.json) | 2026-11-13.1 | Leveransperioder och mätvärden |
+| [Fullmaktsarkiv](openapi/poa-archive-v1.json) | 2026-12-10.1 | Underlag och dokument |
 
-Officiell release och förväntade rå-byte-hashar:
+Kör `npm run api:preflight` för att jämföra alla fem filerna med publicerade
+original. `npm run api:sync` hämtar och kontrollerar filerna, uppdaterar
+typerna för de tre huvudspecifikationerna och återställer filerna vid fel.
+Vid en ändring av ett separat tillägg måste dess innehåll granskas och
+godkänd version och SHA-256 uppdateras innan synkroniseringen går igenom.
+Kör även testerna för arkivet och förbrukningen mot de nya specifikationerna.
+Bevara ursprunglig hash för inspelade testsvar när de valideras på nytt.
+[Verifieringsstatus](openapi/verification-status.json) visar vilka filer som kontrollerades.
 
-```text
-Website SHA-256:       cb646455421d1c56bd94ce11c970ad73560d88b72a9c9940c405ac754c0a6595
-Customer Portal SHA:   16187883ad4df64ac8e67b9352753d2492369978961c3c84cef0eadb8739d922
-```
+## Beteenden som klienten kontrollerar separat
 
-Den distribuerade zippen innehåller de byteidentiska, hashverifierade
-releasefilerna för `2026-08-04.3`. `npm run api:sync` hämtar framtida releaser,
-regenererar typer och validatorer och uppdaterar hashkonstanterna atomiskt.
-
-`npm run api:sync` hämtar release-manifestet först och verifierar SHA-256 över
-specifikationernas exakta råa bytes. Båda specifikationerna måste ha samma
-version och matcha manifestets hash innan de ersätter lokala filer atomiskt.
-Typer, validatorer, manifest, semantisk diff och lokala kontroller genereras
-därefter.
-
-`verification-status.json` dokumenterar vilken release som verifierades och
-vilka rå-byte-hashar som låg till grund för genererade typer.
+* Vid tidigaste möjliga start begär klienten `Prefer: earliest-switch-start`
+  och kontrollerar `Preference-Applied` och startdatumet.
+* Kvittoläsning med `omit-webhook-diagnostics` kan ge ett svar utan `webhook`.
+  Vid `omit-switch-events` finns händelsefältet kvar.
+* Avtalsläsningen använder `Prefer: contract-start-dates` och
+  `X-Gridex-Contract-Pricing: separate-variable-fee` även vid fortsatt läsning.
+  Avtalsvyn visar bara verifierade kopplingar till anläggningar och dokument.
+* Fakturadetaljen kan begära en bilaga med `document_reference`. Svaret kan
+  då ha en tom radlista. En uttryckligen borttagen länk stänger möjligheten
+  att öppna bilagan. En utelämnad länk kan hämtas vid öppning.
+* En signerad fullmakt med `status: signed` bekräftar signeringen.
+  Möjligheten att skicka den externt kräver ett separat besked.
 
 ## Checkout och canonical sanningskällor
 
@@ -72,8 +76,12 @@ confidence-tröskelvärde.
 
 ## Quote-giltighet, startdatum och idempotency
 
-`valid_until` är ett obligatoriskt canonical response-fält i API-version
-`2026-08-04.3`. Webben kräver ett giltigt date-time-värde i quote- och
+Vid offertvalidering måste fältet `market_reference` finnas och får vara
+`null`, exempelvis vid fastpris. Efter HTTP 409 med
+`idempotency_previous_attempt_failed` får nästa prisförsök en ny nyckel.
+Vid osäker leverans behålls samma nyckel.
+
+Webben kräver ett giltigt datum och klockslag i `valid_until` i quote- och
 quote-validation-svaret och bevarar det i snapshoten. Kundgränssnittet använder
 inte en egen lokal nedräkning som ensam affärsregel; OPS quote-validation,
 teckningsbarhet, revocation och konsumtionsstatus är auktoritativa vid submit.

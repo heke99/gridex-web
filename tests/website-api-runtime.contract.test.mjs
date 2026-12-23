@@ -237,6 +237,14 @@ await assert.rejects(
   (error) => error instanceof OpsError && error.status === 502 && error.code === 'canonical_response_schema_invalid',
 )
 
+// The published schema requires the property but permits null for fixed prices.
+queuedResponses.push(jsonResponse(quoteValidationResponse({ market_reference: null })))
+assert.equal((await validateOpsWebsiteQuote(quoteValidationInput())).market_reference, null)
+for (const market_reference of [undefined, 'not-an-object']) {
+  queuedResponses.push(jsonResponse(quoteValidationResponse({ market_reference })))
+  await assert.rejects(() => validateOpsWebsiteQuote(quoteValidationInput()), { status: 502 })
+}
+
 const productionContract = normalizePublicContractApiPayload({
   offer_reference: 'offer_production_runtime',
   name: 'Produktionsersättning',

@@ -551,7 +551,7 @@ export type OpsWebsiteQuoteValidation = {
   valid_until: string;
   resolver_version: string | null;
   geodata_version: string | null;
-  market_reference: OpsQuoteMarketReference;
+  market_reference: OpsQuoteMarketReference | null;
   energy_direction: OpsEnergyDirection;
   selected_area_price: Record<string, unknown> | null;
   price_option_reference: string;

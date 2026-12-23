@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useMemo,useState} from 'react';
 import {Pressable,Text,TextInput,View} from 'react-native';
 import type {MobileTheme} from '../../../packages/mobile-foundation/src/brand';
 import type {CustomerRow,Resource} from './customerData';
@@ -14,7 +14,7 @@ export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme
   {dates.some(([,value])=>typeof value==='string') ? dates.map(([name,value])=> typeof value==='string' &&
     <Text key={name} style={{color:t.text}}>{name}: {calendarDate(value)}</Text>) : <Text style={{color:t.text}}>Avtalsstart: {calendarDate(row.startDate)}</Text>}
   <Text selectable style={{color:t.muted}}>Avtalsreferens: {row.reference}</Text>
-  {row.facilityReference && <Text style={{color:t.muted}}>Anläggning: {row.facilityReference}</Text>}
+  <Text style={{color:t.muted}}>{row.facilityReference ? `Anläggning: ${row.facilityReference}` : 'Uppgift om vilken anläggning avtalet gäller saknas.'}</Text>
   {(row.energyDirection==='production'||row.energyDirection==='consumption') && <Text style={{color:t.muted}}>{row.energyDirection==='production'?'Produktion':'Förbrukning'}</Text>}
   {row.priceArea && <Text style={{color:t.muted}}>Elområde: {row.priceArea}</Text>}
   {prices.map(([name,value,unit])=>typeof value==='number' && <Text key={name} style={{color:t.muted}}>{name}: {value.toLocaleString('sv-SE',{maximumFractionDigits:4})} {unit}</Text>)}
@@ -24,11 +24,12 @@ export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme
 }
 export function CustomerList({resource,rows,theme:t,children,partial=false}:{partial?:boolean;resource:Resource;rows:CustomerRow[];theme:MobileTheme;children:(row:CustomerRow)=>React.ReactNode}){
  const [query,setQuery]=useState(''),[status,setStatus]=useState('all');
- const summary = loadedSummary(resource, rows);
+ const summary = useMemo(() => loadedSummary(resource, rows), [resource, rows]);
  const orderByInvoicePeriod = resource === 'invoices' && rows.some(row => row.invoiceSource === 'charging');
  const statuses = new Map(summary.statuses);
  if(resource==='invoices'&&status!=='all'&&!statuses.has(status))statuses.set(status,0);
- const visible = visibleCustomerRows(resource,rows,query,status,orderByInvoicePeriod);
+ const visible = useMemo(() => visibleCustomerRows(resource,rows,query,status,orderByInvoicePeriod),
+  [resource,rows,query,status,orderByInvoicePeriod]);
  const searchLabels: Partial<Record<Resource, string>> = {
   invoices: 'Sök fakturanummer eller referens',
   support: 'Sök bland hämtade ärenden',

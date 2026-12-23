@@ -388,6 +388,12 @@ async function handlePost(req: Request) {
         ? opsDetails.response_data_keys
         : [],
     })
+    if (isOpsError(error) && error.status === 409 && opsCode === 'idempotency_previous_attempt_failed') {
+      return NextResponse.json({
+        error: 'Det förra prisförsöket misslyckades. Räkna priset igen för att starta ett nytt försök.',
+        code: opsCode, request_id: requestId,
+      }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
+    }
     const publicCode = isOpsError(error) && error.status === 429
       ? 'rate_limited'
       : opsCode === 'resolution_pricing_not_ready' || opsCode === 'resolution_not_ready'

@@ -157,11 +157,12 @@ test('native chart accepts compact days, preserves measured zero and rejects mal
   const date = new Intl.DateTimeFormat('sv-SE', {
    timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(new Date(selection.from));
-  return { data: { consumption: { ...selection, days: [{ date, kwh: 0, intervals: 23 }], totalKwh: 0, complete: false } } };
+  return { data: { consumption: { ...selection, days: [{ date, kwh: 0, intervals: 23 }], totalKwh: 0, complete: false, consistency: 'rechecked' } } };
  };
  let view;
  await act(async () => { view = Renderer.create(React.createElement(ConsumptionPanel, { theme: gridexBrand.theme, read })); });
  assert.ok(JSON.stringify(view.toJSON()).includes('0 kWh i hämtade mätvärden'));
+ assert.ok(JSON.stringify(view.toJSON()).includes('Preliminära värden'));
  assert.ok(JSON.stringify(view.toJSON()).includes('Fler sidor kan finnas.'));
  await act(async () => view.unmount());
  const selection = { facility: 'one', ...consumptionPeriod(7, new Date('2026-03-29T12:00:00Z')) };

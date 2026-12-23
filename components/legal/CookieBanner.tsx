@@ -28,6 +28,7 @@ export default function CookieBanner() {
               Gridex använder nödvändiga cookies för funktionalitet och, om du godkänner,
               mätning av trafik och annonsering. Läs mer eller ändra dina inställningar i vår{' '}
               <Link
+                prefetch={false}
                 href="/cookies"
                 className="text-cyan-300 underline hover:text-cyan-200"
               >
@@ -53,6 +54,7 @@ export default function CookieBanner() {
               Acceptera
             </button>
             <Link
+              prefetch={false}
               href="/cookies"
               className="h-10 rounded-xl border border-white/10 bg-white/5 px-4 text-sm text-gray-200 transition hover:border-cyan-500/40 flex items-center"
             >
