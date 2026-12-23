@@ -21,6 +21,7 @@ test('the common PR check scopes customer, consumption, shared inputs and docume
   ['apps/mobile/src/CustomerAccess.tsx', [true, true, true]],
   ['packages/charging-optimizer/VehiclePlan.tsx', [false, false, true]],
   ['tests/energy-plan.test.mjs', [false, false, true]],
+  ['scripts/verify-mobile.mjs', [false, false, true]],
   ['packages/customer-backend/consumption.mjs', [false, true, true]],
   ['docs/openapi/customer-portal-v1.json', [true, true, true]],
   ['supabase/migrations/customer_data.sql', [true, true, true]],
@@ -29,6 +30,14 @@ test('the common PR check scopes customer, consumption, shared inputs and docume
  ]) assert.deepEqual(Object.values(qualificationScope([path])), expected, path);
  const android=readFileSync(new URL('../scripts/consumption-integration/consumption-android.py',import.meta.url),'utf8');
  assert.ok(android.includes('source.split(marker)[0]'));assert.ok(!android.includes('android-core-qualify.py'));assert.ok(!android.includes('android-features.py'));
+});
+test('optimizer changes start the mobile workflow and run the schedule tests',()=>{
+ const workflow=readFileSync(new URL('../.github/workflows/mobile-portability.yml',import.meta.url),'utf8');
+ const paths=workflow.split('permissions:')[0];
+ for(const path of ['packages/charging-optimizer/**','tests/energy-plan.test.mjs','scripts/verify-mobile.mjs']){
+  assert.ok(paths.includes(`- '${path}'`),path);
+ }
+ assert.match(workflow,/run: node --experimental-strip-types --test tests\/energy-plan\.test\.mjs/);
 });
 const directory=mkdtempSync(join(tmpdir(),'gridex-consumption-gateway-'));mkdirSync(join(directory,'mobile-fixtures'));
 const secret='nonpublic-test-password',key='a'.repeat(64);

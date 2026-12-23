@@ -68,3 +68,19 @@ Exempelservern i `packages/customer-backend` visar hur vanliga kunduppgifter lä
 * Mobilen läser svar i `{data:{charging:...}}`. Följ `body`, `decode` och `Preview` i `packages/mobile-foundation/src/energyPlan.ts`. Skicka samma konto och bil i svaret. Prognoser har `execution: "not_dispatched"`. Tider anges i Unix-millisekunder, energi i kWh, effekt i kW, priser i öre/kWh och kostnad i kronor. Okänt pris ska vara null. Spot är en referens exklusive moms, nät och påslag.
 * Vid Gridex-integration krävs godkänd kontokoppling, aktiv laddprodukt, laddplanering i båda tjänsterna och databasstöd för scheman. Aktivering av delade avresetider är separat. Signering och operatörsbehörigheter stannar på servern.
 * Verifiera med två isolerade partnerkonton, återkallad länk, dubbla sparförsök, gammal version, återgång från bakgrundsläge, förlorad nätanslutning och utloggning på signerade enheter före lansering.
+
+## Två fiktiva företag i samma prov
+
+Testprofilerna för Stjärna El och Skogen Kraft finns i laddtjänstens katalog
+[`test/company-portal/companies`](https://github.com/heke99/charging-subscription/tree/main/test/company-portal/companies).
+Använd samma profil och ikon för webben och mobilappen. Med båda projekten i samma överordnade katalog kan du exportera de två apparna från Gridex Web.
+
+```bash
+output="$(mktemp -d)"
+for org in stjarna skogen; do
+  company="../charging-subscription/test/company-portal/companies/$org"
+  node scripts/export-mobile-app.mjs "$output/$org" "$company/mobilprofil.json" --icon "$company/logo.png"
+done
+```
+
+Varje export innehåller en egen appidentitet, logotyp, webbadress och ett fast laddkonto. Testprofilerna använder reserverade domännamn. Kör laddtjänstens lokala prov för att se inloggning och lösenordsbyte med båda medlemskapen. Inga företag publiceras i produktionsregistret.

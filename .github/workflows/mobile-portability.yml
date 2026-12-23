@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - 'packages/mobile-foundation/**'
+      - 'packages/charging-optimizer/**'
+      - 'tests/energy-plan.test.mjs'
       - 'packages/customer-backend/**'
       - 'scripts/check-mobile-readiness.mjs'
       - 'scripts/consumption-integration/**'
@@ -13,6 +15,7 @@ on:
       - 'apps/mobile/**'
       - 'scripts/export-mobile-foundation.mjs'
       - 'scripts/export-mobile-app.mjs'
+      - 'scripts/verify-mobile.mjs'
       - 'docs/mobile/**'
       - 'tests/mobile-*'
       - 'lib/mobile/**'
@@ -68,6 +71,8 @@ jobs:
       - name: Install Expo for the native build profile checks
         working-directory: apps/mobile
         run: npm ci --workspaces=false --ignore-scripts --no-audit --no-fund
+      - name: Charging schedule and price calculations
+        run: node --experimental-strip-types --test tests/energy-plan.test.mjs
       - name: Actual mobile routes with synthetic Auth and OPS
         run: node --experimental-strip-types --experimental-loader ./tests/mobile-read-loader.mjs --test tests/mobile-detail-routes.test.mjs tests/mobile-extras.test.mjs
       - run: node --experimental-strip-types --experimental-loader ./tests/mobile-read-loader.mjs --test packages/mobile-foundation/test/brand.test.mjs tests/mobile-foundation-export.test.mjs tests/mobile-app-export.test.mjs tests/mobile-backend-neutral.test.mjs tests/mobile-readiness.test.mjs tests/mobile-market-prices.test.mjs tests/mobile-account-writes.test.mjs tests/mobile-list-tools.test.mjs tests/mobile-consumption.test.mjs tests/mobile-gridex-consumption.test.mjs tests/mobile-contracts-handler.test.mjs tests/mobile-secure-storage.test.mjs tests/mobile-customer-data.test.mjs tests/mobile-customer-resources.test.mjs tests/mobile-details.test.mjs tests/mobile-detail-data.test.mjs tests/mobile-support-writes.test.mjs
