@@ -4,6 +4,8 @@ import { requireAdminPageAccess } from '@/lib/admin/guards'
 import { activeSuperAdmin } from '@/lib/admin/paymentEvents'
 import { supabaseService } from '@/lib/supabase/service'
 import { brandColumns, type BrandRow } from '@/lib/admin/whiteLabel'
+import { trialCompanies, trialCompany } from '@/lib/admin/companyTrial'
+import CustomerTrial from './CustomerTrial'
 import { saveBrand } from './actions'
 
 export const dynamic='force-dynamic'
@@ -20,12 +22,33 @@ const panel='min-w-0 rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-6'
 const input='mt-1 block min-h-11 w-full min-w-0 rounded-xl border border-white/20 bg-black/50 px-3 text-white'
 const primary='inline-flex min-h-11 items-center justify-center rounded-xl bg-cyan-300 px-4 font-medium text-black hover:bg-cyan-200'
 
-export default async function WhiteLabelPage({searchParams}:{searchParams:Promise<{edit?:string,message?:string}>}) {
+function TestCompanies() {
+  return <section className={panel} aria-labelledby="test-companies" id="testforetag">
+    <h2 id="test-companies" className="text-lg font-semibold">Testföretag</h2>
+    <p className="mt-1 text-sm text-white/70">Öppna en kundvy och välj Logga in som testkund. Allt sker i webbläsaren med simulerade bilar, laddboxar och betalningar. Inget sparas.</p>
+    <ul className="mt-4 grid gap-3 lg:grid-cols-2">{trialCompanies.map(company =>
+      <li key={company.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/15 bg-black/25 p-4">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={'/testforetag/'+company.id+'.png'} width="48" height="48" className="rounded-xl" alt="" />
+        <div className="grow">
+          <h3 className="font-semibold">{company.name}</h3>
+          <p className="text-sm text-white/70">{company.customer} · {company.plate}</p>
+        </div>
+        <Link prefetch={false} href={path+'?test='+company.id}
+          aria-label={'Öppna kundvy för '+company.name} className={primary}>Öppna kundvy</Link>
+      </li>
+    )}</ul>
+  </section>
+}
+
+export default async function WhiteLabelPage({searchParams}:{searchParams:Promise<{edit?:string,message?:string,test?:string}>}) {
   const ctx=await requireAdminPageAccess({anyOf:['admin.access']})
   if(!await activeSuperAdmin(ctx)) redirect('/admin')
   const params=await searchParams
+  const company=trialCompany(params.test)
+  if(company) return <CustomerTrial key={company.id} company={company} />
   const {data,error}=await supabaseService.from('gridex_charging_brands').select(brandColumns).order('name').returns<BrandRow[]>()
-  if(error || !data) return <p role="alert">Företagsregistret kan inte läsas. <Link href={path} className="underline">Försök igen</Link></p>
+  if(error || !data) return <><TestCompanies/><p role="alert">Företagsregistret kan inte läsas. <Link href={path} className="underline">Försök igen</Link></p></>
   const row=data.find(r=>r.id===params.edit)
   const message=params.message && Object.hasOwn(messages,params.message) ? messages[params.message] : ''
   const stamp=<><input type="hidden" name="id" value={row?.id??''}/><input type="hidden" name="version" value={row?.version??0}/></>
@@ -36,11 +59,12 @@ export default async function WhiteLabelPage({searchParams}:{searchParams:Promis
       <p className="mt-2 text-sm text-white/70">Hantera företag i Gridex. Kunderna ser företagets namn, logotyp, färg och kontaktvägar på den egna domänen.</p>
     </header>
     {message && <p role="status" className="rounded-xl border border-cyan-300/30 p-4 text-sm">{message}</p>}
+    {!row && <TestCompanies/>}
     <div className="grid gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <section className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Företag ({data.length})</h2>
           <Link className="text-sm text-cyan-300 underline" href={path}>Nytt företag</Link></div>
-        {!data.length && <p className="mt-4 text-sm text-white/65">Inga företag ännu. Börja med ett utkast.</p>}
+        {!data.length && <p className="mt-4 text-sm text-white/65">Inga registrerade företag ännu. Testföretagen visas separat.</p>}
         <ul className="mt-3 space-y-3">{data.map(b=>
           <li key={b.id}><Link href={path+'?edit='+b.id} prefetch={false} aria-current={row?.id===b.id?'page':undefined}
             className={'block rounded-xl border p-3 break-words '+(row?.id===b.id?'border-cyan-300':'border-white/10')}>

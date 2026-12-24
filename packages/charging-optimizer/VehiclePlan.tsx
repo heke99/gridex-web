@@ -60,6 +60,21 @@ function Editor({account,vehicle,onDirty,call}:{call:PlanCall;account:string;veh
  const [focus,setFocus]=React.useState<number|null>(null)
  const periods={all:'Hela förslaget',day:'Dygn',month:'Månad'}
  const graph=p?forecastView(p,period,selected,metric,focus,f):null
+ const chartArea=React.useRef<HTMLDivElement>(null)
+ const tableArea=React.useRef<HTMLDivElement>(null)
+ React.useEffect(()=>{
+   // Keep the selected quarter visible without moving the page or keyboard focus.
+   const bar=chartArea.current?.querySelector('button[aria-pressed=true]')
+   const row=tableArea.current?.querySelector('tr[aria-current=true]')
+   if(bar&&chartArea.current){
+     const area=chartArea.current.getBoundingClientRect(), selectedBar=bar.getBoundingClientRect()
+     chartArea.current.scrollLeft+=selectedBar.left-area.left+(selectedBar.width-area.width)/2
+   }
+   if(row&&tableArea.current){
+     const area=tableArea.current.getBoundingClientRect(), selectedRow=row.getBoundingClientRect()
+     tableArea.current.scrollTop+=selectedRow.top-area.top+(selectedRow.height-area.height)/2
+   }
+ },[focus,p,period,selected])
  const inputs=(keys:(keyof Form)[])=>fields(f).filter(([k])=>keys.includes(k)).map(([k,label])=><label key={k} className="grid min-w-0 gap-1">{label}
     <input className={vehicleControlStyle} type={k==='departure'||k==='extraDeparture'||k==='once'?'time':'text'} value={String(f[k]??'')} onChange={e=>change({[k]:e.target.value})}/>{validate&&<span role="alert">{fieldError(f,k)}</span>}</label>)
  return <>
@@ -163,7 +178,7 @@ function Editor({account,vehicle,onDirty,call}:{call:PlanCall;account:string;veh
     {graph.slots.map(s=><option key={s.from} value={s.from}>{local(s.from)} · {num(s.kwh)} kWh</option>)}
    </select>
   </label>}
-  <div className="overflow-x-auto">
+  <div ref={chartArea} className="overflow-x-auto">
    <div className="relative flex h-32 gap-px" style={{minWidth:graph.points.length*28}}>
     <div className="absolute inset-x-0 border-t border-white/50" style={{bottom:graph.baseline+'%'}}/>
     {graph.points.map((pt,i)=><button type="button" aria-label={graph.detail(graph.slots[i])} aria-pressed={focus===pt.key} onClick={()=>setFocus(pt.key)} key={pt.key} className="relative flex-1 aria-pressed:outline aria-pressed:-outline-offset-2" title={pt.label}>
@@ -174,12 +189,13 @@ function Editor({account,vehicle,onDirty,call}:{call:PlanCall;account:string;veh
    </div>
   </div>
   <p className="my-2 text-sm">Från {local(graph.slots[0].from)} till {local(graph.slots[graph.slots.length-1].to)} · {p.shared?'delad effekt kan variera':'konstant effekt under laddning'}. Grått visar saknat värde.</p>
-  <div className="max-h-72 overflow-auto">
-   <table className="w-full border-separate border-spacing-x-1 text-right text-sm tabular-nums sm:border-spacing-x-3">
+  <div ref={tableArea} className="max-h-72 overflow-auto">
+   <table className="w-full border-separate border-spacing-x-2 text-right text-sm tabular-nums sm:border-spacing-x-3">
     <caption className="pb-2 text-left">Energi och kostnad per prisintervall. Ett laddpass kan vara kortare än intervallet.</caption>
-    <thead><tr>{['Intervall','kWh','öre/kWh','kr'].map((column,i)=>
+    <thead className="sticky top-0 bg-neutral-900"><tr>{['Intervall','kWh','öre/kWh','kr'].map((column,i)=>
       <th key={column} scope="col" className={i?'whitespace-nowrap':'text-left'}>{column}</th>)}</tr></thead>
-    <tbody>{graph.slots.map(s=><tr key={s.from} className="align-top">
+    <tbody>{graph.slots.map(s=><tr key={s.from} aria-current={focus===s.from?'true':undefined}
+      className="align-top even:bg-white/5 aria-[current=true]:font-semibold aria-[current=true]:text-teal-300">
       <td className="py-1 text-left [overflow-wrap:normal]">{local(s.from)} – {local(s.to)}</td>
       <td className="whitespace-nowrap py-1">{num(s.kwh)}</td>
       <td className="whitespace-nowrap py-1">{s.ore===null?'—':num(s.ore)}</td>

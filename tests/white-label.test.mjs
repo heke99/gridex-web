@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {asBrand,companyHost,publicBrand} from '../lib/admin/whiteLabel.ts'
 import {defineMobileBrand} from '../packages/mobile-foundation/src/brand.mjs'
+import {readFile} from 'node:fs/promises'
+import {resolve} from 'node:path'
+import {monthlyOre,trialCompanies,trialCompany,trialPlan,trialReceipt} from '../lib/admin/companyTrial.ts'
 
 const company={name:'Norrdal Energi',host:'norrdal.example.test',accent:'#007750',
   logoUrl:'https://norrdal.example.test/logo.png',supportUrl:'https://norrdal.example.test/support',
@@ -33,4 +36,42 @@ test('company names round trip from the admin directory into a mobile profile',(
  assert.equal(defineMobileBrand(profile).displayName,name)
  assert.equal(asBrand({...company,name:name+'a'}),null)
  assert.throws(()=>defineMobileBrand({...profile,displayName:name+'a'}))
+})
+
+test('customer trials only select explicit fictional companies and match the portal logos',async()=>{
+ for(const bad of [undefined, '', 'real.example.test', '__proto__', ['skogen'], company.accountId])
+   assert.equal(trialCompany(bad),undefined)
+ assert.deepEqual(trialCompanies.map(c=>c.id),['stjarna','skogen'])
+ for(const fixture of trialCompanies){
+   assert.equal(trialCompany(fixture.id),fixture)
+   const png = await readFile(new URL('../public/testforetag/'+fixture.id+'.png',import.meta.url))
+   assert.deepEqual([...png.subarray(0,4)],[137,80,78,71])
+   if(process.env.CHARGING_FIXTURE_CHECKOUT){
+     const dir=resolve(process.env.CHARGING_FIXTURE_CHECKOUT,'test/company-portal/companies',fixture.id)
+     const {company:profile}=JSON.parse(await readFile(resolve(dir,'mobilprofil.json'),'utf8'))
+     assert.equal(fixture.accent,profile.accent)
+     assert.equal(fixture.name,profile.name)
+     assert.deepEqual(png,await readFile(resolve(dir,'logo.png')))
+   }
+ }
+})
+
+test('trial receipts bill only delivered energy with an inclusive Swedish VAT and one example fee',()=>{
+ for(const [id,energyOre,vatOre,firstKwh,firstOre] of [['stjarna',1749,1330,2.75,190],['skogen',2089,1398,1.85,150]]){
+   const fixture=trialCompany(id)
+   const result=trialPlan(fixture,'80','12')
+   assert.equal(result.plan.execution,'not_dispatched')
+   assert.ok(result.plan.ready)
+   assert.ok(result.directOre>energyOre)
+   assert.ok(result.slots.every((slot,i)=>slot.kwh>0 && (!i||slot.from>result.slots[i-1].from)))
+   const first=trialReceipt(result,1)
+   assert.equal(first.kwh,firstKwh)
+   assert.equal(first.energyOre,firstOre)
+   const receipt=trialReceipt(result,result.slots.length)
+   assert.ok(Math.abs(receipt.kwh*0.9-33)<1e-8)
+   assert.equal(receipt.totalOre,monthlyOre+energyOre)
+   assert.equal(receipt.vatOre,vatOre)
+   assert.equal(trialPlan(fixture,'100','1').plan.ready,null)
+   assert.equal(trialPlan(fixture,'25','1'),null)
+ }
 })
