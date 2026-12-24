@@ -74,7 +74,7 @@ export default function CustomerTrial({company,logo,exitAction=exitTrial}:Props)
     ['Totalt inkl. moms', money(receipt.totalOre)],
   ]
   const receiptText = ['Testkvitto · Ingen debitering', ...receiptLines.map(line => line.join('  '))].join('\n')
-  function advance(count:number) {
+  const advance = (count:number) => {
     setQuarters(count)
     if (count === plan.slots.length) setStep(5)
   }
