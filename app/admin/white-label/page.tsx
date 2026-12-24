@@ -1,4 +1,6 @@
 import Link from 'next/link'
+import type { Metadata } from 'next'
+import { cache } from 'react'
 import { redirect } from 'next/navigation'
 import { requireAdminPageAccess } from '@/lib/admin/guards'
 import { activeSuperAdmin } from '@/lib/admin/paymentEvents'
@@ -41,9 +43,23 @@ function TestCompanies() {
   </section>
 }
 
-export default async function WhiteLabelPage({searchParams}:{searchParams:Promise<{edit?:string,message?:string,test?:string}>}) {
+type PageProps = {searchParams:Promise<{edit?:string,message?:string,test?:string}>}
+
+const requireSuperAdmin = cache(async () => {
   const ctx=await requireAdminPageAccess({anyOf:['admin.access']})
   if(!await activeSuperAdmin(ctx)) redirect('/admin')
+})
+
+export async function generateMetadata({searchParams}:PageProps):Promise<Metadata> {
+  const company=trialCompany((await searchParams).test)
+  if(!company) return {}
+  await requireSuperAdmin()
+  const icon='/testforetag/'+company.id+'.png'
+  return {title:{absolute:company.name+' · Testkund'},icons:{icon,apple:icon,shortcut:icon}}
+}
+
+export default async function WhiteLabelPage({searchParams}:PageProps) {
+  await requireSuperAdmin()
   const params=await searchParams
   const company=trialCompany(params.test)
   if(company) return <CustomerTrial key={company.id} company={company} />
