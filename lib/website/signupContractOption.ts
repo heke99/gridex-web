@@ -16,6 +16,7 @@ export type SignupContractOption = {
   customerType: OpsPublicContract["customer_type"];
   productCode?: string | null;
   type: OpsContractType;
+  dynamicPriceRequired?: boolean;
   energyDirection: PublicEnergyDirection;
   productionPricing: PublicProductionPricing | null;
   monthlyFeeSek?: number | null;

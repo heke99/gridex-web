@@ -1,3 +1,4 @@
+import { DYNAMIC_PRICE_RISK_VERSION } from '@/lib/website/dynamicPriceConsent'
 import { validMeteringQuery } from '@/lib/ops/meteringQuery'
 import type { ErrorObject, ValidateFunction } from 'ajv'
 import Ajv2020 from 'ajv/dist/2020.js'
@@ -21,9 +22,27 @@ type OpenApiDocument = {
   }
 }
 
+// Temporary, closed extension for the published client schema until the next Ops schema sync.
+// Both the named validator and the HTTP operation must validate exactly the same request.
+const websiteProfile = withSupportedResponseProfiles(websiteOpenApi)
+const applicationFields = websiteProfile.components.schemas.CustomerApplicationRequest.properties
+if (!Object.hasOwn(applicationFields, 'consents')) {
+  Object.assign(applicationFields, {
+    consents: {
+      type: 'object', additionalProperties: false, required: ['dynamic_price_consent'],
+      properties: {
+        dynamic_price_consent: {
+          type: 'object', additionalProperties: false, required: ['accepted', 'risk_information_version'],
+          properties: { accepted: { const: true }, risk_information_version: { const: DYNAMIC_PRICE_RISK_VERSION } },
+        },
+      },
+    },
+  })
+}
+
 const documents: Record<ContractName, OpenApiDocument> = {
   'customer-consumption': consumptionOpenApi as OpenApiDocument,
-  website: withSupportedResponseProfiles(websiteOpenApi) as OpenApiDocument,
+  website: websiteProfile as OpenApiDocument,
   'customer-portal': withSupportedResponseProfiles(customerPortalOpenApi) as OpenApiDocument,
 }
 
@@ -48,7 +67,7 @@ const websiteAjv = createAjv()
 const customerPortalAjv = createAjv()
 const consumptionAjv = createAjv()
 consumptionAjv.addSchema(consumptionOpenApi, roots['customer-consumption'])
-websiteAjv.addSchema(withSupportedResponseProfiles(websiteOpenApi), roots.website)
+websiteAjv.addSchema(websiteProfile, roots.website)
 customerPortalAjv.addSchema(withSupportedResponseProfiles(customerPortalOpenApi), roots['customer-portal'])
 
 const ajvs: Record<ContractName, ReturnType<typeof createAjv>> = {

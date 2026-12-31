@@ -1,3 +1,4 @@
+import { DYNAMIC_PRICE_ERROR, readDynamicPriceConsent } from '@/lib/website/dynamicPriceConsent'
 import { publicMetadata } from '@/lib/seo/publicMetadata'
 import { CHECKOUT_STREET_TOO_LONG, normalizeCheckoutStreet } from "@/lib/website/checkoutAddress";
 import type { Metadata } from "next";
@@ -135,6 +136,7 @@ function toSignupContractOption(item: OpsPublicContract): SignupContractOption {
     customerType: item.customer_type,
     productCode: item.product_code ?? null,
     type: item.type,
+    dynamicPriceRequired: item.dynamicPriceRequired,
     energyDirection: item.energy_direction,
     productionPricing: item.production_pricing,
     monthlyFeeSek: item.monthly_fee_sek,
@@ -200,6 +202,8 @@ function errorText(code?: string) {
   switch (code) {
     case "validation":
       return "Kontrollera obligatoriska uppgifter och försök igen.";
+    case "dynamic_price_consent_required":
+      return DYNAMIC_PRICE_ERROR;
     case "consent":
       return "Du behöver godkänna villkor, prisvillkor och övriga obligatoriska godkännanden för att teckna elavtal.";
     case "legal_changed":
@@ -368,6 +372,7 @@ function opsErrorCode(error: unknown, operation = "customer application"): OpsSi
     application_number: context.applicationNumber || null,
   });
 
+  if (context.code === "dynamic_price_consent_required") return context.code;
   if (/customer_portal_identity_required/i.test(context.code)) return "portal_auth_required";
   if (/customer_portal_identity_(invalid|mismatch)|ops_customer_application_portal_identity_contract_unsupported/i.test(context.code))
     return "portal_contract";
@@ -407,6 +412,7 @@ function opsErrorCode(error: unknown, operation = "customer application"): OpsSi
 
 function opsFieldFailure(error: unknown): Pick<SignupSubmissionState, "step" | "fieldErrors"> {
   const context = opsErrorContext(error);
+  if (context.code === "dynamic_price_consent_required") return { step: 1, fieldErrors: { legal: DYNAMIC_PRICE_ERROR } };
   const key = `${context.field} ${context.code} ${context.stage}`.toLowerCase();
   if (/requested.*date|start.*date|date_invalid|timestamp_invalid/.test(key)) {
     return { step: 0, fieldErrors: { requested_start_date: "Kontrollera önskat startdatum." } };
@@ -916,6 +922,8 @@ export default async function TecknaPage({
       });
     }
 
+    const dynamicConsent = readDynamicPriceConsent(offer.dynamicPriceRequired === true, formData);
+    if (!dynamicConsent) return fail("dynamic_price_consent_required", { step: 1 });
     if (missingRequiredConsent) {
       return fail("consent", { step: 1 });
     }
@@ -1153,7 +1161,7 @@ export default async function TecknaPage({
       consumptionProfile,
       contractDisplaySnapshot,
       linkedAuthUserId,
-      consents: legalConsents,
+      consents: { ...legalConsents, ...dynamicConsent.consents },
       legalEvidenceSnapshot,
     });
 
@@ -1260,6 +1268,7 @@ export default async function TecknaPage({
           };
 
     const applicationInput = {
+      ...dynamicConsent,
       external_customer_id: externalCustomerId,
       offer_reference: offer.offer_reference,
       quote_reference: verifiedQuote.value.quote.ops_quote_reference,
@@ -1397,6 +1406,7 @@ export default async function TecknaPage({
             : fieldFailure.step,
         confirmedTerminalFailure: terminalRejection,
         rotateSubmissionAttempt:
+          publicCode === "dynamic_price_consent_required" ||
           publicCode === "idempotency_mismatch" ||
           publicCode === "idempotency_retry_failed",
         requiresQuoteRefresh: publicCode === "offer",

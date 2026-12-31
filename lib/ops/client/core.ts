@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
+import { requiresDynamicPriceConsent } from '@/lib/website/dynamicPriceConsent'
 import { createHash, randomUUID } from "node:crypto";
 import {
   calculationPricingComponentAmount,
@@ -493,6 +494,7 @@ export function mapPublicContract(row: unknown): OpsPublicContract | null {
     return {
       ...documented,
       contract_type: documented.contract_type,
+      dynamicPriceRequired: requiresDynamicPriceConsent(r),
       type: documented.contract_type,
       price_areas: documented.price_areas,
       area_pricing: documented.area_pricing,

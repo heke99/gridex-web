@@ -1,3 +1,4 @@
+import { DYNAMIC_PRICE_ERROR } from '../lib/website/dynamicPriceConsent.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -56,9 +57,16 @@ test('PROD-73 only a confirmed terminal rejection releases an uncertain attempt 
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText
   const reject = runInNewContext(script + '\nreject', {
-    isOpsError: () => true, updateWebsiteSubmission: async () => {}, submissionAttemptId: first,
+    DYNAMIC_PRICE_ERROR, isOpsError: () => true, updateWebsiteSubmission: async () => {}, submissionAttemptId: first,
     fail: (code, options) => ({ code, ...options }), console: { error() {} },
   })
+  for (const details of [{ code: "dynamic_price_consent_required" }, { error: { code: "dynamic_price_consent_required" } }]) {
+    const result = await reject({ status: 422, details }, "started")
+    assert.equal(result.step, 1)
+    assert.equal(result.rotateSubmissionAttempt, true)
+    assert.match(result.fieldErrors.legal, /riskerna.*kryssa i.*dynamiskt elpris/)
+    assert.equal((await reject({ status: 422, details })).keepPendingAttempt, true)
+  }
   const failed = await reject({ status: 409, details: { error: { code: 'idempotent_failed' } } })
   assert.equal(failed.rotateSubmissionAttempt, true)
   assert.equal(failed.confirmedTerminalFailure, true)

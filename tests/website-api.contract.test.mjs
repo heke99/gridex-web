@@ -366,3 +366,15 @@ assert.throws(
 console.log(`Website API contract tests passed (${contractVersion})`)
 
 assert.ok(contract.includes(`GRIDEX_API_DOCUMENTATION_VERSION = '${contractVersion}'`))
+
+const dynamic = { accepted: true, risk_information_version: 'dynpris-risk-2026-12' }
+assert.ok(!('consents' in anonymousApplicationPayload))
+const dynamicPayload = buildOpsCustomerApplicationPayload({ ...baseApplicationInput, consents: { dynamic_price_consent: dynamic } })
+assert.deepEqual(dynamicPayload.consents, { dynamic_price_consent: dynamic })
+const { assertWebsiteOperationRequest } = await import('../lib/ops/validators/openapi.ts')
+const checkApplication = payload => assertWebsiteOperationRequest('/api/v1/website/customer-applications', 'post', payload, new Headers({ 'Idempotency-Key': 'checkout-test-001' }))
+checkApplication(dynamicPayload)
+for (const invalid of [{ ...dynamic, accepted: false }, { ...dynamic, risk_information_version: 'old' }, { ...dynamic, extra: true }, true]) {
+  assert.throws(() => checkApplication({ ...dynamicPayload, consents: { dynamic_price_consent: invalid } }))
+}
+assert.throws(() => checkApplication({ ...dynamicPayload, consents: { extra: true } }))
