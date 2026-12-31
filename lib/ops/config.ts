@@ -159,6 +159,6 @@ export function getGridexDeploymentMetadata(): {
   return {
     commitSha: readEnv('VERCEL_GIT_COMMIT_SHA') ?? readEnv('GIT_COMMIT_SHA') ?? null,
     deploymentId: readEnv('VERCEL_DEPLOYMENT_ID') ?? readEnv('VERCEL_URL') ?? null,
-    buildTimestamp: readEnv('VERCEL_GIT_COMMIT_SHA') ?? readEnv('SOURCE_VERSION') ?? new Date().toISOString(),
+    buildTimestamp: process.env.GRIDEX_BUILD_TIMESTAMP || null,
   }
 }

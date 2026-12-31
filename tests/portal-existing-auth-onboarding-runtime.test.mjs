@@ -737,3 +737,40 @@ test('activation schedule picks up a short retry within one cron interval and re
   assert.equal(Date.parse(claims[0].patch.locked_at) - due, 292_000)
   assert.deepEqual(metrics, [['[customer portal onboarding] retry delay', { retriesStarted: 1, maxRetryLagMs: 292_000 }]])
 })
+
+test('late receipt without customer number requires the exact application and durable signature', async () => {
+  const f = fixture()
+  f.tables.portal_onboarding_jobs.push(waitingJob())
+  const submission = f.tables.website_application_submissions[0]
+  const request = { userId, email, resultToken: 'signed-result' }
+  const result = { customerNumber: null, applicationNumber: 'application-1', checkout: { thank_you_ready: false } }
+  f.result = async () => ({ status: 'verified', userId: null, submissionAttemptId: input.submissionAttemptId, result })
+  const resume = () => claim.resumePortalOnboardingFromResultProof(request)
+  assert.notEqual((await resume()).status, 'linked')
+  submission.signed_at = '2026-12-30T12:00:00Z'
+  submission.signature_snapshot_sha256 = 'a'.repeat(64)
+  result.applicationNumber = 'wrong'
+  assert.notEqual((await resume()).status, 'linked')
+  assert.equal(f.syncs.length, 0)
+  result.applicationNumber = 'application-1'
+  assert.equal((await resume()).status, 'linked')
+  assert.equal(f.syncs.length, 1)
+  const worker = fixture()
+  await onboarding.ensureCustomerPortalOnboarding({ ...input, authenticatedUserId: userId })
+  assert.deepEqual(worker.syncs, f.syncs)
+})
+
+test('inaktiverad portal skapar varken omedelbart jobb eller underlag för sen signering', async t => {
+  const saved = process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING
+  t.after(() => {
+    if (saved === undefined) delete process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING
+    else process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING = saved
+  })
+  const f = fixture()
+  process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING = 'false'
+  assert.equal((await onboarding.ensureCustomerPortalOnboarding(input)).status,'skipped')
+  assert.equal(onboarding.pendingPortalSeed(input), undefined)
+  assert.equal(f.tables.portal_onboarding_jobs.length, 0)
+  process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING = 'true'
+  assert.equal(onboarding.pendingPortalSeed(input),input)
+})

@@ -25,11 +25,13 @@ export function supportWriteHandler(deps: Dependencies, create = false) {
       let input: Input;
       try {
         const value = JSON.parse(raw);
+        if (typeof value?.message === 'string') value.message = value.message.replaceAll('\u0000', '').trim();
+        if (typeof value?.title === 'string') value.title = value.title.replaceAll('\u0000', '').trim();
         if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(k => !(create ? ['title','message','category','invoiceReference'] : ['message']).includes(k))
-          || typeof value.message !== 'string' || !value.message.trim() || value.message.length > 8000
-          || (create && (typeof value.title !== 'string' || !value.title.trim() || value.title.length > 180))
+          || typeof value.message !== 'string' || !value.message.trim() || [...value.message].length > 8000
+          || (create && (typeof value.title !== 'string' || !value.title.trim() || [...value.title].length > 180))
           || (value.category !== undefined && !isSupportCategory(value.category))
-          || (value.invoiceReference !== undefined && (value.message.length > 7700 || value.category !== 'invoice' || typeof value.invoiceReference !== 'string' || !/^[A-Za-z0-9_-]{1,240}$/.test(value.invoiceReference)))) {
+          || (value.invoiceReference !== undefined && ([...value.message].length > 7700 || value.category !== 'invoice' || typeof value.invoiceReference !== 'string' || !/^[A-Za-z0-9_-]{1,240}$/.test(value.invoiceReference)))) {
           return reply(400, 'Kontrollera rubrik, kategori och meddelande.', 'support_validation_error');
         }
         input = create ? { title: value.title, message: value.message,

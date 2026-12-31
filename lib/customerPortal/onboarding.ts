@@ -647,11 +647,15 @@ async function processJob(
   }
 }
 
+export function pendingPortalSeed(input: Omit<PortalOnboardingInput, 'application'>) {
+  return env('GRIDEX_ENABLE_PORTAL_ONBOARDING') === 'false' ? undefined : input
+}
+
 export async function ensureCustomerPortalOnboarding(
   input: PortalOnboardingInput,
   options?: { queueOnly: true },
 ): Promise<PortalOnboardingResult> {
-  if (env('GRIDEX_ENABLE_PORTAL_ONBOARDING') === 'false') return { status: 'skipped' }
+  if (!pendingPortalSeed(input)) return { status: 'skipped' }
   if (!input.application.customer_number && !input.application.external_customer_id) {
     return { status: 'pending', message: 'OPS returned no customer reference yet.' }
   }

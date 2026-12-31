@@ -1,5 +1,3 @@
-import { paymentVersion } from '@/lib/website/orderTerms'
-import { DYNAMIC_PRICE_RISK_VERSION } from '@/lib/website/dynamicPriceConsent'
 import { validMeteringQuery } from '@/lib/ops/meteringQuery'
 import type { ErrorObject, ValidateFunction } from 'ajv'
 import Ajv2020 from 'ajv/dist/2020.js'
@@ -23,36 +21,9 @@ type OpenApiDocument = {
   }
 }
 
-// Temporary, closed extension for the published client schema until the next Ops schema sync.
-// Both the named validator and the HTTP operation must validate exactly the same request.
 const websiteProfile = withSupportedResponseProfiles(websiteOpenApi)
-const applicationFields = websiteProfile.components.schemas.CustomerApplicationRequest.properties
-if (!Object.hasOwn(applicationFields, 'consents')) {
-  Object.assign(applicationFields, {
-    consents: {
-      type: 'object', additionalProperties: false, minProperties: 1,
-      properties: {
-        order_confirmation: {
-          type: 'object', additionalProperties: false, required: ['payment_obligation'],
-          properties: {
-            payment_obligation: {
-              type: 'object', additionalProperties: false, required: ['version', 'accepted'],
-              properties: { version: { const: paymentVersion }, accepted: { const: true } },
-            },
-            production_receipt_terms: {
-              type: 'object', additionalProperties: false, required: ['sha256', 'accepted'],
-              properties: { sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' }, accepted: { type: 'boolean' } },
-            },
-          },
-        },
-        dynamic_price_consent: {
-          type: 'object', additionalProperties: false, required: ['accepted', 'risk_information_version'],
-          properties: { accepted: { const: true }, risk_information_version: { const: DYNAMIC_PRICE_RISK_VERSION } },
-        },
-      },
-    },
-  })
-}
+// The release permits an empty object, but checkout must omit consents when nothing was accepted.
+Object.assign(websiteProfile.components.schemas.CustomerApplicationRequest.properties.consents, { minProperties: 1 })
 
 const documents: Record<ContractName, OpenApiDocument> = {
   'customer-consumption': consumptionOpenApi as OpenApiDocument,

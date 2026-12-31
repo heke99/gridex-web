@@ -53,7 +53,7 @@ import {
   queueWebsiteSubmissionReconciliation,
   type WebsiteSubmissionUpdateInput,
 } from "@/lib/website/submissionStore";
-import { ensureCustomerPortalOnboarding } from "@/lib/customerPortal/onboarding";
+import { ensureCustomerPortalOnboarding, pendingPortalSeed } from "@/lib/customerPortal/onboarding";
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from "@/lib/website/customerType";
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
 import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
@@ -1429,9 +1429,28 @@ export default async function TecknaPage({
       });
     }
 
+    const portalSeed = {
+      submissionAttemptId,
+      email,
+      firstName: firstName || null,
+      lastName: lastName || null,
+      companyName: companyName || null,
+      phone,
+      customerType,
+      address,
+      postalCode,
+      city,
+      facilityId: facilityId || null,
+      meteringPointId: null,
+      offerReference: offer.offer_reference,
+      productCode: offer.product_code ?? null,
+      contractName: offer.name,
+      authenticatedUserId: linkedAuthUserId,
+    };
     if (!result.checkout.thank_you_ready) {
       const pendingUpdate = {
-        submissionAttemptId, status: 'submitting' as const,
+        submissionAttemptId, status: 'submitting' as const, portalSeed: pendingPortalSeed(portalSeed),
+        opsCustomerNumber: result.customer_number ?? undefined,
         opsApplicationNumber: result.application_number ?? null,
         opsApplicationReference: result.application_reference ?? null,
         opsResultSnapshot: result.raw ?? null,
@@ -1511,22 +1530,7 @@ export default async function TecknaPage({
 
     const portalOnboarding = await ensureCustomerPortalOnboarding({
       application: result,
-      submissionAttemptId,
-      email,
-      firstName: firstName || null,
-      lastName: lastName || null,
-      companyName: companyName || null,
-      phone,
-      customerType,
-      address,
-      postalCode,
-      city,
-      facilityId: facilityId || null,
-      meteringPointId: null,
-      offerReference: offer.offer_reference,
-      productCode: offer.product_code ?? null,
-      contractName: offer.name,
-      authenticatedUserId: linkedAuthUserId,
+      ...portalSeed,
     }, { queueOnly: true }).catch((error) => {
       console.error(
         "[website signup] non-blocking portal onboarding failed after successful OPS application",

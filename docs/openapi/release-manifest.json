@@ -1,13 +1,13 @@
 {
-  "release_version": "2026-12-10.1",
-  "website_openapi_version": "2026-12-10.1",
-  "customer_portal_openapi_version": "2026-12-10.1",
-  "staff_openapi_version": "2026-12-10.1",
+  "release_version": "2026-12-29.1",
+  "website_openapi_version": "2026-12-29.1",
+  "customer_portal_openapi_version": "2026-12-29.1",
+  "staff_openapi_version": "2026-12-29.1",
   "runtime_contract_version": "2026-10-09.1",
-  "guide_version": "2026-12-10.1",
+  "guide_version": "2026-12-29.1",
   "released_at": "2026-12-01T17:00:00.000Z",
   "generated_at": "2026-12-01T17:00:00.000Z",
-  "build_commit": "8f26edb0897efec48dd49349a47ea40e561a71e7",
+  "build_commit": "5d8a1b0bc85828ef9e03988712c4f0bdc81d5287",
   "compatibility_classification": "backward-compatible",
   "deprecated_features": [
     {
@@ -35,26 +35,26 @@
   "specifications": {
     "staff": {
       "contract_name": "staff-v1",
-      "contract_version": "2026-12-10.1",
+      "contract_version": "2026-12-29.1",
       "url": "https://app.gridex.se/api/v1/openapi/staff-v1.json",
-      "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-10.1/staff-v1.json",
-      "sha256": "5b12354480f17662050db45573c7afedfbf934f3bba57aef1d4f9047793718fa",
+      "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-29.1/staff-v1.json",
+      "sha256": "bec2e69091ffc064d253d8695764e96fc63e93e6de5405b275375890d17cd2ed",
       "compatibility": "backward-compatible"
     },
     "website": {
       "contract_name": "website-integration-v1",
-      "contract_version": "2026-12-10.1",
+      "contract_version": "2026-12-29.1",
       "url": "https://app.gridex.se/api/v1/openapi/website-integration-v1.json",
-      "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-10.1/website-integration-v1.json",
-      "sha256": "a2268d3f76a6ce877142725f35900009f64ea457f8ff070a1df398656f384e68",
+      "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-29.1/website-integration-v1.json",
+      "sha256": "81f00170c135d9319ef0f4ea47da2575710f226e15dd1d268ab2785e544479ed",
       "compatibility": "backward-compatible"
     },
     "customer_portal": {
       "contract_name": "customer-portal-v1",
-      "contract_version": "2026-12-10.1",
+      "contract_version": "2026-12-29.1",
       "url": "https://app.gridex.se/api/v1/openapi/customer-portal-v1.json",
-      "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-10.1/customer-portal-v1.json",
-      "sha256": "b8d21829fce33136a9cf8d09762f846d495e49ac9e2b401e11b39598583db95f",
+      "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-29.1/customer-portal-v1.json",
+      "sha256": "670e76ea2199749d46f01981170a6e5445aabaec880cd3bf3f32db52a197cb13",
       "compatibility": "backward-compatible"
     }
   }

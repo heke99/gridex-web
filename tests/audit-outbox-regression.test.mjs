@@ -47,7 +47,7 @@ globalThis.__auditOutbox = {
       last_attempt_at: new Date(Date.now() + 1000).toISOString() })
   },
 }
-await assert.rejects(()=>processPortalWriteOutbox(1),/concurrent worker/)
+assert.deepEqual(await processPortalWriteOutbox(1), { processed: 1, completed: 0, failed: 0, lost: 1 })
 assert.equal(row.attempt_count, 2)
 assert.equal(row.status, 'processing')
 console.log('Outbox regression passed: stale worker cannot close or fail another processing claim')
