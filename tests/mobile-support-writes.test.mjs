@@ -22,3 +22,10 @@ test('request bodies are bounded while streaming, before any write',async()=>{
  let writes=0;const handler=supportWriteHandler({enabled:()=>true,authenticate:async()=> 'own',submit:async()=>{writes++;}});
  const response=await handler(request({message:'x'.repeat(41000)}));assert.equal(response.status,413);assert.equal(writes,0);
 });
+test('trim and count Unicode code points like Ops', async () => {
+ const title = '😀'.repeat(180), message = '😀'.repeat(8000)
+ const handler = supportWriteHandler({enabled:()=>true, authenticate:async()=> 'own', submit:async(_,__,data)=>assert.deepEqual(data,{title,message})},true)
+ assert.equal((await handler(request({title:' '+title,message:message+' '}))).status,201)
+ assert.equal((await handler(request({title,message:message+'x'}))).status,400)
+ assert.equal((await handler(request({title:title+'x',message}))).status,400)
+})

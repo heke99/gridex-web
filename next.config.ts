@@ -17,4 +17,7 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase: string): NextConfig {
+  if (phase !== "phase-production-build") return nextConfig;
+  return { ...nextConfig, env: { GRIDEX_BUILD_TIMESTAMP: new Date().toISOString() } };
+}
