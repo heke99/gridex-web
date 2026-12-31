@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-31T20:42:12.644Z",
+  "generated_at": "2026-12-31T20:45:49.134Z",
   "migration_count": 85,
   "version_collisions": [],
   "migrations": [
@@ -427,7 +427,7 @@
     {
       "file": "20270101100000_signed_checkout_portal.sql",
       "version": "20270101100000",
-      "sha256": "e2e93b81ba4b063436176ad55ba69fc567228aed2b71d0b2138d0da66f3033cd"
+      "sha256": "565a0ece06ec89d4653cd74b988e3c3ac0f83acdf034bd4e08a9ef2d020d25c5"
     }
   ]
 }

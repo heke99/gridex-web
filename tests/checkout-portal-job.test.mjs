@@ -13,7 +13,7 @@ test('signaturbevis och portaljobb sparas tillsammans exakt en gång', async () 
         ops_customer_number text, ops_status_source_updated_at timestamptz, ops_status_snapshot jsonb, status text, signed_at timestamptz,
         signature_snapshot_sha256 text, updated_at timestamptz, user_id uuid, external_customer_id text, offer_reference text);
       create table portal_onboarding_jobs (submission_attempt_id uuid unique, email text not null, payload jsonb not null, status text,
-        application_number text, customer_number text, external_customer_id text, auth_user_id uuid, next_attempt_at timestamptz);
+        application_number text, customer_number text, external_customer_id text, auth_user_id uuid, invitation_auth_user_id uuid, next_attempt_at timestamptz);
     `)
     const run = name => db.exec(readFileSync('supabase/migrations/' + name + '.sql','utf8'))
     await run('20261209220000_web_checkout_status_readback')
@@ -44,6 +44,12 @@ test('signaturbevis och portaljobb sparas tillsammans exakt en gång', async () 
     assert.equal(rows[0].payload.application.contract_status,'signed')
     assert.equal(rows[0].status,'pending')
     assert.equal((await db.query('select portal_seed from website_application_submissions')).rows[0].portal_seed,null)
+    await db.query("update website_application_submissions set status='submitting', portal_seed=$1",[seed])
+    await db.exec("update portal_onboarding_jobs set external_customer_id='another'")
+    await assert.rejects(confirm, /checkout_portal_identity_mismatch/)
+    await db.exec("update portal_onboarding_jobs set external_customer_id='ext',status='processing'")
+    assert.equal(await confirm(),true)
+    assert.equal((await jobs())[0].status,'processing')
     await db.exec("delete from portal_onboarding_jobs; update website_application_submissions set status='submitting'")
     assert.equal(await confirm(),true, 'gammal klient utan underlag')
     assert.deepEqual(await jobs(),[])

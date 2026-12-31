@@ -759,3 +759,18 @@ test('late receipt without customer number requires the exact application and du
   await onboarding.ensureCustomerPortalOnboarding({ ...input, authenticatedUserId: userId })
   assert.deepEqual(worker.syncs, f.syncs)
 })
+
+test('inaktiverad portal skapar varken omedelbart jobb eller underlag för sen signering', async t => {
+  const saved = process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING
+  t.after(() => {
+    if (saved === undefined) delete process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING
+    else process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING = saved
+  })
+  const f = fixture()
+  process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING = 'false'
+  assert.equal((await onboarding.ensureCustomerPortalOnboarding(input)).status,'skipped')
+  assert.equal(onboarding.pendingPortalSeed(input), undefined)
+  assert.equal(f.tables.portal_onboarding_jobs.length, 0)
+  process.env.GRIDEX_ENABLE_PORTAL_ONBOARDING = 'true'
+  assert.equal(onboarding.pendingPortalSeed(input),input)
+})

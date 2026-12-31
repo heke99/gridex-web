@@ -53,7 +53,7 @@ import {
   queueWebsiteSubmissionReconciliation,
   type WebsiteSubmissionUpdateInput,
 } from "@/lib/website/submissionStore";
-import { ensureCustomerPortalOnboarding } from "@/lib/customerPortal/onboarding";
+import { ensureCustomerPortalOnboarding, pendingPortalSeed } from "@/lib/customerPortal/onboarding";
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from "@/lib/website/customerType";
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
 import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
@@ -1449,7 +1449,7 @@ export default async function TecknaPage({
     };
     if (!result.checkout.thank_you_ready) {
       const pendingUpdate = {
-        submissionAttemptId, status: 'submitting' as const, portalSeed,
+        submissionAttemptId, status: 'submitting' as const, portalSeed: pendingPortalSeed(portalSeed),
         opsCustomerNumber: result.customer_number ?? undefined,
         opsApplicationNumber: result.application_number ?? null,
         opsApplicationReference: result.application_reference ?? null,

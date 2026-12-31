@@ -61,6 +61,23 @@ begin
     seed || jsonb_build_object('application', application), p_application_number,
     application->>'customer_number', confirmed.external_customer_id, statement_timestamp()
   ) on conflict (submission_attempt_id) do nothing;
+  if not found then
+    -- A concurrent immediate receipt can already own this job. Never replace its lease.
+    perform 1 from public.portal_onboarding_jobs j
+    where j.submission_attempt_id = p_attempt and j.application_number = p_application_number
+      and lower(trim(j.email)) = lower(trim(seed->>'email'))
+      and lower(trim(j.payload->>'email')) = lower(trim(seed->>'email'))
+      and j.customer_number = application->>'customer_number'
+      and j.external_customer_id = confirmed.external_customer_id
+      and j.payload#>>'{application,customer_number}' = j.customer_number
+      and j.payload#>>'{application,external_customer_id}' = j.external_customer_id
+      and (confirmed.user_id is null or (
+        (j.auth_user_id is null or j.auth_user_id = confirmed.user_id)
+        and (j.invitation_auth_user_id is null or j.invitation_auth_user_id = confirmed.user_id)
+      ))
+    for update;
+    if not found then raise exception 'checkout_portal_identity_mismatch'; end if;
+  end if;
   update public.website_application_submissions set portal_seed = null where submission_attempt_id = p_attempt;
   return true;
 end;
