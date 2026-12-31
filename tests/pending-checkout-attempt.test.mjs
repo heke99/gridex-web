@@ -67,6 +67,12 @@ test('PROD-73 only a confirmed terminal rejection releases an uncertain attempt 
     assert.match(result.fieldErrors.legal, /riskerna.*kryssa i.*dynamiskt elpris/)
     assert.equal((await reject({ status: 422, details })).keepPendingAttempt, true)
   }
+  const stale = { status: 422, details: { error: { code: 'order_confirmation_invalid' } } }
+  const retry = await reject(stale, 'started')
+  assert.equal(retry.step, 1)
+  assert.equal(retry.code, 'order_confirmation_invalid')
+  assert.equal(retry.rotateSubmissionAttempt, true)
+  assert.equal((await reject(stale)).keepPendingAttempt, true)
   const failed = await reject({ status: 409, details: { error: { code: 'idempotent_failed' } } })
   assert.equal(failed.rotateSubmissionAttempt, true)
   assert.equal(failed.confirmedTerminalFailure, true)

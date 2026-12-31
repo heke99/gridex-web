@@ -1,3 +1,4 @@
+import { reviewForBundle } from '@/lib/website/orderConfirmation'
 import { NextResponse } from 'next/server'
 import { fetchOpsWebsiteLegalBundle, getOpsClientStatus, isOpsError } from '@/lib/ops/client'
 import { toBrowserLegalBundle } from '@/lib/website/publicDtos'
@@ -34,9 +35,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Juridiska underlag kan inte hämtas just nu.' }, { status: 503 })
   }
   try {
-    const data = toBrowserLegalBundle(
-      await fetchOpsWebsiteLegalBundle(offerReference),
-    )
+    const bundle = await fetchOpsWebsiteLegalBundle(offerReference)
+    const data = { ...toBrowserLegalBundle(bundle), orderReview: reviewForBundle(bundle) }
     return NextResponse.json({ data }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     return NextResponse.json(

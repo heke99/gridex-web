@@ -378,3 +378,16 @@ for (const invalid of [{ ...dynamic, accepted: false }, { ...dynamic, risk_infor
   assert.throws(() => checkApplication({ ...dynamicPayload, consents: { dynamic_price_consent: invalid } }))
 }
 assert.throws(() => checkApplication({ ...dynamicPayload, consents: { extra: true } }))
+const payment_obligation = { version: 'payment_obligation_v1', accepted: true }
+for (const production_receipt_terms of [undefined, ...[true, false].map(accepted => ({ accepted, sha256: 'a'.repeat(64) }))]) {
+  const order_confirmation = { payment_obligation, ...(production_receipt_terms && { production_receipt_terms }) }
+  for (const consents of [{ order_confirmation }, { order_confirmation, dynamic_price_consent: dynamic }]) {
+    const payload = buildOpsCustomerApplicationPayload({ ...baseApplicationInput, consents })
+    assert.deepEqual(payload.consents, consents)
+    checkApplication(payload)
+  }
+}
+for (const invalid of [{}, { order_confirmation: {} }, { order_confirmation: { payment_obligation: { ...payment_obligation, accepted: false } } },
+  { order_confirmation: { payment_obligation, production_receipt_terms: { accepted: true, sha256: 'bad' } } }]) {
+  assert.throws(() => checkApplication({ ...dynamicPayload, consents: invalid }))
+}

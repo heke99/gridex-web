@@ -270,7 +270,9 @@ export type OpsCustomerApplicationInput = {
   metering_point?: OpsMeteringPointInput | null;
   contract: OpsContractInput;
   legal_bundle_version: string;
-  consents?: import('@/lib/website/dynamicPriceConsent').DynamicConsents;
+  consents?: Partial<import('@/lib/website/dynamicPriceConsent').DynamicConsents> & {
+    order_confirmation?: import('@/lib/website/orderTerms').OrderConfirmation;
+  };
   legal_acceptances: OpsConsentInput;
   customer_portal_user_id?: string;
   auth_user_id?: string;

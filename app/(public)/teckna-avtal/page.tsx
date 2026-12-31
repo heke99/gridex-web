@@ -1,3 +1,4 @@
+import { readOrderConfirmation } from '@/lib/website/orderConfirmation'
 import { DYNAMIC_PRICE_ERROR, readDynamicPriceConsent } from '@/lib/website/dynamicPriceConsent'
 import { publicMetadata } from '@/lib/seo/publicMetadata'
 import { CHECKOUT_STREET_TOO_LONG, normalizeCheckoutStreet } from "@/lib/website/checkoutAddress";
@@ -202,6 +203,10 @@ function errorText(code?: string) {
   switch (code) {
     case "validation":
       return "Kontrollera obligatoriska uppgifter och försök igen.";
+    case "order_confirmation_invalid":
+      return "Villkoren har ändrats. Läs de nya villkoren och godkänn beställningen igen.";
+    case "order_terms_unavailable":
+      return "Villkoren kunde inte hämtas. Försök igen.";
     case "dynamic_price_consent_required":
       return DYNAMIC_PRICE_ERROR;
     case "consent":
@@ -372,7 +377,7 @@ function opsErrorCode(error: unknown, operation = "customer application"): OpsSi
     application_number: context.applicationNumber || null,
   });
 
-  if (context.code === "dynamic_price_consent_required") return context.code;
+  if (context.code === "order_confirmation_invalid" || context.code === "dynamic_price_consent_required") return context.code;
   if (/customer_portal_identity_required/i.test(context.code)) return "portal_auth_required";
   if (/customer_portal_identity_(invalid|mismatch)|ops_customer_application_portal_identity_contract_unsupported/i.test(context.code))
     return "portal_contract";
@@ -412,6 +417,7 @@ function opsErrorCode(error: unknown, operation = "customer application"): OpsSi
 
 function opsFieldFailure(error: unknown): Pick<SignupSubmissionState, "step" | "fieldErrors"> {
   const context = opsErrorContext(error);
+  if (context.code === "order_confirmation_invalid") return { step: 1 };
   if (context.code === "dynamic_price_consent_required") return { step: 1, fieldErrors: { legal: DYNAMIC_PRICE_ERROR } };
   const key = `${context.field} ${context.code} ${context.stage}`.toLowerCase();
   if (/requested.*date|start.*date|date_invalid|timestamp_invalid/.test(key)) {
@@ -641,6 +647,7 @@ export default async function TecknaPage({
         errorText(code) ??
         "Teckningen kunde inte skickas just nu. Försök igen.",
       ...(code === "legal_changed" ? { legalRefresh: { blockedVersion: normalizeText(formData.get("legal_bundle_version")) } } : {}),
+      ...(code === "order_confirmation_invalid" || code === "order_terms_unavailable" ? { orderRefresh: crypto.randomUUID() } : {}),
       ...options,
     });
     const currentStatus = getOpsClientStatus();
@@ -1114,6 +1121,14 @@ export default async function TecknaPage({
         customerType === "business" ? organizationNumber : personalNumber,
       ]);
 
+    let order;
+    try {
+      order = await readOrderConfirmation(customerType, offer.energy_direction, offer.offer_reference, formData);
+    } catch {
+      return fail("order_terms_unavailable", { step: 1 });
+    }
+    if (!order) return fail("order_confirmation_invalid", { step: 1, rotateSubmissionAttempt: true });
+    const extraConsents = { ...dynamicConsent.consents, ...order };
     const signedPayloadHash = submissionPayloadHash({
       submissionAttemptId,
       externalApplicationId,
@@ -1161,7 +1176,7 @@ export default async function TecknaPage({
       consumptionProfile,
       contractDisplaySnapshot,
       linkedAuthUserId,
-      consents: { ...legalConsents, ...dynamicConsent.consents },
+      consents: { ...legalConsents, ...extraConsents },
       legalEvidenceSnapshot,
     });
 
@@ -1268,7 +1283,7 @@ export default async function TecknaPage({
           };
 
     const applicationInput = {
-      ...dynamicConsent,
+      ...(Object.keys(extraConsents).length ? { consents: extraConsents } : {}),
       external_customer_id: externalCustomerId,
       offer_reference: offer.offer_reference,
       quote_reference: verifiedQuote.value.quote.ops_quote_reference,
@@ -1406,6 +1421,7 @@ export default async function TecknaPage({
             : fieldFailure.step,
         confirmedTerminalFailure: terminalRejection,
         rotateSubmissionAttempt:
+          publicCode === "order_confirmation_invalid" ||
           publicCode === "dynamic_price_consent_required" ||
           publicCode === "idempotency_mismatch" ||
           publicCode === "idempotency_retry_failed",

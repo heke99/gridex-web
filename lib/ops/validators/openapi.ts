@@ -1,3 +1,4 @@
+import { paymentVersion } from '@/lib/website/orderTerms'
 import { DYNAMIC_PRICE_RISK_VERSION } from '@/lib/website/dynamicPriceConsent'
 import { validMeteringQuery } from '@/lib/ops/meteringQuery'
 import type { ErrorObject, ValidateFunction } from 'ajv'
@@ -29,8 +30,21 @@ const applicationFields = websiteProfile.components.schemas.CustomerApplicationR
 if (!Object.hasOwn(applicationFields, 'consents')) {
   Object.assign(applicationFields, {
     consents: {
-      type: 'object', additionalProperties: false, required: ['dynamic_price_consent'],
+      type: 'object', additionalProperties: false, minProperties: 1,
       properties: {
+        order_confirmation: {
+          type: 'object', additionalProperties: false, required: ['payment_obligation'],
+          properties: {
+            payment_obligation: {
+              type: 'object', additionalProperties: false, required: ['version', 'accepted'],
+              properties: { version: { const: paymentVersion }, accepted: { const: true } },
+            },
+            production_receipt_terms: {
+              type: 'object', additionalProperties: false, required: ['sha256', 'accepted'],
+              properties: { sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' }, accepted: { type: 'boolean' } },
+            },
+          },
+        },
         dynamic_price_consent: {
           type: 'object', additionalProperties: false, required: ['accepted', 'risk_information_version'],
           properties: { accepted: { const: true }, risk_information_version: { const: DYNAMIC_PRICE_RISK_VERSION } },

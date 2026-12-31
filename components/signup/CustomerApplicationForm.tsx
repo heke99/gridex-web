@@ -3,7 +3,8 @@
 import { DYNAMIC_PRICE_RISK_INFORMATION, DYNAMIC_PRICE_RISK_VERSION } from '@/lib/website/dynamicPriceConsent';
 import Link from "next/link";
 import { useActionState, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { OrderSubmit } from "./OrderSubmit";
+import { needsOrderReview } from "@/lib/website/orderTerms";
 import { usePendingCheckoutAttempt } from "./CheckoutAttemptRecovery";
 import {
   settleCheckoutAttempt,
@@ -44,6 +45,7 @@ export type SignupSubmissionState = {
   fieldErrors?: Record<string, string>;
   step?: 0 | 1;
   rotateSubmissionAttempt?: boolean;
+  orderRefresh?: string;
   keepPendingAttempt?: boolean;
   confirmedTerminalFailure?: boolean;
   requiresQuoteRefresh?: boolean;
@@ -203,18 +205,6 @@ function ConsentCheckbox({
       />
       <span>{children}</span>
     </label>
-  );
-}
-
-function SubmitButton({ disabled }: { disabled: boolean }) {
-  const { pending } = useFormStatus();
-  return (
-    <button
-      disabled={disabled || pending}
-      className="h-12 rounded-2xl bg-cyan-500 px-8 font-bold text-black transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-cyan-300/70"
-    >
-      {pending ? "Tecknar..." : "Teckna elavtal"}
-    </button>
   );
 }
 
@@ -835,10 +825,12 @@ export default function CustomerApplicationForm({
             )}
           </section>
 
-          <div className="grid gap-4 md:grid-cols-[auto_1fr_auto] md:items-center">
+          <div className="grid gap-4 md:grid-cols-[auto_1fr] md:items-center">
             <button type="button" onClick={() => { setErrors({}); setStep(0); }} className="h-12 rounded-2xl border border-white/10 px-6 text-sm font-semibold text-white">Tillbaka</button>
             <div className="text-sm text-gray-400">Avtalet registreras som signerat när de låsta dokumentversionerna har verifierats.</div>
-            <SubmitButton disabled={submitDisabled} />
+            <OrderSubmit key={JSON.stringify([consentScope, customerType, submissionState.orderRefresh])}
+              reference={needsOrderReview(customerType, selectedContract?.energyDirection) ? selectedContract?.offerReference ?? "" : null}
+              disabled={submitDisabled} />
           </div>
         </form>
       ) : null}
