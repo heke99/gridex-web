@@ -234,7 +234,7 @@ test('dashboard retry re-fetches without a write; only confirmed repair retries 
 test('signup starts catalogue, checkout and Auth reads together and isolates their failures', async () => {
   const file = 'app/(public)/teckna-avtal/page.tsx'
   const source = fs.readFileSync(resolve(root, file), 'utf8')
-  const boundaries = Object.fromEntries([...source.matchAll(/from "([^"]+)"/g)].map(([, name]) => [name, {}]))
+  const boundaries = Object.fromEntries([...source.matchAll(/from ["']([^"']+)["']/g)].map(([, name]) => [name, {}]))
   const reads = Object.fromEntries(['catalogue', 'checkout', 'auth'].map(key => [key, Promise.withResolvers()]))
   const started = []
   const start = key => {
