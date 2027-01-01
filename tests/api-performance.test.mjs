@@ -441,3 +441,46 @@ test('portal readiness overlaps support and portal probes without exceeding five
   assert.equal(result.support.ready, false)
   assert.equal(log.events().flatMap(event => event.upstream).reduce((sum, row) => sum + row.rate_limited_responses, 0), 1)
 })
+
+test('checkout sends exactly one supported metering flag through the real legal bundle client', async t => {
+  capture(t)
+  const { fetchOpsWebsiteLegalBundle } = await import('../lib/ops/client/website.ts')
+  const { assertWebsiteOperationRequest, assertWebsiteOperationResponse } = await import('../lib/ops/validators/openapi.ts')
+  const endpoint = '/api/v1/website/legal-bundle'
+  const validate = path => assertWebsiteOperationRequest(path, 'get', undefined)
+  const path = endpoint + '?offer_reference=offer_example'
+  const flag = '&include_metering_method=true'
+  validate(path)
+  validate(path + flag)
+  for (const invalid of [
+    endpoint + '?include_metering_method=true', path + flag + flag, path + flag + '&unknown=true',
+    path + '&include_metering_method=no', '/api/v1/website/public-contracts?include_metering_method=true',
+  ]) assert.throws(() => validate(invalid))
+  const { legal } = JSON.parse(readFileSync(new URL('./fixtures/public-contracts.ops-2026-10-04.1.json', import.meta.url), 'utf8')).data[0]
+  const types = legal.customer_documents.map(doc => doc.document_type)
+  const method = { code: 'Z04', label: 'Kvart', text: 'Din el mäts varje kvart.' }
+  for (const additional of [{}, { metering_method: method }]) {
+    const payload = {
+      data: {
+        offer_reference: 'offer_example', bundle_version: '1', required_types: types, present_types: types,
+        complete: true, missing_types: [], legal,
+        requirements: legal.customer_documents.map(doc => ({ ...doc, document_url: 'https://example.invalid/terms' })),
+        organization: { name: null, org_number: null, brand_name: null, slug: null }, ...additional,
+      },
+      request_id: 'test', correlation_id: 'test', contract_schema_version: '2026-10-09.1',
+    }
+    assertWebsiteOperationResponse(path + flag, 'get', 200, payload)
+    const calls = []
+    globalThis.fetch = async input => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/integration/context')) return ok(context)
+      calls.push(url.pathname + url.search)
+      return ok(payload)
+    }
+    const result = await fetchOpsWebsiteLegalBundle(' offer_example ')
+    assert.deepEqual(calls, [path + flag])
+    assert.equal(result.offer_reference, 'offer_example')
+    assert.deepEqual(result.raw.metering_method, additional.metering_method)
+    assert.equal(result.requirements.length, types.length)
+  }
+})

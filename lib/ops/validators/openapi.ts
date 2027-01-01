@@ -318,6 +318,19 @@ function assertOperationQuery(contract: ContractName, path: string, method: stri
     ? path
     : `/api/v1${path.startsWith('/') ? path : `/${path}`}`
   const parsed = new URL(rawPath, 'https://gridex.invalid')
+  // The pinned .2 operation lacks the optional .3 checkout projection.
+  // Keep the offer reference and all other parameter checks in force.
+  if (contract === 'website' && method.toLowerCase() === 'get' && parsed.pathname === '/api/v1/website/legal-bundle') {
+    const name = 'include_metering_method'
+    if (parsed.searchParams.getAll(name).length > 1) {
+      throw new OpsError('Valet av mätmetod får bara anges en gång.', 400, {
+        code: 'openapi_query_parameter_repeated', contract, endpoint: parsed.pathname, field: name, retryable: false,
+      })
+    }
+    if (!queryParameters.some(parameter => parameter.name === name)) {
+      queryParameters.push({ in: 'query', name, schema: { type: 'string', enum: ['true'] } })
+    }
+  }
   if (contract === 'customer-portal' && method.toLowerCase() === 'get' &&
       /^\/api\/v1\/customer\/invoices\/[^/]+$/.test(parsed.pathname) &&
       queryParameters.length === 0 &&
