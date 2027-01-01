@@ -114,3 +114,9 @@ assert.equal(
 )
 
 console.log('Signup quote binding regression checks passed')
+
+const dayTerms = { ...optionTerms, notice_days: 14 }
+const signedDays = { ...signedPreview, price_option_terms: dayTerms }
+assert.equal(validateAreaPriceReference({ ...baseSnapshot, price_option_terms: dayTerms }, signedDays).ok, true)
+assert.equal(validateAreaPriceReference({ ...baseSnapshot, price_option_terms: optionTerms }, signedDays).ok, false)
+assert.equal(validateAreaPriceReference({ ...baseSnapshot, price_option_terms: { ...dayTerms, notice_days: 15 } }, signedDays).ok, false)

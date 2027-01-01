@@ -83,7 +83,9 @@ export default async function DashboardContractsPage({ searchParams }: { searchP
               <Info label="Skapat" value={formatDate(contract.created_at)} />
               <Info label="Energiriktning" value={contract.pricing_snapshot.energy_direction === 'production' ? 'Produktion' : contract.pricing_snapshot.energy_direction === 'consumption' ? 'Förbrukning' : 'Inväntas'} />
               <Info label="Bindningstid" value={priceValue(contract.pricing_snapshot.binding_months, 'mån')} />
-              <Info label="Uppsägningstid" value={priceValue(contract.pricing_snapshot.notice_months, 'mån')} />
+              <Info label="Uppsägningstid" value={contract.pricing_snapshot.notice_days
+                ? priceValue(contract.pricing_snapshot.notice_days, contract.pricing_snapshot.notice_days === 1 ? 'dag' : 'dagar')
+                : priceValue(contract.pricing_snapshot.notice_months, 'mån')} />
               <Info label="Automatisk förlängning" value={contract.pricing_snapshot.auto_renew_enabled === true ? 'Ja' : contract.pricing_snapshot.auto_renew_enabled === false ? 'Nej' : 'Inväntas'} />
             </div>
             <ContractPricing contract={contract} />

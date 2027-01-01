@@ -42,6 +42,7 @@ export function customerContractProjection(row: Record<string, unknown>, now = n
       monthly_fee_sek: number('monthly_fee_sek'), invoice_fee_sek: number('invoice_fee_sek'),
       fixed_price_ore_per_kwh: number('fixed_price_ore_per_kwh'), markup_ore_per_kwh: number('markup_ore_per_kwh'),
       variable_fee_ore_per_kwh: number('variable_fee_ore_per_kwh'), binding_months: number('binding_months'),
+      ...(number('notice_days') == null ? {} : { notice_days: number('notice_days') }),
       notice_months: number('notice_months'), auto_renew_enabled: typeof row.auto_renew_enabled === 'boolean' ? row.auto_renew_enabled : null,
       withdrawal_deadline_at: text('withdrawal_deadline_at'), signature_snapshot_sha256: text('signature_snapshot_sha256'),
     },
