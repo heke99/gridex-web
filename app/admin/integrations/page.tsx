@@ -60,7 +60,7 @@ export default async function AdminIntegrationsPage() {
 
   const queueCheckedAt = new Date().toISOString()
   const [jobsRes, cisRes, outboxRes, jobFailures, cisFailures, outboxFailures,
-    outboxOpen, oldestRunnable, opsReadiness, portalReadiness, publicContractDiagnostics] = await Promise.all([
+    outboxOpen, oldestRunnable, opsReadiness, portalReadiness, publicContractDiagnostics, missingPortal] = await Promise.all([
     ctx.supabase
       .from('integration_sync_jobs')
       .select('id,provider_key,entity_type,direction,status,last_error,created_at')
@@ -94,6 +94,7 @@ export default async function AdminIntegrationsPage() {
         data: null,
         error: 'Uppdatera sidan för att försöka igen.',
       })),
+    supabaseService.from('checkout_missing_portal_jobs').select('submission_attempt_id', { head: true, count: 'exact' }),
   ])
 
   const jobs = jobsRes.data ?? []
@@ -116,6 +117,15 @@ export default async function AdminIntegrationsPage() {
           köade jobb, fel och actions som kan skickas om eller avbrytas.
         </p>
       </div>
+
+      {missingPortal.error || missingPortal.count == null ? (
+        <p role="alert" className="text-sm text-amber-200">Det gick inte att kontrollera om signerade avtal saknar koppling till Mina sidor.</p>
+      ) : missingPortal.count > 0 ? (
+        <section role="alert" className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4">
+          <h2 className="font-semibold">Signerade avtal utan köad koppling till Mina sidor ({missingPortal.count})</h2>
+          <p>Kontrollera ansökningarna och kundernas identitet innan någon koppling görs. Avtalen är redan signerade.</p>
+        </section>
+      ) : null}
 
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Kpi label="Sync-jobb i listan" value={jobsRes.error ? 'Otillgängligt' : jobs.length} />
