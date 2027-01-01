@@ -862,6 +862,7 @@ test('submission preparation and atomic lock use three storage operations and pr
   } } }
   let response = received
   const receiptStore = harness('lib/website/applicationResultStore.ts', {
+    './checkoutReceipt': harness('lib/website/checkoutReceipt.ts', {}).exports,
     '@/lib/ops/client/core': {
       recordValue: value => value && typeof value === 'object' && !Array.isArray(value) ? value : null,
       opsRequest: async (path, init) => {
@@ -969,6 +970,10 @@ test('submission preparation and atomic lock use three storage operations and pr
   row.ops_application_number = 'TEST-000001'
   receipt.public_result = { ...receipt.public_result, checkout: { thank_you_ready: false, page_state: 'processing' }, status: 'processing' }
   row.status = 'submitting'
+  assert.equal(await recover(), null, 'processing checkout must identify its application')
+  receipt.public_result.checkout.application = { application_number: 'TEST-000002', status: 'processing' }
+  assert.equal(await recover(), null, 'processing checkout must match the stored application')
+  receipt.public_result.checkout.application.application_number = row.ops_application_number
   assert.equal((await receiptStore.readWebsiteApplicationResultState((await recover()).token)).result.status, 'processing')
   const expiry = receipt.expires_at
   receipt.expires_at = new Date(+now - 1000).toISOString()
