@@ -729,7 +729,9 @@ export default function CustomerApplicationForm({
                   <ReviewRow label="Avtal" value={selectedContract?.name ?? 'Valt avtal'} />
                   <ReviewRow label="Typ" value={publicContractTypeLabel(selectedContract?.type)} />
                   {activeDisplay?.rows.filter((row) =>
-                    !['binding_period_months', 'automatic_renewal', 'price_option_terms_notice'].includes(row.key)
+                    !['binding_period_months', 'automatic_renewal', 'price_option_terms_notice'].includes(row.key) &&
+                    !((pricingPreview?.price_option_terms?.notice_days != null || pricingPreview?.price_option_terms?.notice_months != null)
+                      && ['notice_period_days', 'notice_period_months'].includes(row.key))
                   ).map((row) => <ReviewRow key={row.key} label={row.label} value={row.formatted} />)}
                   {pricingPreview?.price_option_terms && websitePriceOptionTermRows(pricingPreview.price_option_terms).map(({ label, value }) => (
                     <ReviewRow key={label} label={label} value={value} />

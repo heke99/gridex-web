@@ -376,3 +376,23 @@ assert.equal(canonicalAreaContract.calculation_components.find((row) => row.comp
 assert.equal(canonicalAreaContract.legal_requirements[0]?.document_reference, 'doc_terms')
 assert.equal(canonicalAreaContract.calculation_components.find((row) => row.component_code === 'invoice_fee')?.invoices_per_year, 12)
 assert.equal(canonicalAreaContract.legal_requirements[0].document_hash, 'b'.repeat(64))
+
+const daysOffer = normalizePublicContractApiPayload({
+  offer_reference: 'offer_14_days', name: 'Fjorton dagar', energy_direction: 'consumption',
+  contract_type: 'variable_monthly', legal: BASE_LEGAL,
+  price_options: [{ ...TEST_PRICE_OPTION, notice_months: 0, notice_days: 14 }],
+})
+assert.equal(daysOffer.price_options[0].notice_days, 14)
+const daysDisplay = buildPublicContractDisplay({ ...daysOffer, notice_period_months: 1 })
+assert.equal(daysDisplay.snapshot.notice_period_days, 14)
+assert.equal(daysDisplay.snapshot.notice_period_months, null)
+assert.match(daysDisplay.rows.find(row => row.key === 'notice_period_days').formatted, /14 dagar/)
+const { verifiedPriceOptionTerms, websitePriceOptionTermRows } = await import('../lib/website/priceOptionTerms.ts')
+const mixedTimes = { price_options: [TEST_PRICE_OPTION, daysOffer.price_options[0]] }
+assert.equal(verifiedPriceOptionTerms(mixedTimes, TEST_PRICE_OPTION).notice_months, 1)
+assert.equal(websitePriceOptionTermRows(verifiedPriceOptionTerms(mixedTimes, daysOffer.price_options[0]))
+  .find(item => item.label === 'Uppsägningstid').value, '14 dagar')
+for (const days of [0, -1, 366, 1.5]) {
+  assert.equal(verifiedPriceOptionTerms({}, { ...TEST_PRICE_OPTION, notice_months: 0, notice_days: days }), null)
+}
+assert.equal(verifiedPriceOptionTerms({}, { ...TEST_PRICE_OPTION, notice_days: 14 }), null)
