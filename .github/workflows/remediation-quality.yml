@@ -26,6 +26,8 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Privacy request and worker regressions
+        run: npm run test:privacy
       - name: OpenAPI local drift
         run: npm run api:check:local
       - name: Migration manifest
