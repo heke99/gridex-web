@@ -1,5 +1,5 @@
 import { validSignerRole } from '@/lib/website/signerRole'
-import { readOrderConfirmation } from '@/lib/website/orderConfirmation'
+import { readCheckout } from '@/lib/website/orderConfirmation'
 import { DYNAMIC_PRICE_ERROR, readDynamicPriceConsent } from '@/lib/website/dynamicPriceConsent'
 import { publicMetadata } from '@/lib/seo/publicMetadata'
 import { CHECKOUT_STREET_TOO_LONG, normalizeCheckoutStreet } from "@/lib/website/checkoutAddress";
@@ -1121,13 +1121,14 @@ export default async function TecknaPage({
 
     let order;
     try {
-      order = await readOrderConfirmation(customerType, offer.energy_direction, offer.offer_reference, formData);
+      order = await readCheckout(customerType, offer.energy_direction, offer.offer_reference, formData);
     } catch {
       return fail("order_terms_unavailable", { step: 1 });
     }
     if (!order) return fail("order_confirmation_invalid", { step: 1, rotateSubmissionAttempt: true });
-    const extraConsents = { ...dynamicConsent.consents, ...order };
+    const extraConsents = { ...dynamicConsent.consents, ...order.order };
     const signedPayloadHash = submissionPayloadHash({
+      ...order.metering,
       submissionAttemptId,
       externalApplicationId,
       externalCustomerId,
@@ -1283,6 +1284,7 @@ export default async function TecknaPage({
           };
 
     const applicationInput = {
+      ...order.metering,
       ...(Object.keys(extraConsents).length ? { consents: extraConsents } : {}),
       external_customer_id: externalCustomerId,
       offer_reference: offer.offer_reference,

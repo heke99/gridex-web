@@ -1340,7 +1340,7 @@ export async function fetchOpsWebsiteLegalBundle(
       field: 'offer_reference',
     })
   }
-  const endpoint = `/api/v1/website/legal-bundle?offer_reference=${encodeURIComponent(normalized)}`
+  const endpoint = `/api/v1/website/legal-bundle?offer_reference=${encodeURIComponent(normalized)}&include_metering_method=true`
   const payload = await opsFetch(endpoint)
   observeRuntimeSchemaValidation({ endpoint, schema: 'WebsiteLegalBundleResponse', validate: () => assertWebsiteResponse('WebsiteLegalBundleResponse', payload, endpoint) })
   await verifiedOrganizationReference(payload, '/api/v1/website/legal-bundle')

@@ -28,3 +28,10 @@ export type OrderConfirmation = {
 export function needsOrderReview(customer: string, direction?: string | null) {
   return customer === 'private' && direction === 'consumption'
 }
+
+export const methodSchema = z.strictObject({
+  code: z.enum(['Z03', 'Z04']), label: word,
+  text: z.string().max(512).refine(value => Boolean(value.trim())),
+})
+export type MethodReview = z.infer<typeof methodSchema> & { buttonValue: string }
+export type MethodEvidence = { requested_metering_method: MethodReview['code']; metering_method_text: string }

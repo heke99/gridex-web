@@ -22,6 +22,20 @@ type OpenApiDocument = {
 }
 
 const websiteProfile = withSupportedResponseProfiles(websiteOpenApi)
+// Optional checkout fields from Ops 2027-01-01.3 while the published documents
+// are still .2. Never change the pinned release or permit arbitrary properties.
+const schemas = websiteProfile.components.schemas
+if (!Object.hasOwn(schemas, 'WebsiteMeteringMethod')) {
+  const code = { type: 'string', enum: ['Z03', 'Z04'] }
+  const method = { type: 'object', additionalProperties: false, required: ['code', 'label', 'text'],
+    properties: { code, label: { type: 'string', minLength: 1 }, text: { type: 'string', minLength: 1, maxLength: 512 } } }
+  Object.assign(schemas.WebsiteLegalBundle.properties, {
+    metering_method: method, metering_method_options: { type: 'array', minItems: 2, maxItems: 2, items: method },
+  })
+  Object.assign(schemas.CustomerApplicationRequest.properties, {
+    requested_metering_method: code, metering_method_text: { type: 'string', maxLength: 512 },
+  })
+}
 // The release permits an empty object, but checkout must omit consents when nothing was accepted.
 Object.assign(websiteProfile.components.schemas.CustomerApplicationRequest.properties.consents, { minProperties: 1 })
 

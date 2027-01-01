@@ -417,6 +417,10 @@ export function buildOpsCustomerApplicationPayload(input: OpsCustomerApplication
     },
     legal_bundle_version: legalBundleVersion,
     legal_acceptances: legalAcceptances,
+    ...(input.requested_metering_method && input.metering_method_text ? {
+      requested_metering_method: input.requested_metering_method,
+      metering_method_text: input.metering_method_text,
+    } : {}),
     ...(input.consents ? { consents: input.consents } : {}),
     ...(input.powerOfAttorney
       ? {

@@ -152,3 +152,51 @@ test('ändrat frivilligt val byter försök direkt efter avslag, aldrig under en
   assert.equal(attempt, 3)
   assert.equal(fields()[0].checked, false)
 })
+
+test('mätmetoden gäller bara den visade texten, metoden och beställningen', async () => {
+  const { checkoutReview, readCheckout } = await import('../lib/website/orderConfirmation.ts')
+  const method = { code:'Z04', label:'Kvartsmätning', text:'Elen mäts varje kvart.' }
+  const other = { code:'Z03', label:'Nätägaren avgör', text:'Nätägaren avgör hur elen mäts.' }
+  const current = bundle(terms)
+  current.raw.metering_method = method
+  const view = checkoutReview(current)
+  const data = new FormData()
+  const check = () => readCheckout('private','consumption','test',data,async () => current)
+  assert.equal(await check(), null)
+  data.set('payment_obligation', view.methods[0].buttonValue)
+  data.set('requested_metering_method','Z04')
+  assert.deepEqual((await check()).metering,{requested_metering_method:'Z04',metering_method_text:method.text})
+  current.raw.metering_method = { ...method, text:'Nya villkor.' }
+  assert.equal(await check(),null)
+  delete current.raw.metering_method
+  current.raw.metering_method_options = [method, other]
+  const options = checkoutReview(current)
+  assert.equal(await check(),null)
+  data.set('payment_obligation',options.methods[1].buttonValue)
+  assert.equal(await check(),null)
+  data.set('requested_metering_method','Z03')
+  assert.equal((await check()).metering.metering_method_text,other.text)
+  data.append('requested_metering_method','Z03')
+  assert.equal(await check(),null)
+  const html = renderToStaticMarkup(React.createElement(OrderButton, {review:options.orderReview, methods:options.methods, choice:emptyChoice}))
+  assert.equal((html.match(/type="radio"/g) ?? []).length,2)
+  assert.doesNotMatch(html,/checked=/)
+  assert.match(html, /<button[^>]+disabled/)
+  const fixed = renderToStaticMarkup(React.createElement(OrderButton, {review:view.orderReview, methods:view.methods, choice:emptyChoice}))
+  assert.ok(fixed.indexOf(method.text)>=0 && fixed.indexOf(method.text)<fixed.indexOf('<button'))
+  assert.match(fixed, /name="requested_metering_method" value="Z04"/)
+})
+test('företaget lämnar mätbesked utan privat betalningsbekräftelse', async () => {
+  const { checkoutReview, readCheckout } = await import('../lib/website/orderConfirmation.ts')
+  const current = bundle(terms)
+  current.raw.metering_method = {code:'Z03',label:'Nätägaren avgör',text:'Nätägaren avgör hur elen mäts.'}
+  const data = new FormData()
+  data.set('requested_metering_method','Z03')
+  data.set('metering_confirmation',checkoutReview(current).methods[0].buttonValue)
+  const check = () => readCheckout('business','consumption','test',data,async () => current)
+  assert.deepEqual(await check(),{order:{},metering:{requested_metering_method:'Z03',metering_method_text:current.raw.metering_method.text}})
+  delete current.raw.metering_method
+  assert.equal(await check(),null)
+  assert.deepEqual(await readCheckout('business','consumption','test',new FormData(),async () => current),{order:{}})
+  assert.deepEqual(await readCheckout('private','production','test',new FormData(),assert.fail),{order:{}})
+})
