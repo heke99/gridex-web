@@ -272,6 +272,8 @@ export type OpsCustomerApplicationInput = {
   metering_point?: OpsMeteringPointInput | null;
   contract: OpsContractInput;
   legal_bundle_version: string;
+  requested_metering_method?: import('@/lib/website/orderTerms').MethodReview['code'];
+  metering_method_text?: string;
   consents?: Partial<import('@/lib/website/dynamicPriceConsent').DynamicConsents> & {
     order_confirmation?: import('@/lib/website/orderTerms').OrderConfirmation;
   };

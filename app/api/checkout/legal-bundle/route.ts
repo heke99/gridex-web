@@ -1,4 +1,4 @@
-import { reviewForBundle } from '@/lib/website/orderConfirmation'
+import { checkoutReview } from '@/lib/website/orderConfirmation'
 import { NextResponse } from 'next/server'
 import { fetchOpsWebsiteLegalBundle, getOpsClientStatus, isOpsError } from '@/lib/ops/client'
 import { toBrowserLegalBundle } from '@/lib/website/publicDtos'
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
   }
   try {
     const bundle = await fetchOpsWebsiteLegalBundle(offerReference)
-    const data = { ...toBrowserLegalBundle(bundle), orderReview: reviewForBundle(bundle) }
+    const data = { ...toBrowserLegalBundle(bundle), ...checkoutReview(bundle) }
     return NextResponse.json({ data }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     return NextResponse.json(

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useFormStatus } from "react-dom";
-import type { OrderReview } from "@/lib/website/orderTerms";
+import type { MethodReview, OrderReview } from "@/lib/website/orderTerms";
 
 type PaymentChoice = {
   acceptedFor: string | null;
@@ -10,7 +10,12 @@ type PaymentChoice = {
   onChange: (buttonValue: string | null) => void;
 };
 
-export function OrderButton({ review, disabled, choice }: { review: OrderReview | null; disabled: boolean; choice: PaymentChoice }) {
+type MethodChoice = { selection?: string | null; onSelect?: (value: string) => void };
+
+export function OrderButton({ review, disabled, choice, methods = [], selection, onSelect }: {
+  review: OrderReview | null; disabled: boolean; choice: PaymentChoice; methods?: MethodReview[];
+} & MethodChoice) {
+  const selected = methods.length === 1 ? methods[0] : methods.find(m => m.buttonValue === selection);
   const { pending } = useFormStatus();
   const receipt = review?.production_receipt_terms;
   const accepted = review !== null && choice.acceptedFor === review.buttonValue;
@@ -45,8 +50,18 @@ export function OrderButton({ review, disabled, choice }: { review: OrderReview 
         </section>
       )}
       {review && <p>{review.payment_obligation.text}</p>}
-      <button type="submit" disabled={disabled || pending}
-        name={review ? "payment_obligation" : undefined} value={review?.buttonValue}
+      {methods.length === 1 && <p className="whitespace-pre-line">{methods[0].text}</p>}
+      {methods.length > 1 && <fieldset className="space-y-3">
+        <legend>Hur vill du att elen ska mätas?</legend>
+        {methods.map(method => <label key={method.code} className="flex items-start gap-3">
+          <input type="radio" name="metering_choice" required autoComplete="off" disabled={pending || choice.locked}
+            checked={selected === method} value={method.code} onChange={() => onSelect?.(method.buttonValue)} />
+          <span><strong>{method.label}</strong><br />{method.text}</span>
+        </label>)}
+      </fieldset>}
+      {selected && <input type="hidden" name="requested_metering_method" value={selected.code} />}
+      <button type="submit" disabled={disabled || pending || (methods.length > 0 && !selected)}
+        name={review ? "payment_obligation" : selected ? "metering_confirmation" : undefined} value={selected?.buttonValue ?? review?.buttonValue}
         className="min-h-12 rounded-2xl bg-cyan-500 px-8 py-2 font-bold text-black transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-cyan-300/70">
         {pending ? "Tecknar..." : review?.payment_obligation.button ?? "Teckna elavtal"}
       </button>
@@ -55,7 +70,10 @@ export function OrderButton({ review, disabled, choice }: { review: OrderReview 
 }
 
 // The parent remounts this step for every new quote, offer or rejected attempt.
-export function OrderSubmit({ reference, disabled, choice }: { reference: string | null; disabled: boolean; choice: PaymentChoice }) {
+export function OrderSubmit({ reference, disabled, choice, payment, selection, onSelect }: {
+  reference: string | null; disabled: boolean; choice: PaymentChoice; payment: boolean;
+} & MethodChoice) {
+  const [methods, setMethods] = useState<MethodReview[]>([]);
   const [review, setReview] = useState<OrderReview | null | "loading" | "error">(reference === null ? null : "loading");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -68,7 +86,7 @@ export function OrderSubmit({ reference, disabled, choice }: { reference: string
         if (!response.ok) throw new Error();
         const { data } = await response.json();
         if (!data.complete || data.offer_reference !== offer || !Object.hasOwn(data, 'orderReview')) throw new Error();
-        if (!controller.signal.aborted) setReview(data.orderReview);
+        if (!controller.signal.aborted) { setMethods(data.methods ?? []); setReview(data.orderReview); }
       } catch {
         if (!controller.signal.aborted) setReview("error");
       }
@@ -80,5 +98,5 @@ export function OrderSubmit({ reference, disabled, choice }: { reference: string
   if (review === "error") return <p role="alert">Villkoren kunde inte hämtas.{" "}
     <button className="underline" type="button" onClick={() => { setReview("loading"); setRetry(n => n + 1); }}>Försök igen</button>
   </p>;
-  return <OrderButton review={review} disabled={disabled} choice={choice} />;
+  return <OrderButton review={payment ? review : null} disabled={disabled} choice={choice} methods={methods} selection={selection} onSelect={onSelect} />;
 }

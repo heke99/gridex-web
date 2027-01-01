@@ -407,3 +407,13 @@ for (const invalid of [{}, { order_confirmation: {} }, { order_confirmation: { p
   { order_confirmation: { payment_obligation, production_receipt_terms: { accepted: true, sha256: 'bad' } } }]) {
   assert.throws(() => checkApplication({ ...dynamicPayload, consents: invalid }))
 }
+
+for (const code of ['Z03', 'Z04']) {
+  const meter = { requested_metering_method: code, metering_method_text: 'Så mäts din el.' }
+  const payload = buildOpsCustomerApplicationPayload({ ...baseApplicationInput, ...meter })
+  checkApplication(payload)
+  assert.equal(payload.requested_metering_method, code)
+  assert.equal(payload.metering_method_text, meter.metering_method_text)
+  assert.throws(() => checkApplication({ ...payload, requested_metering_method: 'UNKNOWN' }))
+  assert.throws(() => checkApplication({ ...payload, metering_method_text: 'x'.repeat(513) }))
+}

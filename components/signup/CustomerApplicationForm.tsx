@@ -240,6 +240,7 @@ export default function CustomerApplicationForm({
 }: Props) {
   const [step, setStep] = useState<0 | 1>(0);
   const [submissionAttemptId, setSubmissionAttemptId] = useState(() => crypto.randomUUID());
+  const [methodChoice, setMethodChoice] = useState<{ scope: string; value: string } | null>(null);
   const [optionalPayment, setOptionalPayment] = useState<{ scope: string; buttonValue: string } | null>(null);
   const [authorityScope, setAuthorityScope] = useState<string | null>(null);
   const [differentEmailConfirmed, setDifferentEmailConfirmed] = useState(false);
@@ -865,7 +866,14 @@ export default function CustomerApplicationForm({
                 locked: Boolean(pendingAttempt || submissionState.keepPendingAttempt),
                 onChange: changeOptionalPayment,
               }}
-              reference={needsOrderReview(customerType, selectedContract?.energyDirection) ? selectedContract?.offerReference ?? "" : null}
+              payment={needsOrderReview(customerType, selectedContract?.energyDirection)}
+              selection={methodChoice?.scope === orderScope ? methodChoice.value : null}
+              onSelect={(value) => {
+                if (submissionState.keepPendingAttempt || readPendingCheckoutAttempt()) return;
+                rotateSubmissionAttempt();
+                setMethodChoice({ scope: orderScope, value });
+              }}
+              reference={selectedContract?.energyDirection === "consumption" ? selectedContract?.offerReference ?? "" : null}
               disabled={submitDisabled} />
           </div>
         </form>
