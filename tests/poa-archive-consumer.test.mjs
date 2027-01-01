@@ -104,13 +104,18 @@ for (const query of ['limit=0', 'limit=101', 'limit=1&limit=2', 'cursor=' + 'a'.
 
 // Ops API document 2027-01-01.2 adds these three fields to each item in the list.
 const newListFields = { contract_reference: 'contract_synthetic', facility_reference: null, signed_scopes: ['supplier_switch'] }
+const documentedFields = JSON.parse(readFileSync(new URL('../docs/openapi/poa-archive-v1.json', import.meta.url), 'utf8'))
+  .components.schemas.CustomerPoaArchiveSummary.properties
 for (const [version, added] of [['2026-12-29.1', {}], ['2027-01-01.2', newListFields]]) {
   test('customer list and page work against Ops API document ' + version, async t => {
     setup(t, async () => { const x = listing(); Object.assign(x.data[0], added); return Response.json(x) })
-    assert.deepEqual(await client.listPoaArchives({ userId: user }), listing())
+    // Before the API sync the new fields are unknown and dropped; afterwards they are documented and kept.
+    const expected = listing()
+    Object.assign(expected.data[0], Object.fromEntries(Object.entries(added).filter(([key]) => Object.hasOwn(documentedFields, key))))
+    assert.deepEqual(await client.listPoaArchives({ userId: user }), expected)
     const response = await listRoute.GET(new Request('https://gridex.synthetic.invalid/api/web/customer/powers-of-attorney/evidence'))
     assert.equal(response.status, 200)
-    assert.deepEqual(Object.keys((await response.json()).data[0]).sort(), Object.keys(summary).sort())
+    assert.deepEqual(Object.keys((await response.json()).data[0]).sort(), Object.keys(expected.data[0]).sort())
     const html = renderToStaticMarkup(await ArchiveDocuments({ data: loadPoaArchiveDocuments() }))
     assert.ok(html.includes('Verifikationsnummer: ' + reference)); assert.ok(!html.includes('kan inte hämtas just nu'))
   })
