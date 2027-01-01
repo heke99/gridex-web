@@ -77,3 +77,26 @@ test('support detail retains the opening event and suppresses only the matching 
     assert.equal(project({ ...opening, ...different }).description, detail.data.description);
   }
 });
+
+test('Gridex storage opens only signed links to private customer files, preserving the invoice binding', () => {
+  const host = 'https://gridex-test.supabase.co';
+  const path = '/storage/v1/object/sign/customer-documents/customer-a/faktura%20januari.pdf';
+  const link = host + path + '?token=synthetic';
+  const payload = invoicePayload();
+  const doc = payload.data.documents[0];
+  doc.secure_url = link;
+  assert.equal(invoiceDocument(payload, invoiceId, documentId, [host]).url, link);
+  assert.throws(() => invoiceDocument(payload, invoiceId, 'different', [host]));
+  const contract = link.replace('customer-documents', 'contract-pdfs');
+  assert.equal(approvedDocumentUrl(contract, [host]), contract);
+  for (const invalid of [
+    host + path, host + path + '?token=', link + '&token=second',
+    link.replace('/sign/', '/public/'), link.replace('customer-documents', 'billing-exports'),
+    link.replace('customer-a', 'a%2Fb'), link.replace('customer-a', '%252F'),
+    link.replace('gridex-test', 'another-project'), host + '/auth/v1/verify?token=synthetic',
+  ]) {
+    doc.secure_url = invalid;
+    assert.equal(invoiceDetail(payload, invoiceId, [host]).documents[0].available, false);
+    assert.throws(() => invoiceDocument(payload, invoiceId, documentId, [host]));
+  }
+});

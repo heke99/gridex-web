@@ -6,8 +6,8 @@ const references: Record<Extra, string> = { profile: 'customer_reference', notif
 const fields: Record<Extra, Record<string, string>> = {
   profile: { name: 'display_name', email: 'email', phone: 'phone', customerNumber: 'customer_number', customerType: 'customer_type', status: 'status' },
   notifications: { severity: 'severity' },
-  documents: { title: 'title', type: 'document_type', version: 'version', status: 'status', createdAt: 'created_at' },
-  powers: { scope: 'scope', status: 'status', acceptedAt: 'accepted_at', validFrom: 'valid_from', validTo: 'valid_to' },
+  documents: { contractReference: 'contract_reference', title: 'title', type: 'document_type', version: 'version', status: 'status', createdAt: 'created_at' },
+  powers: { revokedAt: 'revoked_at', scope: 'scope', status: 'status', acceptedAt: 'accepted_at', validFrom: 'valid_from', validTo: 'valid_to' },
   acceptances: { type: 'acceptance_type', documentCode: 'document_code', version: 'document_version', acceptedAt: 'accepted_at', source: 'source' },
 };
 export function extraRows(kind: Extra, payload: unknown, origins: readonly string[] = []) {
@@ -24,7 +24,11 @@ export function extraRows(kind: Extra, payload: unknown, origins: readonly strin
       const { title, message, status, readAt, createdAt, entityType, entityId } = normalizeCustomerNotification(row);
       Object.assign(output, { title, message, status, readAt, createdAt, entityType, entityId });
     }
-    if (kind === 'powers' && Array.isArray(row.scope) && row.scope.every(v => typeof v === 'string')) output.scope = row.scope.join(', ');
+    if (kind === 'powers') {
+      const scopes = row.scopes ?? row.scope ?? row.poa_scope;
+      if (Array.isArray(scopes) && scopes.every(v => typeof v === 'string')) output.scope = scopes.join(', ');
+      else if (typeof scopes === 'string') output.scope = scopes;
+    }
     if (kind === 'documents') output.availability = documentAllowsLookup(row, origins) ? 'available' : 'unavailable';
     return output;
   });

@@ -1,3 +1,4 @@
+import { validSignerRole } from '@/lib/website/signerRole'
 import { readOrderConfirmation } from '@/lib/website/orderConfirmation'
 import { DYNAMIC_PRICE_ERROR, readDynamicPriceConsent } from '@/lib/website/dynamicPriceConsent'
 import { publicMetadata } from '@/lib/seo/publicMetadata'
@@ -684,7 +685,8 @@ export default async function TecknaPage({
     );
     const companySignerRole = normalizeText(formData.get("company_signer_role"));
     const companySignerAuthorized =
-      String(formData.get("company_signer_authorized") || "") === "on";
+      customerType === "business" && formData.getAll("company_signer_authorized_v1").length === 1 &&
+      formData.get("company_signer_authorized_v1") === "on";
     const differentEmailConfirmed =
       String(formData.get("different_email_confirmed") || "") === "on";
     const email = normalizeEmail(formData.get("email"));
@@ -856,23 +858,12 @@ export default async function TecknaPage({
       });
     }
     const acceptPowerOfAttorney = legalConsents.power_of_attorney === true;
-    const groupedPowerOfAttorneyDocumentId =
-      powerOfAttorneyRequirement?.primary_document_id ??
-      powerOfAttorneyRequirement?.source_document_ids.find((documentId) =>
-        offer.legal.module_versions.some(
-          (module) => module.id === documentId && module.module_key === "power_of_attorney",
-        ),
-      ) ??
-      null;
-    const legalModulePowerOfAttorneyVersionId =
-      offer.legal.module_versions.find((module) => module.module_key === "power_of_attorney")?.id ?? null;
-    const powerOfAttorneyTextVersionId = isUuid(groupedPowerOfAttorneyDocumentId)
-      ? groupedPowerOfAttorneyDocumentId
-      : isUuid(legalModulePowerOfAttorneyVersionId)
-        ? legalModulePowerOfAttorneyVersionId
-        : isUuid(offer.power_of_attorney_version_id)
-          ? offer.power_of_attorney_version_id
-          : null;
+    // Only the primary version of the exact accepted requirement can authorize the signer.
+    const groupedPowerOfAttorneyDocumentId = powerOfAttorneyRequirement?.primary_document_id;
+    const powerOfAttorneyTextVersionId = isUuid(groupedPowerOfAttorneyDocumentId) &&
+      powerOfAttorneyRequirement?.source_document_ids.includes(groupedPowerOfAttorneyDocumentId)
+      ? groupedPowerOfAttorneyDocumentId : null;
+    if (acceptPowerOfAttorney && !powerOfAttorneyTextVersionId) return fail("legal_config", { step: 1 });
 
     const hasIdentity =
       customerType === "business"
@@ -882,7 +873,7 @@ export default async function TecknaPage({
               firstName &&
               lastName &&
               personalNumber &&
-              companySignerRole &&
+              validSignerRole(companySignerRole) &&
               companySignerAuthorized,
           )
         : Boolean(firstName && lastName && personalNumber);
@@ -1225,7 +1216,7 @@ export default async function TecknaPage({
 
     let powerOfAttorney: OpsWebsitePowerOfAttorneyInput | null = null;
 
-    if (powerOfAttorneyRequired && acceptPowerOfAttorney) {
+    if (acceptPowerOfAttorney) {
       const signerName = signerNameForApplication({ firstName, lastName });
 
       if (!signerName) {
@@ -1250,6 +1241,8 @@ export default async function TecknaPage({
         scope: ["supplier_switch", "facility_information_lookup"],
         signerName,
         signerIdentityNumber: personalNumber,
+        ...(customerType === "business" && companySignerAuthorized
+          ? { signerRole: companySignerRole, signerAuthorityConfirmed: true as const } : {}),
         method: "website_acceptance",
         acceptedAt,
         textVersionId: powerOfAttorneyTextVersionId,
@@ -1532,7 +1525,7 @@ export default async function TecknaPage({
       signatureSnapshotSha256: result.signature_snapshot_sha256,
       canSendAgreementConfirmation: result.can_send_agreement_confirmation ?? null,
       canStartSwitch: result.supplier_switch.can_create_request,
-      communication: result.communication.raw ?? null,
+      communication: result.communication?.raw ?? null,
     } satisfies WebsiteSubmissionUpdateInput;
 
     const portalOnboarding = await ensureCustomerPortalOnboarding({
@@ -1578,7 +1571,7 @@ export default async function TecknaPage({
         result: {
           checkout: result.checkout,
           workflowId: result.workflow_id ?? null,
-          workflowState: result.workflow_state,
+          workflowState: result.workflow_state ?? null,
           continuationJobId: result.continuation_job_id ?? null,
           signatureSnapshotSha256: result.signature_snapshot_sha256,
           priceEvidence: websitePriceEvidence(canonicalPricingPreviewSnapshot),
@@ -1604,9 +1597,9 @@ export default async function TecknaPage({
           supplierSwitchStatus: result.supplier_switch.status,
           blockingReasons: result.blocking_reasons,
           warnings: result.warnings,
-          communicationQueued: result.communication.queued,
-          communicationSent: result.communication.sent,
-          communicationFailed: result.communication.failed,
+          communicationQueued: result.communication?.queued ?? [],
+          communicationSent: result.communication?.sent ?? [],
+          communicationFailed: result.communication?.failed ?? [],
         },
       });
     } catch (error) {

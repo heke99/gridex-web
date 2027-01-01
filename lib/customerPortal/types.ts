@@ -68,7 +68,7 @@ export type CustomerSite = {
   resolution_status: string | null
 }
 
-export type CustomerInvoice = {
+export type CustomerInvoice = import('../../packages/mobile-foundation/src/invoiceAdjustments').InvoiceAdjustments & {
   id: string
   invoice_reference: string
   invoice_number: string | null

@@ -140,6 +140,14 @@ for (const invalid of [null, '//untrusted.invalid/legal/synthetic/agreement/v1',
   bundlePath.replace('agreement', 'withdrawal'), bundlePath.replace(legal.legal_bundle_version_id, 'different-version')]) {
   assert.deepEqual(linksFor(invalid), [])
 }
+const poaVersion = '00000000-0000-4000-8000-000000000008'
+const poaLinks = primary_document_id => lockedLegalDocumentLinks(legal, {
+  ...nullableCustomerDocument, requirement_code: 'power_of_attorney', document_type: 'power_of_attorney',
+  source_document_ids: [poaVersion], primary_document_id, public_url: 'https://documents.example.invalid/poa.pdf',
+}, legalOrigin)
+assert.deepEqual(poaLinks(poaVersion), ['https://documents.example.invalid/poa.pdf'])
+assert.deepEqual(poaLinks(null), [])
+assert.deepEqual(poaLinks('00000000-0000-4000-8000-000000000009'), [])
 const sourcePath = '/legal/synthetic/terms/terms_source_1'
 const withSource = { ...legal, module_versions: legal.module_versions.map(module => ({ ...module, url: sourcePath })) }
 assert.deepEqual(linksFor(null, legalOrigin, withSource), [legalOrigin + sourcePath])

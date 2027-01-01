@@ -2112,3 +2112,52 @@ test('charging preview opens terms without checkout and disappears on remote wit
     assert.doesNotMatch(text(),/Endast testvillkor|1660,00|Gridex provpris/)
   }finally{await act(async()=>view?.unmount())}
 })
+
+test('archive opens only the selected account’s verified PDF and removes the cache file even on failure', async () => {
+  const {createHash} = await import('node:crypto');
+  const bytes = Buffer.from('%PDF-1.7 synthetic');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const verification = 'archive:one';
+  const entry = {reference:'own-poa', verification, digest, scope:'supplier_switch', status:'active',
+    contractReference:null, facilityReference:null, archiveStatus:'archived_unverified'};
+  const unmount = await mount('archive-customer');
+  try {
+    let calls = 0, shares = 0;
+    handler = async (url, options) => {
+      assert.equal(new Headers(options.headers).get('authorization'), 'Bearer remembered-token');
+      if (url.endsWith('/archive')) return Response.json({data:{archive:[entry]}});
+      assert.equal(url, 'https://tenant.test/api/mobile/customer/archive/archive%3Aone');
+      calls++;
+      return new Response(calls === 3 ? Buffer.from('different') : bytes, {headers:{
+        'content-type':'application/pdf', 'x-gridex-verification-reference':verification, 'x-gridex-document-sha256':digest,
+      }});
+    };
+    fixture.share = async (uri, options) => {
+      assert.equal(uri, 'file:///cache/fullmakt-synthetic.pdf');
+      assert.equal(options.mimeType, 'application/pdf');
+      assert.deepEqual(Buffer.from(fixture.pdf), bytes);
+      shares++;
+      if (shares === 2) throw Error('Synthetic native error');
+    };
+    await act(async () => current.select('archive'));
+    assert.equal(current.rows?.[0]?.reference, entry.reference);
+    await act(async () => current.openArchive({...entry}));
+    assert.equal(calls, 0);
+    for (let turn = 1; turn <= 3; turn++) {
+      await act(async () => current.openArchive(current.rows[0]));
+      assert.equal(calls, turn);
+      assert.equal(shares, Math.min(2, turn));
+      assert.equal(fixture.pdf, null);
+      assert.equal(Boolean(current.error), turn !== 1);
+    }
+    const previous = current.rows[0];
+    session = {access_token:'other', user:{id:'another-account'}};
+    await act(async () => current.openArchive(previous));
+    assert.equal(calls, 3);
+    assert.equal(shares, 2);
+  } finally {
+    await unmount();
+    delete fixture.share;
+    delete fixture.pdf;
+  }
+});

@@ -1,3 +1,4 @@
+import { invoiceAdjustmentLines, invoiceAdjustments } from '../../../packages/mobile-foundation/src/invoiceAdjustments'
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native';
 import type { MobileTheme } from '../../../packages/mobile-foundation/src/brand';
@@ -110,7 +111,11 @@ export function CustomerInvoiceList({ electricity, electricityIssuer = 'Gridex E
         <Pressable accessibilityRole="button" disabled={busy} onPress={() => openElectricity(row.reference)} style={button}>
           <Text style={{color:theme.accentText}}>Visa fakturadetaljer</Text>
         </Pressable>
-        <Text style={text}>{typeof row.amount === 'number' ? formatCustomerAmount(row.amount, typeof row.currency === 'string' ? row.currency : null) : 'Belopp saknas'}</Text>
+        <Text style={text}>Totalt inklusive moms: {typeof row.amount === 'number' ? formatCustomerAmount(row.amount, typeof row.currency === 'string' ? row.currency : null) : 'Belopp saknas'}</Text>
+        {invoiceAdjustmentLines(invoiceAdjustments(row, 'app'), typeof row.status === 'string' ? row.status : null,
+          typeof row.paidAt === 'string' ? row.paidAt : null, typeof row.amount === 'number' ? row.amount : null).map(line =>
+          <Text key={line.label} style={text}>{line.label}: {line.amount === null ? 'Uppgift saknas' :
+            formatCustomerAmount(line.amount, typeof row.currency === 'string' ? row.currency : null)}</Text>)}
         <Text style={muted}>Förfallodag: {formatCustomerDate(typeof row.dueDate === 'string' ? row.dueDate : null)}</Text>
         {typeof row.paidAt === 'string' && formatCustomerDate(row.paidAt) !== '—' && <Text style={muted}>Betald: {formatCustomerDate(row.paidAt)}</Text>}
         <Text style={muted}>Status: {customerInvoiceStatusLabel(typeof row.status === 'string' ? row.status : null)}</Text>

@@ -221,7 +221,11 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  const pendingPage = renderToStaticMarkup(await SignupThanksPage({ searchParams: Promise.resolve({ result: pendingToken }) }))
  assert.match(pendingPage, /<h1[^>]*>Din ansökan behandlas<\/h1>/)
  assert.match(pendingPage, /Avtalet behandlas fortfarande\./)
- assert.match(pendingPage, /Bekräftelse och leverantörsbyte vid inskickningen/)
+ assert.match(pendingPage, /Ingen avtalsbekräftelse förväntas ännu/)
+ const conflicting = await createWebsiteApplicationResult({ ...receiptInput, result: { ...receiptInput.result,
+   contractStatus:'signed', checkout:{...checkout, agreement:{...checkout.agreement,status:'signed',signed_at:now}} } })
+ const conflictingPage = renderToStaticMarkup(await SignupThanksPage({searchParams:Promise.resolve({result:conflicting})}))
+ assert.doesNotMatch(conflictingPage, /Ditt avtal är klart|Avtalet är signerat|data-gridex-contract-signed="true"/)
  assert.doesNotMatch(pendingPage, /Ditt avtal är klart|Ångerfristen löper till/)
  const invalidPage = renderToStaticMarkup(await SignupThanksPage({ searchParams: Promise.resolve({ result: 'invalid' }) }))
  assert.match(invalidPage, /Teckningen kan inte verifieras från länken/)
@@ -386,6 +390,14 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
    status: 'accepted', customerNumber: 'C-TEST', contractStatus: 'signed',
    signedAt: now, signatureSnapshotSha256: 'a'.repeat(64), workflowState: 'canonical_data_committed',
   } }
+  const documented = { ...received, checkout: acceptedInput.result.checkout, status:'accepted',
+    customer_number:'C-TEST', contract_status:'signed', signed_at:now, signature_snapshot_sha256:'a'.repeat(64),
+    workflow_state:'accepted', communication:null }
+  assert.doesNotThrow(() => assertAcceptedApplication(documented))
+  assert.doesNotThrow(() => assertAcceptedApplication({...documented, workflow_state:null}))
+  for (const change of [{application_number:'another'}, {signature_snapshot_sha256:'b'.repeat(64)}, {workflow_state:'pending'}]) {
+    assert.throws(() => assertAcceptedApplication({...documented,...change}))
+  }
   const offlineToken = await createWebsiteApplicationResult(acceptedInput)
   assert.match(offlineToken, /^wr2\./)
   assert.equal(await createWebsiteApplicationResult(acceptedInput), offlineToken)
@@ -455,6 +467,11 @@ assertWebsiteResponse('WebsiteQuoteResponse', payload, '/api/v1/website/quote')
  globalThis.__auditRegression.resource={sites:[{facility_reference:'facility_abcdefghijklmnopqrstuvwx',address:{street:'Testgatan 1',postal_code:'11122',city:'Teststad'},status:'active'}]}
  assert.equal((await service.getCanonicalCustomerResource('sites')).data[0].address,'Testgatan 1')
  globalThis.__auditRegression.resource={documents:[{document_reference:'document_abcdefghijklmnopqrstuvwx',status:'published',secure_url:'https://example.invalid/test.pdf',version:'v1'}]}
+ process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS = ''
+ assert.equal((await service.getCanonicalCustomerResource('documents')).data[0].download_url,null)
+ process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS = 'https://other.invalid'
+ assert.equal((await service.getCanonicalCustomerResource('documents')).data[0].download_url,null)
+ process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS = 'https://example.invalid'
  assert.equal((await service.getCanonicalCustomerResource('documents')).data[0].download_url,'/api/web/customer/documents/document_abcdefghijklmnopqrstuvwx/open?version=v1')
  globalThis.__auditRegression.resource={invoices:[{invoice_reference:'invoice_abcdefghijklmnopqrstuvwx',status:'draft'}]}
  assert.equal((await service.getCanonicalCustomerResource('invoices')).data[0].total_amount,null)

@@ -1,3 +1,4 @@
+import { invoiceAdjustments } from '../../../packages/mobile-foundation/src/invoiceAdjustments'
 import type { InvoiceDetail, SupportDetail } from '../../../packages/mobile-foundation/src/customerDetails';
 import { electricityInvoicePeriod, type CustomerRow } from './customerData';
 type Row = Record<string, unknown>;
@@ -10,7 +11,7 @@ const item = (body: unknown, key: string): Row => { const rows = array(object(ob
 
 export function parseInvoiceDetail(body: unknown, expected: string): InvoiceDetail {
   const r = item(body, 'invoiceDetail'); if (string(r, 'reference') !== expected) throw new Error('Wrong invoice');
-  return { reference: expected, number: text(r, 'number'), status: text(r, 'status'), currency: text(r, 'currency'), amount: number(r, 'amount'),
+  return { ...invoiceAdjustments(r, 'app'), reference: expected, number: text(r, 'number'), status: text(r, 'status'), currency: text(r, 'currency'), amount: number(r, 'amount'),
     amountExVat: r.amountExVat === undefined ? null : number(r, 'amountExVat'), vatAmount: r.vatAmount === undefined ? null : number(r, 'vatAmount'),
     dueDate: text(r, 'dueDate'), paidAt: r.paidAt === undefined ? null : text(r, 'paidAt'), issuedAt: text(r, 'issuedAt'), periodStart: text(r, 'periodStart'), periodEnd: text(r, 'periodEnd'),
     lines: array(r, 'lines').map(value => { const line = object(value); return { reference: string(line, 'reference'), description: text(line, 'description'), quantity: number(line, 'quantity'), unitPrice: number(line, 'unitPrice'), amountExVat: number(line, 'amountExVat'), vatAmount: number(line, 'vatAmount'), amountIncVat: number(line, 'amountIncVat') }; }),
@@ -26,6 +27,7 @@ export function invoiceDetailListRow(invoice: InvoiceDetail, previous: CustomerR
     currency: invoice.currency,
     dueDate: invoice.dueDate,
     amount: invoice.amount,
+    ...invoiceAdjustments(invoice, 'app'),
     paidAt: invoice.paidAt ?? (invoice.status === previous.status ? previous.paidAt : null) ?? null,
     ...electricityInvoicePeriod(invoice.periodStart ?? previous.periodStart, invoice.periodEnd ?? previous.periodEnd),
   };
@@ -62,7 +64,7 @@ export function parseDocumentLink(body: unknown, expected: string, key: 'invoice
   const url = new URL(string(r, 'url')); if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error('Unsafe document link');
   return url.href;
 }
-export type CustomerView = 'contracts' | 'sites' | 'invoices' | 'support' | 'invoiceDetail' | 'supportDetail' | 'profile' | 'notifications' | 'documents' | 'powers' | 'acceptances';
+export type CustomerView = 'contracts' | 'sites' | 'invoices' | 'support' | 'invoiceDetail' | 'supportDetail' | 'profile' | 'notifications' | 'documents' | 'powers' | 'archive' | 'acceptances';
 /** References are opaque; they cannot introduce a path segment, query or origin. */
 export function customerViewPath(view: CustomerView, reference?: string) {
   if (view !== 'invoiceDetail' && view !== 'supportDetail') return view;

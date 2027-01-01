@@ -20,9 +20,11 @@ function timestamp(value: string | null): string | null {
 export default function SwitchStatusCard({
   resultToken,
   initialStatus,
+  refreshDelay,
 }: {
   resultToken: string
   initialStatus?: string | null
+  refreshDelay?: number
 }) {
   const [status, setStatus] = useState<SwitchStatus | null>(initialStatus ? {
     status: initialStatus,
@@ -38,7 +40,8 @@ export default function SwitchStatusCard({
       setStatus(data)
       return data.terminal === true
     },
-  ), [resultToken])
+    undefined, refreshDelay,
+  ), [resultToken, refreshDelay])
 
   if (!status) return null
   const updatedAt = timestamp(status.updated_at)

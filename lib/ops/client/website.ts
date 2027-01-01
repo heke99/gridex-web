@@ -618,7 +618,7 @@ export async function fetchOpsWebsiteApplicationStatus(
   }
   const value = row as Omit<OpsCustomerApplicationStatusDto, 'webhook'>
   assertWebsiteResponse('WebsiteCheckoutResult', value.checkout, endpoint)
-  if (value.application_number !== normalized) {
+  if (value.application_number !== normalized || value.checkout.application.application_number !== normalized) {
     throw new OpsError('OPS returnerade status för en annan ansökan.', 502, {
       code: 'ops_application_status_identity_mismatch',
       endpoint,

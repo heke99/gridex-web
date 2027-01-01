@@ -27,6 +27,11 @@ export function lockedLegalDocumentLinks(
 ): string[] {
   const bundleId = legal.legal_bundle_version_id
   if (!bundleId || bundleId !== requirement.legal_bundle_version_id) return []
+  if (requirement.requirement_code === 'power_of_attorney') {
+    const version = requirement.primary_document_id
+    if (!version || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(version) ||
+      !requirement.source_document_ids.includes(version)) return []
+  }
   const combined = documentUrl(requirement.public_url, origin, requirement.document_type, bundleId)
   if (combined) return [combined]
 

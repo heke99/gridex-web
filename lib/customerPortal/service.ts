@@ -1,3 +1,4 @@
+import { invoiceAdjustments } from '../../packages/mobile-foundation/src/invoiceAdjustments'
 import { getGridexApiBaseUrl } from '@/lib/ops/config'
 import { customerListPage } from '@/lib/customerPortal/invoicePagination'
 import { configuredDocumentOrigins, documentAllowsLookup, invoiceDetail, invoiceDocument } from '@/lib/mobile/customerDetails'
@@ -340,6 +341,7 @@ function mapOpsInvoice(row: Record<string, unknown>): CustomerInvoice {
     due_at: pickDate(row, ['due_date']),
     paid_at: pickDate(row, ['paid_at']),
     status: pick(row, ['status']) ?? 'unknown',
+    ...invoiceAdjustments(row, 'ops'),
     total_amount: asNumber(row.amount_inc_vat),
     vat_amount: asNumber(row.vat_amount),
     ocr_number: null,

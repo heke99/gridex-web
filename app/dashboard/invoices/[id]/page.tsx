@@ -1,3 +1,4 @@
+import { invoiceAdjustmentLines } from '@/packages/mobile-foundation/src/invoiceAdjustments'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getPortalInvoiceDetail } from '@/lib/customerPortal/service'
@@ -25,6 +26,9 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       <dl className="grid gap-3 sm:grid-cols-3">
         <div><dt>Status</dt><dd>{customerInvoiceStatusLabel(invoice.status)}</dd></div>
         <div><dt>Belopp inklusive moms</dt><dd>{formatCustomerCurrency(invoice.amount, invoice.currency)}</dd></div>
+        {invoiceAdjustmentLines(invoice, invoice.status, invoice.paidAt, invoice.amount).map(line =>
+          <div key={line.label}><dt>{line.label}</dt><dd>{line.amount === null ? 'Uppgift saknas' : formatCustomerCurrency(line.amount, invoice.currency)}</dd></div>
+        )}
         {invoice.amountExVat != null && <div><dt>Belopp exklusive moms</dt><dd>{formatCustomerCurrency(invoice.amountExVat, invoice.currency)}</dd></div>}
         {invoice.vatAmount != null && <div><dt>Moms</dt><dd>{formatCustomerCurrency(invoice.vatAmount, invoice.currency)}</dd></div>}
         <div><dt>Förfallodatum</dt><dd>{formatCustomerDate(invoice.dueDate)}</dd></div>
@@ -45,7 +49,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               Öppna {document.title ?? 'fakturadokument'}
             </a>
           </li>)}
-        </ul> : <p>Inga dokument är tillgängliga.</p>}
+        </ul> : <p>{invoice.documents.length ? 'Fakturadokumentet går inte att öppna här. Kontakta kundservice om du behöver en kopia.' : 'Inga dokument är tillgängliga.'}</p>}
       </section>
     </article>
   )

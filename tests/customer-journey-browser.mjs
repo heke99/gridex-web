@@ -88,6 +88,9 @@ try {
       else assert.equal(await card.getByText('Betalningsdatum', { exact: true }).count(), 0)
     }
     checks++
+    const issuedInvoice = page.getByRole('article').filter({ hasText: 'TEST-issued' })
+    assert.match(await issuedInvoice.innerText(), /Efter produktionsersättning\s+25/)
+    assert.match(await issuedInvoice.innerText(), /Att betala\s+0/)
     const invoicePath = '/api/web/customer/invoices/invoice_synthetic_paid'
     const invoiceJson = await page.request.get(origin + invoicePath)
     assert.equal(invoiceJson.status(), 200)
@@ -165,6 +168,16 @@ try {
     assert.equal(await priceButton.isDisabled(), true)
     checks++
     await mode('fixed')
+    // The isolated app has no OPS port for the pre-submit payment terms.
+    await page.route('**/api/checkout/legal-bundle?*', route => {
+      const offer = new URL(route.request().url()).searchParams.get('offer_reference')
+      if (!offer) return route.fulfill({ status: 400 })
+      return route.fulfill({ json: { data: { complete: true, offer_reference: offer,
+        orderReview: { buttonValue: 'a'.repeat(64), payment_obligation: {
+          version: 'payment_obligation_v1', text: 'Syntetisk betalningsskyldighet', button: 'Teckna elavtal',
+        } },
+      } } })
+    })
     for (const customerType of ['private', 'business']) {
       await page.goto(origin + '/checkout-fixture', { waitUntil: 'networkidle', timeout: 60000 })
       if (customerType === 'business') await page.getByRole('button', { name: 'Prova företagskund' }).click()
@@ -174,7 +187,12 @@ try {
       for (const [id, value] of Object.entries({ first_name: 'Syntetisk', last_name: 'Kund', personal_number: '19900101-0017', phone: '0701234567' })) await page.locator('#' + id).fill(value)
       if (customerType === 'business') {
         for (const [id, value] of Object.entries({ company_name: 'Syntetiskt Test AB', organization_number: '556016-0680', company_signer_role: 'Testansvarig' })) await page.locator('#' + id).fill(value)
-        await page.getByRole('checkbox', { name: 'Jag bekräftar att personen ovan har rätt att företräda företaget och ingå elavtalet.' }).check()
+        const authority = page.getByRole('checkbox', { name: 'Jag har rätt att skriva under för företaget', exact: true })
+        assert.equal(await authority.isChecked(), false)
+        await authority.check()
+        await page.locator('#company_signer_role').fill('VD')
+        assert.equal(await authority.isChecked(), false)
+        await authority.check()
       }
       await page.getByText('Jag har anläggnings- eller leverantörsuppgifter', { exact: true }).click()
       await page.locator('#facility_id').fill('735999123456789012')
@@ -227,6 +245,9 @@ try {
       assert.equal(attempts.length, 2, 'one action per click')
       assert.deepEqual(attempts[0], attempts[1], 'unchanged retry must preserve the full evidence and operation ID')
       assert.equal(attempts[0].customer_type, customerType)
+      assert.equal(attempts[0].payment_obligation, customerType === 'private' ? 'a'.repeat(64) : undefined)
+      assert.equal(attempts[0].company_signer_authorized_v1, customerType === 'business' ? 'on' : '')
+      if (customerType === 'business') assert.equal(attempts[0].company_signer_role, 'VD')
       assert.equal(attempts[0].facility_id, '735999123456789012')
       assert.equal(attempts[0].current_supplier_name, 'Syntetisk elleverantör')
       assert.equal(customerType === 'private' ? attempts[0].invoice_email : attempts[0].billing_street, customerType === 'private' ? reviewedBilling : 'Testgatan 1')

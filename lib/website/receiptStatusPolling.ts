@@ -9,12 +9,13 @@ export function pollReceiptStatus<Status>(
   url: string,
   receiveStatus: (status: Status) => boolean | null,
   receiveFailure?: () => void,
+  initialDelay = 0,
 ): () => void {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   let inFlight = false
   let failures = 0
-  let nextPoll = performance.now()
+  let nextPoll = performance.now() + initialDelay
 
   function resume() {
     clearTimeout(timer)

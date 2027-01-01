@@ -12,6 +12,7 @@ import type { ChargingFleetCostsRead, ChargingFleetUnassignedCostsRead, Charging
 import { DAILY_CONSUMPTION_MEDIA_TYPE } from '../../../packages/customer-backend/consumption.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import { archivePdfPath, shareArchivePdf, verifiedArchiveBytes } from './archivePdf';
 import { customerEndpoint } from './customerEndpoint';
 import { createAccountClient, customerApi, cancelAccountAuth, savedLogout } from './accountClient';
 import { isAuthApiError, isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
@@ -29,7 +30,7 @@ import { isPushMessageReference, type PushRegistration } from '../../../packages
 export type ConsumptionPreference = { facility: string; days: number };
 export type { SupportDraft } from './supportDraftStorage';
 const defaultConsumptionPreference = { facility: '', days: 7 };
-const paginatedViews = new Set<CustomerView>(['sites', 'documents', 'notifications', 'invoices', 'support', 'contracts', 'powers', 'acceptances']);
+const paginatedViews = new Set<CustomerView>(['sites', 'documents', 'notifications', 'invoices', 'support', 'contracts', 'powers', 'archive', 'acceptances']);
 const linkedViews: Record<ElectricityAppTarget['section'], CustomerView> = { faktura: 'invoiceDetail', avtal: 'contracts', support: 'supportDetail', inkorg: 'notifications' };
 type InvoiceList = { account: string; rows: CustomerRow[]; nextCursor: string | null; cursors: Set<string>; notice: string };
 type NotificationList = { account: string; rows: CustomerRow[]; nextCursor: string | null };
@@ -634,9 +635,10 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     }
     return select(selected.current.view, selected.current.reference, failedCursor.current, false, true);
   };
-  const openDocument = async (invoiceRef: string | null, documentRef: string, open: (url: string) => Promise<unknown>, version?: string) => {
+  const openDocument = async (invoiceRef: string | null, documentRef: string, open: ((url: string) => Promise<unknown>) | null,
+    version?: string, archiveDigest?: string) => {
     if (!client || inFlight.current || AppState.currentState !== 'active') return;
-    if (![...(invoiceRef ? [invoiceRef] : []), documentRef].every(ref => /^[A-Za-z0-9_-]{1,240}$/.test(ref))) { setError('Ogiltig dokumentreferens.'); return; }
+    if (archiveDigest === undefined && ![...(invoiceRef ? [invoiceRef] : []), documentRef].every(ref => /^[A-Za-z0-9_-]{1,240}$/.test(ref))) { setError('Ogiltig dokumentreferens.'); return; }
     inFlight.current = true; const attempt = ++generation.current;
     const controller = new AbortController(); pending.current = controller;
     const timeout = setTimeout(() => controller.abort(), 20000); setBusy(true); setError('');
@@ -648,6 +650,22 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       if (verifiedAccount.current && saved.data.session.user?.id !== verifiedAccount.current) {
         clear(); needsRestore.current = true; setRestoreTick(value => value + 1); return;
       }
+      if (archiveDigest !== undefined) {
+        const current = () => attempt === generation.current && !controller.signal.aborted && AppState.currentState === 'active' &&
+          Boolean(verifiedAccount.current) && saved.data.session?.user.id === verifiedAccount.current;
+        if (!current()) return;
+        const base = customerEndpoint(customerApi, 'archive', undefined, process.env.EXPO_PUBLIC_CUSTOMER_API_PATH);
+        const result = await abortable(fetchMobileCustomer(archivePdfPath(base, documentRef), {
+          headers: { Authorization: `Bearer ${saved.data.session.access_token}`, Accept: 'application/pdf' },
+          redirect: 'error', signal: controller.signal,
+        }), controller.signal);
+        if (!current()) return;
+        if (result.status === 401) { clear(); await signOut(); throw new Error('expired'); }
+        const bytes = await abortable(verifiedArchiveBytes(result, documentRef, archiveDigest), controller.signal);
+        if (current()) await shareArchivePdf(bytes, current);
+        return;
+      }
+      if (!open) throw new Error('Missing document opener');
       const url = new URL(customerEndpoint(customerApi, invoiceRef ? `invoices/${encodeURIComponent(invoiceRef)}/documents/${encodeURIComponent(documentRef)}` : `documents/${encodeURIComponent(documentRef)}/open`, undefined, process.env.EXPO_PUBLIC_CUSTOMER_API_PATH));
       if (version !== undefined) url.searchParams.set('version', version);
       const response = await abortable(fetchMobileCustomer(url.href, {
@@ -664,6 +682,11 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       inFlight.current = false; setBusy(false);
       if (needsRestore.current && AppState.currentState === 'active') setRestoreTick(v => v + 1);
     }
+  };
+  const openArchive = (row: CustomerRow) => {
+    if (resource !== 'archive' || !rows?.includes(row) || row.archiveStatus !== 'archived_unverified' ||
+        typeof row.verification !== 'string' || typeof row.digest !== 'string') return;
+    return openDocument(null, row.verification, null, undefined, row.digest);
   };
   const submitWrite = async (suffix: string, input: Record<string,string>, applyReceipt?: (data: Record<string, unknown>, account: string) => void,
     finalizeReceipt?: (account: string) => Promise<void>) => {
@@ -1009,5 +1032,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, restore: authenticated || signedOut || logoutFailed ? null : restore, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, restore: authenticated || signedOut || logoutFailed ? null : restore, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, openArchive, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

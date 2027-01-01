@@ -1,6 +1,6 @@
-import { ResolvedCheckoutAttempt } from '@/components/signup/CheckoutAttemptRecovery'
 import Link from 'next/link'
-import { readWebsiteApplicationResultState, type WebsiteCommunicationItem } from '@/lib/website/applicationResultStore'
+import { signedCheckout } from '@/lib/website/checkoutReceipt'
+import { readWebsiteApplicationResultState, receiptRefreshDelay } from '@/lib/website/applicationResultStore'
 import SwitchStatusCard from '@/components/signup/SwitchStatusCard'
 import ApplicationStatusCard from '@/components/signup/ApplicationStatusCard'
 import SignedPriceEvidence from '@/components/customer/SignedPriceEvidence'
@@ -49,10 +49,6 @@ function newCustomerState(status: PortalStatus | undefined, detail?: string | nu
   return null
 }
 
-function includesCommunicationEvent(events: WebsiteCommunicationItem[] | undefined, event: string) {
-  return (events ?? []).some((value) => value.event_type === event || value.code === event)
-}
-
 export default async function SignupThanksPage({
   searchParams,
 }: {
@@ -67,29 +63,16 @@ export default async function SignupThanksPage({
   }
 
   const stored = resultState.result
-  const priceEvidence = stored.contractStatus === 'signed' && isWebsitePriceEvidence(stored.priceEvidence) ? stored.priceEvidence : null
+  const signed = signedCheckout(stored.checkout)
+  const refreshDelay = stored.checkout ? receiptRefreshDelay(resultState.expiresAt) : 0
+  const priceEvidence = signed && isWebsitePriceEvidence(stored.priceEvidence) ? stored.priceEvidence : null
   const portal = portalMessage(stored.portalStatus, stored.portalMessage)
   const isNewCustomer = newCustomerState(stored.portalStatus, stored.portalMessage)
-  const confirmationFailed = includesCommunicationEvent(stored.communicationFailed, 'contract.confirmation_sent')
-  const confirmationSent = includesCommunicationEvent(stored.communicationSent, 'contract.confirmation_sent')
-  const confirmationQueued = includesCommunicationEvent(stored.communicationQueued, 'contract.confirmation_sent')
   const portalClaimHref = resultToken
     ? `/auth/portal-claim?result=${encodeURIComponent(resultToken)}`
     : '/login'
   const portalActionHref = portal.needsClaim ? portalClaimHref : '/mina-sidor'
   const portalActionLabel = portal.needsClaim ? 'Logga in och koppla den här teckningen' : 'Öppna Mina sidor'
-
-  const confirmationCopy = stored.checkout?.confirmation_email.status === 'delivered'
-    ? 'Avtalsbekräftelsen har levererats till mottagarens mejlserver.'
-    : confirmationFailed
-    ? 'Vi följer upp avtalsbekräftelsen och kontaktar dig vid behov.'
-    : confirmationSent
-      ? 'Avtalsbekräftelsen har skickats till din e-post.'
-      : confirmationQueued
-        ? 'Avtalsbekräftelsen skickas till din e-post.'
-        : stored.canSendAgreementConfirmation === false
-          ? 'Avtalsbekräftelsen skickas så snart den är klar.'
-          : 'Du får avtalsbekräftelsen via e-post.'
 
   const switchCopy = stored.canDispatchSupplierSwitch === true || stored.canCreateSupplierSwitchRequest === true || stored.canStartSwitch === true
     ? 'Vi förbereder nu leverantörsbytet och håller dig uppdaterad om nästa steg.'
@@ -97,13 +80,10 @@ export default async function SignupThanksPage({
 
   return (
     <div className="mx-auto max-w-4xl px-6 py-16">
-      {stored.checkout?.thank_you_ready !== false && resultState.submissionAttemptId ? (
-        <ResolvedCheckoutAttempt attemptId={resultState.submissionAttemptId} />
-      ) : null}
       <span
         hidden
         data-gridex-verified-application-received="true"
-        data-gridex-contract-signed={stored.contractStatus === 'signed' ? 'true' : 'false'}
+        data-gridex-contract-signed={signed ? 'true' : 'false'}
         data-gridex-application-number={stored.applicationNumber ?? undefined}
         data-gridex-new-customer={isNewCustomer === null ? undefined : isNewCustomer ? 'true' : 'false'}
       />
@@ -113,30 +93,22 @@ export default async function SignupThanksPage({
           applicationNumber={stored.applicationNumber}
           resultToken={resultToken}
           receipt={{
+            submissionAttemptId: resultState.submissionAttemptId,
             status: stored.status,
-            pageState: stored.checkout?.page_state,
+            checkout: stored.checkout,
+            refreshDelay,
             customerNumber: stored.customerNumber,
-            contractNumber: stored.contractNumber,
-            contractStatus: stored.contractStatus,
-            signedAt: stored.signedAt,
-            withdrawalDeadlineAt: stored.withdrawalDeadlineAt,
             nextStep: stored.nextStep,
             powerOfAttorneySigned: stored.powerOfAttorneySigned,
           }}
-          confirmation={
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
-              <div className="text-sm font-semibold text-white">Bekräftelse och leverantörsbyte vid inskickningen</div>
-              <div className={`mt-2 text-sm ${confirmationFailed ? 'text-amber-100' : 'text-gray-300'}`}>{confirmationCopy}</div>
-              <div className="mt-2 text-xs text-gray-500">{switchCopy}</div>
-            </div>
-          }
+          confirmation={<div className="mt-2 text-xs text-gray-400">{switchCopy}</div>}
         />
         <div className={['mt-6 rounded-2xl border p-5', portal.tone === 'success' ? 'border-emerald-500/30 bg-emerald-500/10' : portal.tone === 'warning' ? 'border-amber-500/30 bg-amber-500/10' : 'border-cyan-500/20 bg-cyan-500/10'].join(' ')}>
           <div className="text-sm font-semibold text-white">{portal.title}</div>
           <p className="mt-2 text-sm leading-6 text-gray-200">{portal.body}</p>
         </div>
         {stored.applicationNumber && resultToken ? (
-          <SwitchStatusCard resultToken={resultToken} initialStatus={stored.supplierSwitchStatus} />
+          <SwitchStatusCard resultToken={resultToken} refreshDelay={refreshDelay} initialStatus={stored.supplierSwitchStatus} />
         ) : null}
         <div className="mt-6 rounded-2xl border border-white/10 bg-white/5 p-5">
           <div className="text-sm font-semibold text-white">E-post och Mina sidor – i den här ordningen</div>

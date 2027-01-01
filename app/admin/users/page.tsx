@@ -66,11 +66,11 @@ async function staffDirectory() {
 
 const panel = 'min-w-0 rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-6'
 
-export default async function AdminUsersPage({searchParams}: {
+export default async function AdminUsersPage(props: {
   searchParams?:Promise<{q?:string}>
-} = {}) {
+}) {
   const viewer = await requireAdminPageAccess({ allOf: ['admin.access', 'rbac.write'] })
-  const params = await searchParams
+  const params = await props?.searchParams
   const query = typeof params?.q === 'string' ? params.q.trim().slice(0,120) : ''
   const people = await staffDirectory().catch(()=>null)
   const filtered = people?.filter(person =>

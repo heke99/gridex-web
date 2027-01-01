@@ -1,7 +1,7 @@
 # Fullmaktsarkiv i Mina sidor
 
-Webben använder det oberoende kontraktet [poa-archive-v1.json](openapi/poa-archive-v1.json),
-version `2026-12-10.1`. [Godkänd SHA-256](openapi/supplements.json) kontrolleras
+Webben och appen använder det oberoende kontraktet [poa-archive-v1.json](openapi/poa-archive-v1.json),
+version `2027-01-01.2`. [Godkänd SHA-256](openapi/supplements.json) kontrolleras
 mot [publicerad specifikation](https://app.gridex.se/api/v1/openapi/poa-archive-v1.json)
 av `npm run api:preflight` och `npm run api:sync`. Arkivet har en egen
 versionskontroll utanför det gemensamma manifestet för de tre huvudspecifikationerna.
@@ -11,12 +11,19 @@ inloggningsskyddad nedladdningslänk och sidindelning om 20 poster. Metadata mä
 inte som byteverifierad innan filen hämtats. Om arkivet är otillgängligt visas ett
 uttryckligt meddelande medan den vanliga dokumentlistan behålls.
 
-De två lokala läsvägarna är:
+Arkivet visar avtal, anläggning och de befogenheter som ingick vid signering
+när de finns i svaret. Webbens lokala läsvägar är
 
 - `GET /api/web/customer/powers-of-attorney/evidence?limit=20&cursor=...`
 - `GET /api/web/customer/powers-of-attorney/evidence/{verificationReference}?format=json|pdf`
 
-Identiteten tas alltid från verifierad serversession. Kunden kan inte välja
+Appen läser listan med `GET /api/mobile/customer/archive?cursor=...` och hämtar PDF
+med `GET /api/mobile/customer/archive/{verificationReference}`. Appens server tar
+identiteten från den verifierade mobilinloggningen. Appen kontrollerar även filens
+innehåll mot listans SHA-256 före delning. Den tillfälliga filen tas bort när
+delningen avslutas. Externa dokumentservrar används inte för denna fil.
+
+På webben tas identiteten alltid från verifierad serversession. Kunden kan inte välja
 användare, företag eller kund via query eller formulär. OPS kontrollerar både
 `customer_power_of_attorney.read` och `customer_documents.read`, aktiv
 portalkoppling och ett faktiskt verifierat signerat kundintyg. Den befintliga

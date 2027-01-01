@@ -339,6 +339,22 @@ const baseApplicationInput = {
     accepted_at: '2026-07-30T12:00:00.000Z',
   }],
 }
+const mandate = {
+  accepted: true, scope: ['supplier_switch'], signerName: 'Test Person', signerIdentityNumber: '199001011234',
+  method: 'website_acceptance', textVersionId: 'f8249704-7ce8-4885-93cb-fbb9922ed786',
+}
+const business = { ...baseApplicationInput.customer, customer_type: 'business', company_name: 'Test AB', organization_number: '5560160680' }
+const sendMandate = (customer, fields) => buildOpsCustomerApplicationPayload({
+  ...baseApplicationInput, customer, powerOfAttorney: { ...mandate, ...fields },
+}).powerOfAttorney
+const authority = { signerRole: 'VD', signerAuthorityConfirmed: true }
+assert.deepEqual(sendMandate(business, authority), { ...mandate, ...authority })
+assert.deepEqual(sendMandate(baseApplicationInput.customer, {}), mandate)
+assert.throws(() => sendMandate(baseApplicationInput.customer, authority))
+for (const invalid of [{signerAuthorityConfirmed:true}, {signerRole:'VD'}, {...authority,signerRole:'X'},
+  {...authority,signerRole:'x'.repeat(101)}, {...authority,signerAuthorityConfirmed:false}, {scope:['facility_information_lookup']}]) {
+  assert.throws(() => sendMandate(business, invalid))
+}
 const anonymousApplicationPayload = buildOpsCustomerApplicationPayload({
   ...baseApplicationInput,
   customer_portal_user_id: '',

@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
+import { signedCheckout } from '@/lib/website/checkoutReceipt'
+import { validSignerRole } from '@/lib/website/signerRole'
 import { createHash, randomUUID } from "node:crypto";
 import {
   calculationPricingComponentAmount,
@@ -264,8 +266,15 @@ export function buildOpsCustomerApplicationPayload(input: OpsCustomerApplication
         field: 'powerOfAttorney.signerIdentityNumber',
       })
     }
+    const { signerRole, signerAuthorityConfirmed } = input.powerOfAttorney
+    if ((signerRole !== undefined || signerAuthorityConfirmed !== undefined) &&
+        (input.customer.customer_type !== 'business' || !validSignerRole(signerRole) || signerAuthorityConfirmed !== true)) {
+      throw new OpsError('Firmatecknarens roll och bekräftelse måste höra ihop.', 400, {
+        code: 'power_of_attorney_signer_authority_invalid', field: 'powerOfAttorney.signerRole',
+      })
+    }
     const uniqueScopes = new Set(input.powerOfAttorney.scope)
-    if (uniqueScopes.size < 1 || uniqueScopes.size !== input.powerOfAttorney.scope.length) {
+    if (!uniqueScopes.has("supplier_switch") || uniqueScopes.size !== input.powerOfAttorney.scope.length) {
       throw new OpsError('Fullmaktens behörighetsomfång är ogiltigt.', 400, {
         code: 'power_of_attorney_scope_invalid',
         field: 'powerOfAttorney.scope',
@@ -415,6 +424,10 @@ export function buildOpsCustomerApplicationPayload(input: OpsCustomerApplication
             accepted: true as const,
             scope: input.powerOfAttorney.scope,
             signerName: signerName!,
+            ...(input.powerOfAttorney.signerAuthorityConfirmed === true ? {
+              signerRole: input.powerOfAttorney.signerRole!.trim(),
+              signerAuthorityConfirmed: true,
+            } : {}),
             signerIdentityNumber: input.powerOfAttorney.signerIdentityNumber.trim(),
             method: input.powerOfAttorney.method,
             ...(input.powerOfAttorney.acceptedAt
@@ -617,6 +630,11 @@ export function mapOpsCustomerApplicationResult(
   const root = recordValue(payload) ?? {}
   const row = recordValue(root.data) ?? root
   assertWebsiteResponse('WebsiteCheckoutResult', row.checkout, '/api/v1/website/customer-applications')
+  const checkout = row.checkout as OpsCustomerApplicationResult['checkout']
+  const number = pickString(row, ['application_number'])
+  if (!number || checkout.application.application_number !== number) {
+    throw new OpsError('Ansökans kvitto kunde inte verifieras.', 502, { code: 'ops_checkout_identity_mismatch' })
+  }
   const stringArray = (key: string): string[] => {
     const value = row[key]
     if (!Array.isArray(value)) {
@@ -640,7 +658,7 @@ export function mapOpsCustomerApplicationResult(
     })
   }
 
-  const status = pickString(row, ['status'])
+  const status = pickString(row, ['status']) ?? checkout.application.status
   if (!status) {
     throw new OpsError('OPS kundansökan saknar obligatorisk status.', 502, {
       code: 'ops_application_status_missing',
@@ -650,11 +668,11 @@ export function mapOpsCustomerApplicationResult(
   }
 
   return {
-    checkout: row.checkout as OpsCustomerApplicationResult['checkout'],
+    checkout,
     status,
     customer_id: pickString(row, ['customer_id']),
     customer_number: pickString(row, ['customer_number']),
-    application_number: pickString(row, ['application_number']),
+    application_number: number,
     customer_reference: pickString(row, ['customer_reference']),
     application_reference: pickString(row, ['application_reference']),
     facility_reference: pickString(row, ['facility_reference']),
@@ -666,8 +684,8 @@ export function mapOpsCustomerApplicationResult(
     site_id: pickString(row, ['site_id']),
     metering_point_id: pickString(row, ['metering_point_id']),
     contract_id: pickString(row, ['contract_id']),
-    contract_number: pickString(row, ['contract_number']),
-    contract_status: pickString(row, ['contract_status']),
+    contract_number: pickString(row, ['contract_number']) ?? checkout.agreement.contract_number,
+    contract_status: pickString(row, ['contract_status']) ?? checkout.agreement.status,
     offer_reference: pickString(row, ['offer_reference']),
     quote_reference: pickString(row, ['quote_reference']),
     quote_valid_until: pickString(row, ['quote_valid_until']),
@@ -688,9 +706,9 @@ export function mapOpsCustomerApplicationResult(
     can_request_grid_owner_information: pickBoolean(row, ['can_request_grid_owner_information']),
     can_send_agreement_confirmation: pickBoolean(row, ['can_send_agreement_confirmation']),
     can_activate_customer: pickBoolean(row, ['can_activate_customer']),
-    signed_at: pickString(row, ['signed_at']),
-    withdrawal_deadline_at: pickString(row, ['withdrawal_deadline_at']),
-    signature_snapshot_sha256: pickString(row, ['signature_snapshot_sha256']),
+    signed_at: pickString(row, ['signed_at']) ?? checkout.agreement.signed_at,
+    withdrawal_deadline_at: pickString(row, ['withdrawal_deadline_at']) ?? checkout.agreement.withdrawal_deadline_at,
+    signature_snapshot_sha256: pickString(row, ['signature_snapshot_sha256']) ?? checkout.agreement.signature_snapshot_sha256,
     workflow_id: pickString(row, ['workflow_id']),
     continuation_job_id: pickString(row, ['continuation_job_id']),
     workflow_state: pickString(row, ['workflow_state']),
@@ -727,7 +745,7 @@ export function assertAcceptedApplication(
   }
 
   if (result.status !== 'accepted') fail('ops_application_not_accepted', 'status', result.status)
-  if (!result.checkout.thank_you_ready || !['success', 'success_action_required'].includes(result.checkout.page_state)) {
+  if (!signedCheckout(result.checkout)) {
     fail('ops_checkout_not_ready', 'checkout', result.checkout)
   }
   if (!result.application_number?.trim()) fail('ops_application_number_missing', 'application_number')
@@ -739,14 +757,19 @@ export function assertAcceptedApplication(
   if (!/^[a-f0-9]{64}$/i.test(result.signature_snapshot_sha256 ?? '')) {
     fail('ops_signature_evidence_invalid', 'signature_snapshot_sha256', result.signature_snapshot_sha256)
   }
-  if (result.workflow_state !== 'canonical_data_committed') {
+  const { application, agreement } = result.checkout
+  if (application.application_number !== result.application_number || application.status !== 'accepted' ||
+      agreement.status !== result.contract_status || Date.parse(agreement.signed_at ?? '') !== Date.parse(result.signed_at!) ||
+      agreement.signature_snapshot_sha256 !== result.signature_snapshot_sha256 ||
+      (agreement.contract_number && result.contract_number && agreement.contract_number !== result.contract_number)) {
+    fail('ops_checkout_evidence_mismatch', 'checkout.agreement')
+  }
+  // The documented POST example uses "accepted". A workflow field is optional
+  // and cannot substitute for the signed receipt and matching evidence above.
+  if (result.workflow_state != null && !['accepted', 'canonical_data_committed'].includes(result.workflow_state)) {
     fail('ops_workflow_not_committed', 'workflow_state', result.workflow_state)
   }
-  // The current immutable Website OpenAPI does not expose a continuation_job_id.
-  // Its documented accepted status is therefore the public proof that the
-  // idempotent signature/workflow/continuation stages completed. Do not invent
-  // a non-contractual required field here.
-  if (!result.communication || result.communication.source_of_truth !== 'communication_logs') {
-    fail('ops_communication_contract_invalid', 'communication', result.communication)
+  if (result.communication && result.communication.source_of_truth !== 'communication_logs') {
+    fail('ops_communication_contract_invalid', 'communication')
   }
 }

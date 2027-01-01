@@ -1,5 +1,6 @@
 "use client";
 
+import { validSignerRole } from '@/lib/website/signerRole'
 import { DYNAMIC_PRICE_RISK_INFORMATION, DYNAMIC_PRICE_RISK_VERSION } from '@/lib/website/dynamicPriceConsent';
 import Link from "next/link";
 import { useActionState, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -177,6 +178,16 @@ function Field({
   );
 }
 
+// React may reset the form while delegated events are suspended during a
+// commit. Keep the DOM in sync with controlled consent values on a failed
+// retry. An offer, quote or legal change still invalidates consent in state.
+function preserveReviewedFields(form: HTMLFormElement | null) {
+  if (!form) return;
+  const preventReset = (event: Event) => event.preventDefault();
+  form.addEventListener("reset", preventReset);
+  return () => form.removeEventListener("reset", preventReset);
+}
+
 function ConsentCheckbox({
   id,
   name,
@@ -230,7 +241,7 @@ export default function CustomerApplicationForm({
   const [step, setStep] = useState<0 | 1>(0);
   const [submissionAttemptId, setSubmissionAttemptId] = useState(() => crypto.randomUUID());
   const [optionalPayment, setOptionalPayment] = useState<{ scope: string; buttonValue: string } | null>(null);
-  const [companySignerAuthorized, setCompanySignerAuthorized] = useState(false);
+  const [authorityScope, setAuthorityScope] = useState<string | null>(null);
   const [differentEmailConfirmed, setDifferentEmailConfirmed] = useState(false);
   const [separateInvoiceEmail, setSeparateInvoiceEmail] = useState(false);
   const [separateBillingAddress, setSeparateBillingAddress] = useState(false);
@@ -378,6 +389,7 @@ export default function CustomerApplicationForm({
 
   const dynamicPriceRequired = selectedContract?.dynamicPriceRequired === true;
   const consentScope = `${dynamicPriceRequired ? DYNAMIC_PRICE_RISK_VERSION : "standard"}:${selectedContract?.offerReference ?? selectedValue}:${legalBundle.bundleVersion ?? "missing"}:${quoteContext.quote_attempt_id}`;
+  const companySignerAuthorized = customerType === "business" && authorityScope === consentScope;
   const orderScope = JSON.stringify([consentScope, customerType, submissionState.orderRefresh]);
   function changeOptionalPayment(buttonValue: string | null) {
     // A changed choice needs its own attempt. Never replace an unresolved one.
@@ -415,6 +427,9 @@ export default function CustomerApplicationForm({
       return next;
     });
     if (name === 'email') setDifferentEmailConfirmed(false);
+    if (['company_name', 'organization_number', 'first_name', 'last_name', 'personal_number', 'company_signer_role'].includes(name)) {
+      setAuthorityScope(null);
+    }
   }
 
   function updateConsent(name: string, value: boolean) {
@@ -438,7 +453,7 @@ export default function CustomerApplicationForm({
     if (customerType === 'business') {
       if (!form.company_name.trim()) next.company_name = "Ange företagsnamn.";
       if (!isValidSwedishOrganizationNumber(form.organization_number)) next.organization_number = "Ange ett giltigt svenskt organisationsnummer.";
-      if (!form.company_signer_role.trim()) next.company_signer_role = "Ange firmatecknarens roll eller befattning.";
+      if (!validSignerRole(form.company_signer_role)) next.company_signer_role = "Ange firmatecknarens roll eller befattning med 2–100 tecken.";
       if (!companySignerAuthorized) next.company_signer_authorized = "Bekräfta att personen har rätt att företräda företaget.";
     }
     if (!isValidEmail(form.email)) next.email = "Ange en giltig e-postadress.";
@@ -461,7 +476,7 @@ export default function CustomerApplicationForm({
     (requirement) => !requirement.required || consents[requirement.requirement_code] === true,
   );
   const previousAttemptUnresolved = Boolean(pendingAttempt && pendingAttempt !== submissionAttemptId);
-  const submitDisabled = !canSubmit || !allConsentsAccepted || !legalReady || !hasPricingPreview || previousAttemptUnresolved;
+  const submitDisabled = !canSubmit || (customerType === 'business' && !companySignerAuthorized) || !allConsentsAccepted || !legalReady || !hasPricingPreview || previousAttemptUnresolved;
   const errorList = [...new Set(Object.values(errors))];
   const showSubmissionError = Boolean(
     submissionState.errorMessage && errorList.length === 0,
@@ -579,8 +594,8 @@ export default function CustomerApplicationForm({
                 <Field id="company_signer_role" label="Roll eller befattning" name="company_signer_role" value={form.company_signer_role} onChange={updateField} required error={errors.company_signer_role} help="Till exempel VD, styrelseledamot eller firmatecknare." />
               </div>
               <label className="flex items-start gap-3 text-sm leading-6 text-gray-300">
-                <input type="checkbox" checked={companySignerAuthorized} onChange={(event) => { rotateSubmissionAttempt(); setCompanySignerAuthorized(event.target.checked); }} className="mt-1 h-4 w-4" />
-                <span>Jag bekräftar att personen ovan har rätt att företräda företaget och ingå elavtalet.</span>
+                <input type="checkbox" autoComplete="off" checked={companySignerAuthorized} onChange={(event) => { rotateSubmissionAttempt(); setAuthorityScope(event.target.checked ? consentScope : null); }} className="mt-1 h-4 w-4" />
+                <span>Jag har rätt att skriva under för företaget</span>
               </label>
               {errors.company_signer_authorized ? <p className="text-xs text-red-200">{errors.company_signer_authorized}</p> : null}
             </div>
@@ -696,9 +711,7 @@ export default function CustomerApplicationForm({
       ) : null}
 
       {step === 1 ? (
-        <form action={formAction} onReset={(event) => event.preventDefault()} className="space-y-6">
-          {/* React resets forms after returned actions. Keep the controlled
-              review/consent state intact for an unchanged failed retry. */}
+        <form action={formAction} ref={preserveReviewedFields} className="space-y-6">
           <input type="hidden" name="company_website" value="" />
           <input type="hidden" name="submission_attempt_id" value={submissionAttemptId} />
           <input type="hidden" name="pricing_snapshot_token" value={pricingPreview?.pricing_token ?? ""} />
@@ -706,7 +719,7 @@ export default function CustomerApplicationForm({
           <input type="hidden" name="energy_area_resolution_token" value={quoteContext.resolution_token ?? ""} />
           <input type="hidden" name="energy_area_resolution_id" value={quoteContext.resolution_id ?? ""} />
           <input type="hidden" name="legal_bundle_version" value={legalBundle.bundleVersion ?? ""} />
-          <input type="hidden" name="company_signer_authorized" value={companySignerAuthorized ? "on" : ""} />
+          <input type="hidden" name="company_signer_authorized_v1" value={companySignerAuthorized ? "on" : ""} />
           <input type="hidden" name="different_email_confirmed" value={differentEmailConfirmed ? "on" : ""} />
           <input type="hidden" name="separate_invoice_email" value={separateInvoiceEmail ? "on" : ""} />
           <input type="hidden" name="separate_billing_address" value={separateBillingAddress ? "on" : ""} />
@@ -824,6 +837,9 @@ export default function CustomerApplicationForm({
                   >
                     <span className="block">
                       <span className="font-medium text-white">{requirement.label}</span>
+                      {requirement.requirement_code === 'power_of_attorney' && (
+                        <span className="mt-1 block text-sm text-gray-200">Jag ger fullmakt att genomföra leverantörsbyte och hämta anläggningsuppgifter.</span>
+                      )}
                       {requirement.description ? <span className="mt-1 block text-xs leading-5 text-white/55">{requirement.description}</span> : null}
                       <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
                         {requirement.links.map((href, index) => (

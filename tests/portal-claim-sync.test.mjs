@@ -39,7 +39,10 @@ test('repeat customer signings keep one customer identity but create distinct co
   assert.match(claimService, /onConflict: 'user_id,contract_provider_key,contract_external_ref'/)
   assert.match(claimService, /onConflict: 'user_id,facility_id'/)
   assert.match(thanksPage, /<ApplicationStatusCard\b/)
-  assert.match(applicationStatusCard, /Tack! Din teckning är skickad\./)
+  assert.match(applicationStatusCard, /Teckning mottagen/)
+  assert.match(applicationStatusCard, /const signed = signedCheckout\(checkout\)/)
+  assert.match(applicationStatusCard, /needsCustomerAction\(checkout\)/)
+  assert.match(applicationStatusCard, /signed \? 'Ditt avtal är klart' : 'Din ansökan behandlas'/)
   assert.match(thanksPage, /Ett nytt avtal eller en ny anläggning läggs till separat och tidigare avtal och anläggningar ligger kvar\./)
 })
 

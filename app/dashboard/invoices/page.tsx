@@ -1,3 +1,4 @@
+import { invoiceAdjustmentLines } from '@/packages/mobile-foundation/src/invoiceAdjustments'
 import { chargingServicePeriodLabel } from '@/packages/mobile-foundation/src/chargingInvoices'
 import { readInvoiceCursor } from '@/lib/customerPortal/invoicePagination'
 import { notFound } from 'next/navigation'
@@ -136,7 +137,10 @@ function ElectricityInvoiceCard({invoice}: {invoice: CustomerInvoice}) {
       </div>
 
       <div className="mt-5 grid gap-3 md:grid-cols-4">
-        <Info label="Belopp" value={formatCurrency(invoice.total_amount, invoice.currency_code)} />
+        <Info label="Belopp inklusive moms" value={formatCurrency(invoice.total_amount, invoice.currency_code)} />
+        {invoiceAdjustmentLines(invoice, invoice.status, invoice.paid_at, invoice.total_amount).map(line =>
+          <Info key={line.label} label={line.label} value={line.amount === null ? 'Uppgift saknas' : formatCurrency(line.amount, invoice.currency_code)} />
+        )}
         <Info label="Moms" value={formatCurrency(invoice.vat_amount, invoice.currency_code)} />
         <Info label="Förfallodatum" value={formatDate(invoice.due_at)} />
         {invoice.paid_at && formatDate(invoice.paid_at) !== '—' ? <Info label="Betalningsdatum" value={formatDate(invoice.paid_at)} /> : null}

@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { nextStepDescription, statusDescription } from '@/lib/customerPortal/statusHelper'
+import { confirmationMessage, needsCustomerAction, signedCheckout } from '@/lib/website/checkoutReceipt'
+import { ResolvedCheckoutAttempt } from '@/components/signup/CheckoutAttemptRecovery'
+import { nextStepDescription } from '@/lib/customerPortal/statusHelper'
 import type { OpsWebsiteApplicationStatus } from '@/lib/ops/client/types'
 import { isStrictCalendarDate } from '@/lib/website/businessDate'
 import { pollReceiptStatus } from '@/lib/website/receiptStatusPolling'
@@ -10,12 +12,10 @@ type Status = Omit<OpsWebsiteApplicationStatus, 'raw'>
 
 type Receipt = {
   status: string
-  pageState?: Status['checkout']['page_state']
+  checkout?: Status['checkout']
+  submissionAttemptId?: string | null
+  refreshDelay?: number
   customerNumber: string | null
-  contractNumber: string | null
-  contractStatus: string | null
-  signedAt: string | null
-  withdrawalDeadlineAt: string | null
   nextStep: string | null
   powerOfAttorneySigned: boolean
 }
@@ -57,53 +57,49 @@ export default function ApplicationStatusCard({ applicationNumber, resultToken, 
     return pollReceiptStatus<Status>(
       `/api/checkout/applications/${encodeURIComponent(applicationNumber)}?result_token=${encodeURIComponent(resultToken)}`,
       (data) => {
-        if (!Object.hasOwn(LABELS, data.status)) return null
+        if (!Object.hasOwn(LABELS, data.status) || !data.checkout ||
+          data.application_number !== applicationNumber || data.checkout.application?.application_number !== applicationNumber) return null
         setStatus(data)
         setUnavailable(false)
         const email = data.checkout?.confirmation_email
-        return ['rejected', 'failed', 'completed'].includes(data.status)
+        return (['rejected', 'failed'].includes(data.status) ||
+          (data.status === 'completed' && signedCheckout(data.checkout) && !needsCustomerAction(data.checkout)))
           && (!email?.expected || ['delivered', 'failed', 'not_expected'].includes(email.status))
       },
       () => setUnavailable(true),
+      receipt.refreshDelay,
     )
-  }, [applicationNumber, resultToken])
+  }, [applicationNumber, resultToken, receipt.refreshDelay])
 
   const fallbackStatus: Status['status'] = Object.hasOwn(LABELS, receipt.status)
     ? receipt.status as Status['status']
     : 'processing'
   const reportedStatus = status?.status ?? fallbackStatus
-  const pageState = status?.checkout?.page_state ?? (status ? undefined : receipt.pageState)
-  const currentStatus = reportedStatus === 'rejected' || reportedStatus === 'failed' || reportedStatus === 'completed'
-    ? reportedStatus
-    : status?.checkout?.customer_action_required || pageState === 'action_required'
-    ? 'needs_customer_information'
-    : pageState === 'processing' ? 'processing' : reportedStatus
+  const checkout = status?.checkout ?? receipt.checkout
+  const signed = signedCheckout(checkout)
+  const failed = reportedStatus === 'rejected' || reportedStatus === 'failed'
+  const action = needsCustomerAction(checkout) || status?.missing_customer_action || reportedStatus === 'needs_customer_information'
+  const currentStatus = failed ? reportedStatus : action ? 'needs_customer_information'
+    : !signed ? 'processing' : reportedStatus
   const copy = LABELS[currentStatus]
-  const agreement = status?.checkout?.agreement
-  const contractStatus = agreement ? agreement.status : receipt.contractStatus
-  const contractNumber = agreement ? agreement.contract_number : receipt.contractNumber
-  const signedAt = formatTimestamp(agreement ? agreement.signed_at : receipt.signedAt)
-  const withdrawalDeadline = formatTimestamp(agreement ? agreement.withdrawal_deadline_at : receipt.withdrawalDeadlineAt)
-  const failed = currentStatus === 'rejected' || currentStatus === 'failed'
+  const agreement = checkout?.agreement
+  const contractNumber = agreement?.contract_number
+  const signedAt = signed ? formatTimestamp(agreement?.signed_at ?? null) : null
+  const withdrawalDeadline = signed ? formatTimestamp(agreement?.withdrawal_deadline_at ?? null) : null
   const title = failed ? 'Din teckning kunde inte slutföras'
-    : currentStatus === 'needs_customer_information' ? 'Din ansökan behöver kompletteras'
-    : contractStatus === 'signed' || contractStatus === 'active' ? 'Ditt avtal är klart'
-    : currentStatus === 'completed' ? 'Din teckning är färdigbehandlad'
-    : pageState === 'processing' || currentStatus === 'processing' ? 'Din ansökan behandlas'
-    : 'Tack! Din teckning är skickad.'
-  const agreementCopy = contractStatus === 'signed' ? `Avtalet är signerat${signedAt ? ` ${signedAt}` : ''}.`
-    : contractStatus === 'active' ? 'Avtalet är aktivt.'
-    : failed || currentStatus === 'completed' ? 'Vi kan ännu inte bekräfta avtalets status.'
-    : 'Avtalet behandlas fortfarande.'
+    : action ? signed ? 'Avtalet är signerat och behöver kompletteras' : 'Din ansökan behöver kompletteras'
+    : signed ? 'Ditt avtal är klart' : 'Din ansökan behandlas'
+  const agreementCopy = signed ? agreement?.status === 'active' ? 'Avtalet är aktivt.' : `Avtalet är signerat${signedAt ? ` ${signedAt}` : ''}.`
+    : failed ? 'Vi kan ännu inte bekräfta avtalets status.' : 'Avtalet behandlas fortfarande.'
   const confirmedStartDate = status?.confirmed_start_date
   const requestedStartDate = status?.requested_start_date
-  const emailStatus = status?.checkout?.confirmation_email.status
-  const emailCopy = emailStatus ? ({ not_expected: 'Ingen avtalsbekräftelse förväntas ännu.', pending: 'Avtalsbekräftelsen förbereds.', queued: 'Avtalsbekräftelsen är köad.', sent: 'Avtalsbekräftelsen har skickats.', delivered: 'Avtalsbekräftelsen har levererats till mottagarens mejlserver.', failed: 'Avtalsbekräftelsen kunde inte levereras. Vi följer upp ärendet.' }[emailStatus]) : null
+  const emailStatus = checkout?.confirmation_email?.status
 
   return <>
+    {signed && !failed && receipt.submissionAttemptId ? <ResolvedCheckoutAttempt attemptId={receipt.submissionAttemptId} /> : null}
     <div className="inline-flex rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-300">Teckning mottagen</div>
     <h1 className="mt-5 text-4xl font-bold tracking-tight text-white md:text-5xl">{title}</h1>
-    <p className="mt-4 max-w-2xl text-base leading-relaxed text-gray-300 md:text-lg">{status ? copy.body : statusDescription(receipt.status)}</p>
+    <p className="mt-4 max-w-2xl text-base leading-relaxed text-gray-300 md:text-lg">{copy.body}</p>
     <div className="mt-8 grid gap-4 md:grid-cols-3">
       <Info label="Kundnummer" value={(status ? status.customer_number : receipt.customerNumber) ?? '—'} />
       <Info label="Avtalsnummer" value={contractNumber ?? '—'} />
@@ -115,19 +111,22 @@ export default function ApplicationStatusCard({ applicationNumber, resultToken, 
         <div className="mt-2 text-sm text-gray-300">{agreementCopy}</div>
         {withdrawalDeadline ? <div className="mt-2 text-xs text-gray-500">Ångerfristen löper till {withdrawalDeadline} svensk tid.</div> : null}
       </div>
-      {confirmation}
+      <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+        <div className="text-sm font-semibold text-white">Avtalsbekräftelse</div>
+        <p role="status" className={emailStatus === 'failed' ? 'mt-2 text-sm text-amber-100' : 'mt-2 text-sm text-gray-300'}>{confirmationMessage(emailStatus)}</p>
+        {signed && !failed ? confirmation : null}
+      </div>
     </div>
     <div className="mt-6 rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-5" data-application-status={currentStatus}>
       <div className="text-sm font-semibold text-white">{copy.title}</div>
-      {failed || currentStatus === 'completed' ? null : <p className="mt-2 text-sm leading-6 text-gray-200">{nextStepDescription(status ? status.next_step : receipt.nextStep)}</p>}
+      {failed || action || currentStatus === 'completed' ? null : <p className="mt-2 text-sm leading-6 text-gray-200">{nextStepDescription(status ? status.next_step : receipt.nextStep)}</p>}
       {receipt.powerOfAttorneySigned ? <p className="mt-2 text-xs text-emerald-300">Fullmakten mottogs vid inskickningen.</p> : null}
       {isStrictCalendarDate(confirmedStartDate) ? (
         <p className="mt-2 text-sm text-gray-200">Bekräftat startdatum <time dateTime={confirmedStartDate}>{confirmedStartDate}</time></p>
       ) : isStrictCalendarDate(requestedStartDate) ? (
         <p className="mt-2 text-sm text-gray-200">Önskat startdatum <time dateTime={requestedStartDate}>{requestedStartDate}</time></p>
       ) : null}
-      {(status?.missing_customer_action || status?.checkout?.customer_action_required) ? <p className="mt-2 text-xs text-amber-200">Vi behöver en komplettering från dig. Kontrollera din e-post eller Mina sidor.</p> : null}
-      {emailCopy ? <p className="mt-2 text-sm text-gray-300" role="status">{emailCopy}</p> : null}
+      {!failed && action ? <p className="mt-2 text-xs text-amber-200">Vi behöver en komplettering från dig. Kontrollera din e-post eller Mina sidor.</p> : null}
       {unavailable ? <p className="mt-2 text-xs text-gray-400">Aktuell status kunde inte hämtas. Din teckning är fortfarande registrerad.</p> : null}
     </div>
   </>

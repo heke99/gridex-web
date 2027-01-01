@@ -36,6 +36,7 @@ export default function CustomerDocumentPages({ initialPage, initialCursor, poaC
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div>
               <h2 className="text-lg font-semibold">{doc.title || doc.document_type || 'Dokument'}</h2>
+              {doc.contract_reference && <p className="mt-1 break-all text-sm text-white/70">Avtal {doc.contract_reference}</p>}
               <p className="mt-1 text-sm text-white/60">
                 Version {doc.version || '—'} • {formatDate(doc.created_at)}
               </p>
@@ -57,7 +58,7 @@ export default function CustomerDocumentPages({ initialPage, initialCursor, poaC
             >
               Öppna dokument
             </EventLink>
-          ) : doc.status === 'available' || doc.status === 'published' ? (
+          ) : ['available', 'published', 'sent', 'signed', 'released'].includes(doc.status ?? '') ? (
             <p className="mt-4 text-sm text-white/60">Dokumentet är publicerat men går inte att öppna här. Kontakta kundtjänst om du behöver en kopia.</p>
           ) : null}
         </article>

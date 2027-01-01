@@ -1,6 +1,7 @@
+import { invoiceAdjustments } from '../../../packages/mobile-foundation/src/invoiceAdjustments'
 import { formatCustomerDate } from '../../../packages/mobile-foundation/src/customerDate';
 
-export type Resource = 'contracts' | 'sites' | 'invoices' | 'support' | 'profile' | 'notifications' | 'documents' | 'powers' | 'acceptances';
+export type Resource = 'contracts' | 'sites' | 'invoices' | 'support' | 'profile' | 'notifications' | 'documents' | 'powers' | 'archive' | 'acceptances';
 export type CustomerRow = { reference: string; [key: string]: string | number | null };
 const bindingMessages = {
   customer_binding_required: 'Koppla kundkontot för att se dina kunduppgifter.',
@@ -41,6 +42,7 @@ const fields: Record<Resource, string[]> = {
   profile: ['name','email','phone','customerNumber','customerType','status'],
   notifications: ['title','message','severity','status','readAt','createdAt','entityType','entityId'],
   documents: ['title','type','version','status','createdAt','availability'],
+  archive: ['verification','status','archiveStatus','scope','contractReference','facilityReference','digest'],
   powers: ['scope','status','acceptedAt','validFrom','validTo'],
   acceptances: ['type','documentCode','version','acceptedAt','source'],
   support: ['title', 'description', 'status', 'createdAt', 'updatedAt'],
@@ -73,10 +75,16 @@ export function parseCustomerRows(resource: Resource, body: unknown): CustomerRo
     ] : [];
     const keys = ['reference', ...fields[resource], ...contractFields, ...(resource === 'invoices' ? ['amount'] : [])];
     const projected = Object.fromEntries(keys.map(k => [k, row[k] ?? null])) as CustomerRow;
+    if (resource === 'documents' && typeof row.contractReference === 'string') projected.contractReference = row.contractReference;
+    if (resource === 'powers' && typeof row.revokedAt === 'string') projected.revokedAt = row.revokedAt;
+    if (resource === 'archive' && (!['archived_unverified','unavailable','missing','incomplete_evidence'].includes(row.archiveStatus) ||
+      (row.digest !== null && (row.archiveStatus !== 'archived_unverified' || !row.verification || !/^[a-f0-9]{64}$/.test(row.digest))))) {
+      throw new Error('Invalid archive entry');
+    }
     if (resource === 'invoices' && typeof row.issuer === 'string' && row.issuer.length <= 160 && row.issuer.trim()) {
       projected.issuer = row.issuer.trim();
     }
-    return resource === 'invoices' ? {...projected,...electricityInvoicePeriod(row.periodStart,row.periodEnd)} : projected;
+    return resource === 'invoices' ? {...projected,...invoiceAdjustments(row, 'app'),...electricityInvoicePeriod(row.periodStart,row.periodEnd)} : projected;
   });
 }
 /** Password reset stays in the existing verified web flow; never append tokens. */
