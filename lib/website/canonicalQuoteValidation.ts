@@ -17,7 +17,7 @@ import {
   validateWebsitePricingQuote,
   type WebsitePricingQuote,
 } from '@/lib/website/pricingQuote'
-import { verifiedPriceOptionTerms } from '@/lib/website/priceOptionTerms'
+import { quoteLacksNoticeDays, verifiedPriceOptionTerms } from '@/lib/website/priceOptionTerms'
 import { markWebsitePricingSnapshotValidated } from '@/lib/website/pricingSnapshotStore'
 
 export type CanonicalQuoteValidationInput = {
@@ -203,6 +203,9 @@ export async function validateCanonicalWebsiteQuote(
     if (option && !verifiedPriceOptionTerms(input.contract, option)) {
       return { ok: false, reason: 'price_option_terms_unverified' }
     }
+  }
+  if (quoteLacksNoticeDays(input.contract, displayedQuote)) {
+    return { ok: false, reason: 'quote_notice_missing' }
   }
   if (displayedQuote.resolution_id !== tokenArea.payload.resolution_id) {
     return { ok: false, reason: 'quote_resolution_mismatch' }

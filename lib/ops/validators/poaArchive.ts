@@ -8,16 +8,43 @@ const ajv = new Ajv2020({ allErrors: true, strict: false, allowUnionTypes: true 
 addFormats(ajv)
 ajv.addSchema(document, root)
 type Row = Record<string, unknown>
-const spec = document as unknown as { paths: Record<string, { get: { parameters: Row[] } }>; components: { parameters: Record<string, Row> } }
+const spec = document as unknown as { paths: Record<string, { get: { parameters: Row[] } }>; components: { parameters: Record<string, Row>; schemas: Record<string, Row> } }
+const schemas = spec.components.schemas
 const validators = {
   list: ajv.getSchema(`${root}#/components/schemas/CustomerPoaArchiveListEnvelope`)!,
   detail: ajv.getSchema(`${root}#/components/schemas/CustomerPoaArchiveVerificationEnvelope`)!,
 }
 export const POA_ARCHIVE_PATH = '/api/v1/customer/powers-of-attorney/evidence'
 
-export function assertPoaArchiveResponse(value: unknown, kind: keyof typeof validators): void {
+const responseSchemas = {
+  list: { $ref: '#/components/schemas/CustomerPoaArchiveListEnvelope' },
+  detail: { $ref: '#/components/schemas/CustomerPoaArchiveVerificationEnvelope' },
+}
+
+/** Copy only the fields that the checked-in document describes. Known values are left as they are. */
+function knownFields(value: unknown, schema: Row): unknown {
+  if (typeof schema.$ref === 'string') {
+    return knownFields(value, schemas[schema.$ref.split('/').at(-1)!])
+  }
+  if (Array.isArray(value)) {
+    return schema.items ? value.map(item => knownFields(item, schema.items as Row)) : value
+  }
+  if (!value || typeof value !== 'object' || !schema.properties || schema.additionalProperties !== false) return value
+  const row = value as Row
+  return Object.fromEntries(Object.entries(schema.properties as Record<string, Row>)
+    .filter(([key]) => Object.hasOwn(row, key))
+    .map(([key, property]) => [key, knownFields(row[key], property)]))
+}
+
+/**
+ * Ops may add response fields before this site knows them. They are dropped
+ * here, never shown to the customer. Every known field is still checked:
+ * missing fields, wrong types and unknown enum values are refused.
+ */
+export function readPoaArchiveResponse(value: unknown, kind: keyof typeof validators): unknown {
+  const known = knownFields(value, responseSchemas[kind])
   const validator = validators[kind]
-  if (validator(value)) return
+  if (validator(known)) return known
   throw new OpsSchemaError({ schema: `poa-archive:${kind}`, stage: 'response', endpoint: POA_ARCHIVE_PATH,
     errors: (validator.errors ?? []).map(e => ({ instancePath: e.instancePath, keyword: e.keyword, message: e.message ?? null })) })
 }

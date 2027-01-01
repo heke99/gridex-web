@@ -746,6 +746,22 @@ test('checkout handoff retries an OPS-verified quote without a separate snapshot
   assert.equal(conflict.reason, 'price_option_terms_unverified')
   assert.equal(checks, checksBeforeConflict)
 
+  // A saved quote without a notice period cannot accept a notice period in days.
+  const monthOffer = { ...offer }
+  const dayOption = { price_option_reference: quote.price_option_reference, ...originalTerms, notice_days: 14, notice_months: 0 }
+  Object.assign(offer, { binding_period_months: 0, automatic_renewal: false, notice_period_days: 14, price_options: [dayOption] })
+  for (const terms of [undefined, originalTerms]) {
+    quote.price_option_terms = terms
+    assert.equal((await validate(quoteContext.current_resolution_token)).reason, 'quote_notice_missing')
+  }
+  const refused = await submit()
+  assert.equal(refused.status, 409)
+  assert.equal((await refused.json()).code, 'quote_notice_missing')
+  assert.equal(checks, checksBeforeConflict)
+  quote.price_option_terms = { ...originalTerms, notice_days: 14 }
+  assert.equal((await validate(quoteContext.current_resolution_token)).ok, true)
+  Object.assign(offer, { notice_period_days: undefined }, monthOffer)
+
   quote.price_option_terms = originalTerms
   const historic = await validate(quoteContext.current_resolution_token)
   assert.equal(historic.ok, true)

@@ -121,6 +121,7 @@ export type PublicContractPriceOption = Omit<
   monthly_fee: number | null
   binding_months: number | null
   notice_months: number | null
+  notice_days?: number
   auto_renew_enabled: boolean | null
   renewal_term_months: number | null
   is_default: boolean
@@ -192,6 +193,7 @@ export type PublicContractApiShape = {
   portfolio_share: number | null
   binding_months: number | null
   notice_months: number | null
+  notice_days?: number
   automatic_renewal: boolean | null
   valid_from: string | null
   valid_to: string | null
@@ -801,6 +803,11 @@ function parsePriceOptions(value: unknown, path = 'price_options'): ValidationRe
     const customerType = text(row.customer_type) as PublicContractPriceOptionCustomerType | null
     const bindingMonths = number(row.binding_months)
     const noticeMonths = number(row.notice_months)
+    const noticeDays = row.notice_days
+    if (noticeDays != null && (typeof noticeDays !== 'number' || !Number.isInteger(noticeDays) ||
+      noticeDays < 1 || noticeDays > 365 || noticeMonths !== 0)) {
+      rowIssues.push(validationIssue('notice_days_invalid', `${rowPath}.notice_days`))
+    }
     const autoRenew = boolean(row.auto_renew_enabled)
     const renewalTermMonths = number(row.renewal_term_months)
     const canonicalDefault = boolean(row.is_default)
@@ -900,6 +907,7 @@ function parsePriceOptions(value: unknown, path = 'price_options'): ValidationRe
       monthly_fee: number(row.monthly_fee),
       binding_months: bindingMonths,
       notice_months: noticeMonths,
+      ...(typeof noticeDays === 'number' ? { notice_days: noticeDays } : {}),
       auto_renew_enabled: autoRenew,
       renewal_term_months: renewalTermMonths,
       is_default: isDefault,
@@ -1593,6 +1601,7 @@ export function normalizePublicContractApiPayload(value: unknown): PublicContrac
     spot_share: normalizedShare(componentAmount('spot_share')) ?? normalizedShare(pricing.spot_share ?? pricing.spotShare ?? row.spot_share),
     portfolio_share: normalizedShare(componentAmount('portfolio_share')) ?? normalizedShare(pricing.portfolio_share ?? pricing.portfolioShare ?? row.portfolio_share),
     binding_months: number(row.binding_months ?? row.bindingMonths ?? row.binding_period_months ?? row.bindingPeriodMonths),
+    ...(typeof row.notice_days === 'number' ? { notice_days: row.notice_days } : {}),
     notice_months: number(row.notice_months ?? row.noticeMonths ?? row.notice_period_months ?? row.noticePeriodMonths),
     automatic_renewal: boolean(row.automatic_renewal ?? row.automaticRenewal),
     valid_from: text(row.valid_from ?? row.validFrom),

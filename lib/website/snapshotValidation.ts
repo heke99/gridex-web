@@ -212,6 +212,8 @@ export function validatePricingPreviewSnapshot(params: {
   const submittedTerms = snapshot.price_option_terms
   if (lockedTerms && (!isWebsitePriceOptionTerms(submittedTerms) ||
     submittedTerms.binding_months !== lockedTerms.binding_months ||
+    submittedTerms.notice_days !== lockedTerms.notice_days ||
+    submittedTerms.notice_months !== lockedTerms.notice_months ||
     submittedTerms.auto_renew_enabled !== lockedTerms.auto_renew_enabled ||
     submittedTerms.renewal_term_months !== lockedTerms.renewal_term_months)) {
     reasons.push('villkoren för prisalternativet matchar inte den signerade offerten')

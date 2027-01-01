@@ -46,3 +46,15 @@ test('support, document and authorization details use Swedish labels, dates and 
   assert.match(invoice, /Totalt inklusive moms: 1 234,50 SEK/);
   assert.match(invoice, /Antal: 1 234,25 À-pris: 0,8625 SEK/);
 });
+
+test('the app reads and shows notice in days, and keeps months for other agreements', async () => {
+  const { parseCustomerRows } = await import('../apps/mobile/src/customerData.ts');
+  for (const [terms, line] of [[{ noticeDays: 14 }, '14 dagar'], [{ noticeDays: 1 }, '1 dag'], [{ noticeMonths: 1 }, '1 månader']]) {
+    const [row] = parseCustomerRows('contracts', { data: { contracts: [{ reference: 'c', name: null, status: 'active', startDate: null, ...terms }] } });
+    let view;
+    await act(async () => { view = Renderer.create(React.createElement(ContractSummary, { row, theme: gridexBrand.theme })); });
+    const lines = view.root.findAllByType('Text').map(node => [node.props.children].flat().join('')).filter(text => text.startsWith('Uppsägningstid'));
+    assert.deepEqual(lines, ['Uppsägningstid: ' + line]);
+    await act(async () => view.unmount());
+  }
+});

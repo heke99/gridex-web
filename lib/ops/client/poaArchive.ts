@@ -1,7 +1,7 @@
 import type { OpsPortalIdentity } from './portal'
 import { opsRequest } from '@/lib/ops/transport'
 import { OpsError } from '@/lib/ops/errors'
-import { assertPoaArchiveRequest, assertPoaArchiveResponse, POA_ARCHIVE_PATH } from '@/lib/ops/validators/poaArchive'
+import { assertPoaArchiveRequest, readPoaArchiveResponse, POA_ARCHIVE_PATH } from '@/lib/ops/validators/poaArchive'
 
 export type PoaArchiveSummary = {
   power_of_attorney_reference: string
@@ -41,8 +41,7 @@ export async function listPoaArchives(identity: OpsPortalIdentity, query: PoaArc
   if (query.cursor !== undefined) search.set('cursor', query.cursor)
   const path = `${POA_ARCHIVE_PATH}${search.size ? `?${search}` : ''}`
   const response = await opsRequest(path, { headers: headers(identity) }, { validateRequest: h => assertPoaArchiveRequest(path, h) })
-  assertPoaArchiveResponse(response.payload, 'list')
-  const result = response.payload as PoaArchiveList
+  const result = readPoaArchiveResponse(response.payload, 'list') as PoaArchiveList
   if (result.data.some(item => item.verification_reference !== null && !validReference(item.verification_reference))) {
     throw new OpsError('Fullmaktens referens kunde inte verifieras.', 502, { code: 'poa_archive_response_invalid', retryable: false })
   }
@@ -67,8 +66,7 @@ export async function readPoaArchive(
   })
   signal?.throwIfAborted()
   if (query.format !== 'pdf') {
-    assertPoaArchiveResponse(response.payload, 'detail')
-    const result = response.payload as { data: { verification_reference: string; [key: string]: unknown }; request_id: string; contract_schema_version: string }
+    const result = readPoaArchiveResponse(response.payload, 'detail') as { data: { verification_reference: string; [key: string]: unknown }; request_id: string; contract_schema_version: string }
     if (result.data.verification_reference !== reference) invalidPdf()
     return { format: 'json' as const, value: result }
   }

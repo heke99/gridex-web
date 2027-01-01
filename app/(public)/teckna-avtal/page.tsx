@@ -56,7 +56,7 @@ import {
 import { ensureCustomerPortalOnboarding, pendingPortalSeed } from "@/lib/customerPortal/onboarding";
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from "@/lib/website/customerType";
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
-import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
+import { PRICE_OPTION_TERMS_UNAVAILABLE, QUOTE_NOTICE_MISSING, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
 import { createWebsiteApplicationResult, recoverWebsiteApplicationReceipt } from "@/lib/website/applicationResultStore";
 import { readWebsiteCheckoutContext } from "@/lib/website/checkoutContextStore";
 import { isPublicContractReady } from "@/lib/website/publicContractDisplay";
@@ -158,8 +158,8 @@ function toSignupContractOption(item: OpsPublicContract): SignupContractOption {
     validFrom: item.valid_from ?? null,
     validTo: item.valid_to ?? null,
     bindingPeriodMonths: terms.bindingMonths,
-    noticePeriodDays: item.notice_period_days ?? null,
-    noticePeriodMonths: item.notice_period_months ?? null,
+    noticePeriodDays: terms.noticeDays,
+    noticePeriodMonths: terms.noticeMonths,
     automaticRenewal: terms.autoRenew,
     ...(terms.allBlocked && { priceTermsBlocked: true }),
     included: item.included ?? null,
@@ -1048,6 +1048,13 @@ export default async function TecknaPage({
           step: 0,
           requiresQuoteRefresh: true,
           fieldErrors: { pricing: PRICE_OPTION_TERMS_UNAVAILABLE },
+        });
+      }
+      if (verifiedQuote.reason === 'quote_notice_missing') {
+        return fail("price_changed", {
+          step: 0,
+          requiresQuoteRefresh: true,
+          fieldErrors: { pricing: QUOTE_NOTICE_MISSING },
         });
       }
       return fail("price_changed", {
