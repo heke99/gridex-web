@@ -1,7 +1,7 @@
 {
-  "documentation_version": "2026-12-29.1",
+  "documentation_version": "2027-01-01.2",
   "runtime_version": "2026-10-09.1",
-  "source_sha256": "bec2e69091ffc064d253d8695764e96fc63e93e6de5405b275375890d17cd2ed",
+  "source_sha256": "2a8524ff17565d204f05ce4f4357d9cb5b314441e7f4e264d34d8b863eeb125b",
   "components": {
     "securitySchemes": {
       "bearerAuth": {
@@ -170,19 +170,19 @@
         "properties": {
           "release_version": {
             "type": "string",
-            "const": "2026-12-29.1"
+            "const": "2027-01-01.2"
           },
           "website_openapi_version": {
             "type": "string",
-            "const": "2026-12-29.1"
+            "const": "2027-01-01.2"
           },
           "customer_portal_openapi_version": {
             "type": "string",
-            "const": "2026-12-29.1"
+            "const": "2027-01-01.2"
           },
           "staff_openapi_version": {
             "type": "string",
-            "const": "2026-12-29.1"
+            "const": "2027-01-01.2"
           },
           "runtime_contract_version": {
             "type": "string",
@@ -190,7 +190,7 @@
           },
           "guide_version": {
             "type": "string",
-            "const": "2026-12-29.1"
+            "const": "2027-01-01.2"
           },
           "released_at": {
             "type": "string",
@@ -278,7 +278,7 @@
           },
           "contract_version": {
             "type": "string",
-            "const": "2026-12-29.1"
+            "const": "2027-01-01.2"
           },
           "url": {
             "type": "string",
