@@ -1,7 +1,11 @@
 # Gridex Web och Gridex-appen · Kundportalen den 1 januari 2027
 
 **Beslut inför release**
-Koden har testats med syntetiska kunder. En riktig testkund i staging och signerade mobilbyggen återstår. Ingen produktionskund har använts. Den här ändringen omfattar `gridex-web`, inklusive `apps/mobile`. Varken Gridex Ops, databasschemat eller driftsinställningar har ändrats.
+Koden har testats med syntetiska kunder. En riktig testkund i staging och signerade mobilbyggen återstår. Inga befintliga kundkonton har använts. Den här ändringen omfattar `gridex-web`, inklusive `apps/mobile`. Varken Gridex Ops, databasschemat eller driftsinställningar har ändrats.
+
+## Databastest i gridex-prod
+
+En tillfällig kund med en adress under example.invalid skapades i en återställbar transaktion. Kontot saknade lösenord och bekräftad e-post. Testet verifierade kundrollen, kopplingen mellan konto, profil och kundutkast samt att marknadsföring var avstängd. Efter återställning kontrollerades separat att inga testposter fanns kvar bland konton, profiler, kundutkast, ansökningar eller onboardingjobb. Testet omfattade ingen inloggning, teckning eller kommunikation med Ops.
 
 ## Vilka källor som styr
 
