@@ -21,7 +21,18 @@ export function approvedDocumentUrl(value: unknown, origins: readonly string[]):
       try { const o = new URL(origin); return o.protocol === 'https:' && o.pathname === '/' && !o.search && !o.hash && !o.username && !o.password && o.origin === url.origin; }
       catch { return false; }
     });
-    return allowed ? url.href : null;
+    if (!allowed) return null;
+    // The same Supabase host also serves unrelated APIs and storage buckets.
+    // Storage verifies the signature and expiry when the customer opens the file.
+    if (url.hostname.endsWith('.supabase.co')) {
+      const match = /^\/storage\/v1\/object\/sign\/(customer-documents|contract-pdfs)\/(.+)$/.exec(url.pathname);
+      if (!match || url.searchParams.getAll('token').length !== 1 || !url.searchParams.get('token')?.trim()) return null;
+      for (const part of match[2].split('/')) {
+        const name = decodeURIComponent(part);
+        if (!name || name === '.' || name === '..' || /[\\/%]/.test(name)) return null;
+      }
+    }
+    return url.href;
   } catch { return null; }
 }
 

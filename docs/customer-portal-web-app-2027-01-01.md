@@ -1,7 +1,7 @@
 # Gridex Web och Gridex-appen · Kundportalen den 1 januari 2027
 
 **Beslut inför release**
-Koden har testats med syntetiska kunder. En riktig testkund i staging och signerade mobilbyggen återstår. Inga befintliga kundkonton har använts. Den här ändringen omfattar `gridex-web`, inklusive `apps/mobile`. Varken Gridex Ops, databasschemat eller driftsinställningar har ändrats.
+Koden har testats med syntetiska kunder. En riktig testkund i staging och signerade mobilbyggen återstår. Inga befintliga kundkonton har använts. Den här ändringen omfattar `gridex-web`, inklusive `apps/mobile`. Gridex Ops och databasschemat är oförändrade. Vercels lista över tillåtna dokumentservrar har konfigurerats för kommande byggen.
 
 ## Databastest i gridex-prod
 
@@ -50,7 +50,7 @@ Webbens produktionsbygge med webpack slutfördes med godkänd typkontroll och al
 
 ## Kvar före produktionsgodkännande
 
-1. **Filservrar.** Variabeln `GRIDEX_MOBILE_DOCUMENT_ORIGINS` saknades i den granskade listan över Vercel-projektets variabelnamn. Bekräfta vilka HTTPS-ursprung som faktiskt utfärdar dokumentlänkar. Registrera endast de godkända ursprungen i rätt miljö. Testa en giltig länk, en utgången länk och en annan kunds dokument. Till dess visas otillgängliga filer utan aktiv öppningsknapp.
+1. **Filservrar.** `GRIDEX_MOBILE_DOCUMENT_ORIGINS` har registrerats och lästs tillbaka i Vercel för preview och produktion. Endast Gridex egen Supabase-adress är tillåten. Båda befintliga lagringsytorna `customer-documents` och `contract-pdfs` är privata. Servern accepterar bara länkar till dessa ytor via `/storage/v1/object/sign/` med en token. Lagringstjänsten kontrollerar signatur och giltighet vid öppning. Dokumentutgivaren behöver leverera en aktuell signerad `secure_url` för rätt kund och referens. Spara inte en kortlivad länk som permanent dokumentadress. Ingen automatisk uppladdning eller förnyelse i Ops ingår. Kontrollera efter bygge att en giltig länk öppnas och att en utgången länk samt en annan kunds dokument nekas.
 2. **Inställningar och kundintyg.** Bekräfta `GRIDEX_MOBILE_API_ENABLED` och dokumentfunktionen i testmiljön. Kontrollera att nyckeln har `customer_power_of_attorney.read` och `customer_documents.read`, att portalkopplingen är aktiv och att OPS godtar ett nytt kundintyg vid varje anrop. Inga hemliga värden har hämtats.
 3. **Staging.** `npm run test:staging:ops` kräver en stagingnyckel i `GRIDEX_API_KEY` och en testkundsfil i `GRIDEX_STAGING_E2E_FIXTURE`. Dessa saknades i körmiljön. Använd endast en isolerad testorganisation. Följ ett privat- och ett företagsärende genom offert, teckning, kvitto, konto och återläsning. Kontrollera att ett upprepat försök bara skapar ett avtal, att bekräftelse och PDF kommer fram och att ett annat konto saknar åtkomst.
 4. **iOS och Android.** Skapa nya signerade byggen med `expo-file-system` och `expo-sharing`. Verifiera hämtning, avbruten delning, kontobyte, bakgrundsläge och filborttagning på båda plattformarna. Koppla uppdateringar till rätt inbyggd runtime. Ett exporterat JavaScript-paket räcker inte som enhetstest.
