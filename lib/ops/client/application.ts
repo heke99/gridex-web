@@ -408,6 +408,7 @@ export function buildOpsCustomerApplicationPayload(input: OpsCustomerApplication
     },
     legal_bundle_version: legalBundleVersion,
     legal_acceptances: legalAcceptances,
+    ...(input.consents ? { consents: input.consents } : {}),
     ...(input.powerOfAttorney
       ? {
           powerOfAttorney: {

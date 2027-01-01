@@ -299,6 +299,7 @@ async function processBatch(limit: number, signal: AbortSignal) {
     .returns<Array<OutboxRow & { status: string; next_attempt_at: string }>>()
   if (error) throw new Error(error.message)
 
+  let lost = 0
   let processed = 0
   let completed = 0
   let failed = 0
@@ -336,7 +337,7 @@ async function processBatch(limit: number, signal: AbortSignal) {
       failed += 1
       continue
     }
-    if (!claimed.data) continue
+    if (!claimed.data) { lost++; continue }
     if (exhausted) {
       failed += 1
       continue
@@ -357,7 +358,8 @@ async function processBatch(limit: number, signal: AbortSignal) {
         const { data: completedReceipt, error: receiptError } = await supabase.rpc('gridex_complete_privacy_request_v1', {
           p_outbox_id: row.id, p_attempt: attempt, p_locked_at: now, p_case_reference: receipt,
         })
-        if (receiptError || completedReceipt !== true) throw new Error('Privacy receipt lease or atomic completion was lost.')
+        if (receiptError) throw new Error(receiptError.message)
+        if (completedReceipt !== true) { lost++; continue }
       } else {
         const { data: completedRow, error: completeError } = await supabase
           .from('customer_portal_write_outbox')
@@ -376,7 +378,7 @@ async function processBatch(limit: number, signal: AbortSignal) {
           .select('id')
           .maybeSingle<{ id: string }>()
         if (completeError) throw new Error(completeError.message)
-        if (!completedRow?.id) throw new Error('Outbox completion state was lost to a concurrent worker.')
+        if (!completedRow?.id) { lost++; continue }
       }
       completed += 1
     } catch (dispatchError) {
@@ -414,13 +416,13 @@ async function processBatch(limit: number, signal: AbortSignal) {
         .select('id')
         .maybeSingle<{ id: string }>()
       if (failureStateError) throw new Error(failureStateError.message)
-      if (!failedRow?.id) throw new Error('Outbox failure state was lost to a concurrent worker.')
+      if (!failedRow?.id) { lost++; continue }
       failed += 1
     }
   }
 
   if (retriesStarted) console.info('[customer portal outbox] retry delay', { retriesStarted, maxRetryLagMs })
-  return { processed, completed, failed }
+  return { processed, completed, failed, ...(lost ? { lost } : {}) }
 }
 
 export async function replayPortalWriteOutbox(id: string, expectedUpdatedAt: string | undefined, actorId: string, reason?: string): Promise<void> {

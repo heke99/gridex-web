@@ -62,3 +62,10 @@ test('rate limit, paused link, conflicting retry and database errors do not repo
     assert.doesNotMatch(await response.text(), /internal database details|"ok":true/)
   }
 })
+test('unavailable limiter returns 503 and does not queue', async () => {
+  globalThis.__publicSupport.rate = async () => ({ allowed:false, source:'unavailable', resetAt:Date.now()+3000 })
+  const response = await post()
+  assert.equal(response.status,503)
+  assert.ok(Number(response.headers.get('retry-after')) > 0)
+  assert.equal(calls.length,0)
+})

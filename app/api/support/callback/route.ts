@@ -1,3 +1,4 @@
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 import { privateJsonResponse, readWebJson, webErrorResponse } from '@/lib/api/webBoundary'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
 import { supabaseService } from '@/lib/supabase/service'
@@ -20,8 +21,11 @@ export async function POST(request: Request) {
       limit: 6, windowMs: 15 * 60 * 1000,
     })
     if (!rate.allowed) {
-      if (rate.source === 'unavailable') return unavailable()
-      return webErrorResponse({ code: 'rate_limited', message: 'För många försök. Vänta en stund och försök igen.' }, 429)
+      const { code, init } = checkoutRateLimitResponse(rate)
+      const message = code === 'rate_limit_unavailable'
+        ? 'Kundservice är tillfälligt otillgänglig. Försök igen om en stund.'
+        : 'För många försök. Vänta en stund och försök igen.'
+      return webErrorResponse({ code, message }, init.status, init.headers)
     }
 
     const { data, error } = await supabaseService.rpc('gridex_create_callback_v1', result.params)

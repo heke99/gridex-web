@@ -1,8 +1,10 @@
 "use client";
 
+import { DYNAMIC_PRICE_RISK_INFORMATION, DYNAMIC_PRICE_RISK_VERSION } from '@/lib/website/dynamicPriceConsent';
 import Link from "next/link";
 import { useActionState, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { OrderSubmit } from "./OrderSubmit";
+import { needsOrderReview } from "@/lib/website/orderTerms";
 import { usePendingCheckoutAttempt } from "./CheckoutAttemptRecovery";
 import {
   settleCheckoutAttempt,
@@ -43,6 +45,7 @@ export type SignupSubmissionState = {
   fieldErrors?: Record<string, string>;
   step?: 0 | 1;
   rotateSubmissionAttempt?: boolean;
+  orderRefresh?: string;
   keepPendingAttempt?: boolean;
   confirmedTerminalFailure?: boolean;
   requiresQuoteRefresh?: boolean;
@@ -202,18 +205,6 @@ function ConsentCheckbox({
       />
       <span>{children}</span>
     </label>
-  );
-}
-
-function SubmitButton({ disabled }: { disabled: boolean }) {
-  const { pending } = useFormStatus();
-  return (
-    <button
-      disabled={disabled || pending}
-      className="h-12 rounded-2xl bg-cyan-500 px-8 font-bold text-black transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-cyan-300/70"
-    >
-      {pending ? "Tecknar..." : "Teckna elavtal"}
-    </button>
   );
 }
 
@@ -384,7 +375,8 @@ export default function CustomerApplicationForm({
     ),
   );
 
-  const consentScope = `${selectedContract?.offerReference ?? selectedValue}:${legalBundle.bundleVersion ?? "missing"}:${quoteContext.quote_attempt_id}`;
+  const dynamicPriceRequired = selectedContract?.dynamicPriceRequired === true;
+  const consentScope = `${dynamicPriceRequired ? DYNAMIC_PRICE_RISK_VERSION : "standard"}:${selectedContract?.offerReference ?? selectedValue}:${legalBundle.bundleVersion ?? "missing"}:${quoteContext.quote_attempt_id}`;
   const consents = consentState.scope === consentScope ? consentState.values : {};
   const authenticatedEmailMismatch = Boolean(
     authenticatedEmail && form.email.trim() && authenticatedEmail.toLowerCase() !== form.email.trim().toLowerCase(),
@@ -453,7 +445,8 @@ export default function CustomerApplicationForm({
     window.requestAnimationFrame(() => document.getElementById('signup-review')?.focus());
   }
 
-  const allConsentsAccepted = legalRequirements.every(
+  const dynamicAccepted = consents["dynamic-price:separate"] === true;
+  const allConsentsAccepted = (!dynamicPriceRequired || dynamicAccepted) && legalRequirements.every(
     (requirement) => !requirement.required || consents[requirement.requirement_code] === true,
   );
   const previousAttemptUnresolved = Boolean(pendingAttempt && pendingAttempt !== submissionAttemptId);
@@ -790,6 +783,21 @@ export default function CustomerApplicationForm({
                   <div className="text-base font-semibold text-white">Villkor och godkännanden</div>
                   <p className="mt-1 text-sm leading-6 text-gray-400">Varje godkännande binds till exakt publicerad dokumentversion och kontrollsumma.</p>
                 </div>
+                {dynamicPriceRequired && (
+                  <fieldset className="space-y-3 text-sm leading-6 text-gray-300">
+                    <legend className="font-semibold text-white">Risker med dynamiskt elpris</legend>
+                    <ul id="dynamic-price-risks" className="list-disc space-y-1 pl-5">
+                      {DYNAMIC_PRICE_RISK_INFORMATION.map((text) => <li key={text}>{text}</li>)}
+                    </ul>
+                    <label className="flex items-start gap-3 text-white">
+                      <input type="checkbox" name="dynamic_price_consent" value={DYNAMIC_PRICE_RISK_VERSION}
+                        aria-describedby="dynamic-price-risks" required autoComplete="off" checked={dynamicAccepted}
+                        onChange={(event) => updateConsent("dynamic-price:separate", event.target.checked)}
+                        className="mt-1 h-4 w-4 shrink-0 accent-cyan-400" />
+                      Jag har läst informationen om riskerna och samtycker till dynamiskt elpris.
+                    </label>
+                  </fieldset>
+                )}
                 {legalRequirements.map((requirement) => (
                   <ConsentCheckbox
                     key={requirement.requirement_code}
@@ -817,10 +825,12 @@ export default function CustomerApplicationForm({
             )}
           </section>
 
-          <div className="grid gap-4 md:grid-cols-[auto_1fr_auto] md:items-center">
+          <div className="grid gap-4 md:grid-cols-[auto_1fr] md:items-center">
             <button type="button" onClick={() => { setErrors({}); setStep(0); }} className="h-12 rounded-2xl border border-white/10 px-6 text-sm font-semibold text-white">Tillbaka</button>
             <div className="text-sm text-gray-400">Avtalet registreras som signerat när de låsta dokumentversionerna har verifierats.</div>
-            <SubmitButton disabled={submitDisabled} />
+            <OrderSubmit key={JSON.stringify([consentScope, customerType, submissionState.orderRefresh])}
+              reference={needsOrderReview(customerType, selectedContract?.energyDirection) ? selectedContract?.offerReference ?? "" : null}
+              disabled={submitDisabled} />
           </div>
         </form>
       ) : null}

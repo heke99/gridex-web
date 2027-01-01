@@ -21,9 +21,13 @@ type OpenApiDocument = {
   }
 }
 
+const websiteProfile = withSupportedResponseProfiles(websiteOpenApi)
+// The release permits an empty object, but checkout must omit consents when nothing was accepted.
+Object.assign(websiteProfile.components.schemas.CustomerApplicationRequest.properties.consents, { minProperties: 1 })
+
 const documents: Record<ContractName, OpenApiDocument> = {
   'customer-consumption': consumptionOpenApi as OpenApiDocument,
-  website: withSupportedResponseProfiles(websiteOpenApi) as OpenApiDocument,
+  website: websiteProfile as OpenApiDocument,
   'customer-portal': withSupportedResponseProfiles(customerPortalOpenApi) as OpenApiDocument,
 }
 
@@ -48,7 +52,7 @@ const websiteAjv = createAjv()
 const customerPortalAjv = createAjv()
 const consumptionAjv = createAjv()
 consumptionAjv.addSchema(consumptionOpenApi, roots['customer-consumption'])
-websiteAjv.addSchema(withSupportedResponseProfiles(websiteOpenApi), roots.website)
+websiteAjv.addSchema(websiteProfile, roots.website)
 customerPortalAjv.addSchema(withSupportedResponseProfiles(customerPortalOpenApi), roots['customer-portal'])
 
 const ajvs: Record<ContractName, ReturnType<typeof createAjv>> = {

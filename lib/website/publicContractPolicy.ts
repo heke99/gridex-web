@@ -1,4 +1,4 @@
-export const CONTRACT_PARSER_VERSION = '2026-08-02.1' as const
+export const CONTRACT_PARSER_VERSION = '2026-12-31.1' as const
 
 export type ContractIssueSeverity =
   | 'fatal'

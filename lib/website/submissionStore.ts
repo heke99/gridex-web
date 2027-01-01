@@ -246,6 +246,7 @@ export async function lockWebsiteSubmissionOpsPayload(input: {
 }
 
 export type WebsiteSubmissionUpdateInput = {
+  portalSeed?: Omit<import('@/lib/customerPortal/onboarding').PortalOnboardingInput, 'application'>
   submissionAttemptId: string
   status: 'submitting' | 'accepted' | 'failed'
   opsCustomerId?: string | null
@@ -298,6 +299,8 @@ export async function updateWebsiteSubmission(input: WebsiteSubmissionUpdateInpu
     if (value !== undefined) patch[column] = value
   }
 
+  if (input.status === 'submitting' && input.portalSeed) patch.portal_seed = input.portalSeed
+  if (input.status === 'accepted') patch.portal_seed = null
   assign('ops_customer_id', input.opsCustomerId)
   assign('ops_customer_reference', input.opsCustomerReference)
   assign('ops_application_number', input.opsApplicationNumber)

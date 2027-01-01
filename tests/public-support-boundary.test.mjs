@@ -54,3 +54,10 @@ test('rate denial, idempotency conflict and database outage never claim a queued
     assert.equal((await response.json()).confirmation_status, undefined)
   }
 })
+test('unavailable limiter returns 503 and does not queue', async () => {
+  globalThis.__publicSupport.rate = async () => ({ allowed:false, source:'unavailable', resetAt:Date.now()+3000 })
+  const response = await POST(request())
+  assert.equal(response.status,503)
+  assert.ok(Number(response.headers.get('retry-after')) > 0)
+  assert.equal(calls.length,0)
+})

@@ -1,23 +1,23 @@
 {
   "live_sync_verified": true,
-  "verified_at": "2026-12-23T16:33:47.553Z",
-  "contract_version": "2026-12-10.1",
+  "verified_at": "2027-01-01T08:26:58.132Z",
+  "contract_version": "2026-12-29.1",
   "runtime_contract_version": "2026-10-09.1",
   "specifications": {
     "website-integration-v1.json": {
-      "sha256": "a2268d3f76a6ce877142725f35900009f64ea457f8ff070a1df398656f384e68"
+      "sha256": "81f00170c135d9319ef0f4ea47da2575710f226e15dd1d268ab2785e544479ed"
     },
     "customer-portal-v1.json": {
-      "sha256": "b8d21829fce33136a9cf8d09762f846d495e49ac9e2b401e11b39598583db95f"
+      "sha256": "670e76ea2199749d46f01981170a6e5445aabaec880cd3bf3f32db52a197cb13"
     },
     "staff-v1.json": {
-      "sha256": "5b12354480f17662050db45573c7afedfbf934f3bba57aef1d4f9047793718fa"
+      "sha256": "bec2e69091ffc064d253d8695764e96fc63e93e6de5405b275375890d17cd2ed"
     },
     "customer-consumption-v1.json": {
       "sha256": "506de5cf3a74c1f97cc9405eb836cd0c077fd60b291edf2aef14b376ead2ece9"
     },
     "poa-archive-v1.json": {
-      "sha256": "73e570d3aed55a6255cba7ce5efe7478d022cc2c0816f4f2feb8bc7a3821c304"
+      "sha256": "1cd1e2bbf1aaa66dda40852480e9fc93095b0f903569ee2569e649ab26f74f7c"
     }
   }
 }

@@ -269,3 +269,19 @@ test('the two-minute cron starts short retries on the next eligible tick without
     assert.deepEqual(info.mock.calls.at(-1).arguments[1], { retriesStarted: 1, maxRetryLagMs: eligibleTick - dueAt })
   }
 })
+
+for (const fails of [false,true]) test('lost lease does not stop following writes, dispatch error = '+fails, async t => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { row, rows } = fixture()
+  rows.push({ ...row, id:'33333333-3333-4333-8333-333333333333', idempotency_key:'operation-2' })
+  let calls = 0
+  globalThis.__auditOutbox.dispatch = async () => {
+    if (++calls === 1) {
+      row.last_attempt_at = new Date(now + 1000).toISOString()
+      if (fails) throw new Error('test')
+    }
+  }
+  assert.deepEqual(await processPortalWriteOutbox(), { processed:2, completed:1, failed:0, lost:1 })
+  assert.equal(row.status,'processing')
+  assert.equal(rows[1].status,'completed')
+})

@@ -1,3 +1,5 @@
+import { readOrderConfirmation } from '@/lib/website/orderConfirmation'
+import { DYNAMIC_PRICE_ERROR, readDynamicPriceConsent } from '@/lib/website/dynamicPriceConsent'
 import { publicMetadata } from '@/lib/seo/publicMetadata'
 import { CHECKOUT_STREET_TOO_LONG, normalizeCheckoutStreet } from "@/lib/website/checkoutAddress";
 import type { Metadata } from "next";
@@ -51,7 +53,7 @@ import {
   queueWebsiteSubmissionReconciliation,
   type WebsiteSubmissionUpdateInput,
 } from "@/lib/website/submissionStore";
-import { ensureCustomerPortalOnboarding } from "@/lib/customerPortal/onboarding";
+import { ensureCustomerPortalOnboarding, pendingPortalSeed } from "@/lib/customerPortal/onboarding";
 import { contractSupportsCustomerType, parseWebsiteCustomerType } from "@/lib/website/customerType";
 import { CUSTOMER_CATALOG_PAUSED_NOTICE } from "@/lib/website/customerFacingCopy";
 import { PRICE_OPTION_TERMS_UNAVAILABLE, websiteCatalogPriceTerms } from "@/lib/website/priceOptionTerms";
@@ -135,6 +137,7 @@ function toSignupContractOption(item: OpsPublicContract): SignupContractOption {
     customerType: item.customer_type,
     productCode: item.product_code ?? null,
     type: item.type,
+    dynamicPriceRequired: item.dynamicPriceRequired,
     energyDirection: item.energy_direction,
     productionPricing: item.production_pricing,
     monthlyFeeSek: item.monthly_fee_sek,
@@ -200,6 +203,12 @@ function errorText(code?: string) {
   switch (code) {
     case "validation":
       return "Kontrollera obligatoriska uppgifter och försök igen.";
+    case "order_confirmation_invalid":
+      return "Villkoren har ändrats. Läs de nya villkoren och godkänn beställningen igen.";
+    case "order_terms_unavailable":
+      return "Villkoren kunde inte hämtas. Försök igen.";
+    case "dynamic_price_consent_required":
+      return DYNAMIC_PRICE_ERROR;
     case "consent":
       return "Du behöver godkänna villkor, prisvillkor och övriga obligatoriska godkännanden för att teckna elavtal.";
     case "legal_changed":
@@ -368,6 +377,7 @@ function opsErrorCode(error: unknown, operation = "customer application"): OpsSi
     application_number: context.applicationNumber || null,
   });
 
+  if (context.code === "order_confirmation_invalid" || context.code === "dynamic_price_consent_required") return context.code;
   if (/customer_portal_identity_required/i.test(context.code)) return "portal_auth_required";
   if (/customer_portal_identity_(invalid|mismatch)|ops_customer_application_portal_identity_contract_unsupported/i.test(context.code))
     return "portal_contract";
@@ -407,6 +417,8 @@ function opsErrorCode(error: unknown, operation = "customer application"): OpsSi
 
 function opsFieldFailure(error: unknown): Pick<SignupSubmissionState, "step" | "fieldErrors"> {
   const context = opsErrorContext(error);
+  if (context.code === "order_confirmation_invalid") return { step: 1 };
+  if (context.code === "dynamic_price_consent_required") return { step: 1, fieldErrors: { legal: DYNAMIC_PRICE_ERROR } };
   const key = `${context.field} ${context.code} ${context.stage}`.toLowerCase();
   if (/requested.*date|start.*date|date_invalid|timestamp_invalid/.test(key)) {
     return { step: 0, fieldErrors: { requested_start_date: "Kontrollera önskat startdatum." } };
@@ -635,6 +647,7 @@ export default async function TecknaPage({
         errorText(code) ??
         "Teckningen kunde inte skickas just nu. Försök igen.",
       ...(code === "legal_changed" ? { legalRefresh: { blockedVersion: normalizeText(formData.get("legal_bundle_version")) } } : {}),
+      ...(code === "order_confirmation_invalid" || code === "order_terms_unavailable" ? { orderRefresh: crypto.randomUUID() } : {}),
       ...options,
     });
     const currentStatus = getOpsClientStatus();
@@ -916,6 +929,8 @@ export default async function TecknaPage({
       });
     }
 
+    const dynamicConsent = readDynamicPriceConsent(offer.dynamicPriceRequired === true, formData);
+    if (!dynamicConsent) return fail("dynamic_price_consent_required", { step: 1 });
     if (missingRequiredConsent) {
       return fail("consent", { step: 1 });
     }
@@ -1106,6 +1121,14 @@ export default async function TecknaPage({
         customerType === "business" ? organizationNumber : personalNumber,
       ]);
 
+    let order;
+    try {
+      order = await readOrderConfirmation(customerType, offer.energy_direction, offer.offer_reference, formData);
+    } catch {
+      return fail("order_terms_unavailable", { step: 1 });
+    }
+    if (!order) return fail("order_confirmation_invalid", { step: 1, rotateSubmissionAttempt: true });
+    const extraConsents = { ...dynamicConsent.consents, ...order };
     const signedPayloadHash = submissionPayloadHash({
       submissionAttemptId,
       externalApplicationId,
@@ -1153,7 +1176,7 @@ export default async function TecknaPage({
       consumptionProfile,
       contractDisplaySnapshot,
       linkedAuthUserId,
-      consents: legalConsents,
+      consents: { ...legalConsents, ...extraConsents },
       legalEvidenceSnapshot,
     });
 
@@ -1260,6 +1283,7 @@ export default async function TecknaPage({
           };
 
     const applicationInput = {
+      ...(Object.keys(extraConsents).length ? { consents: extraConsents } : {}),
       external_customer_id: externalCustomerId,
       offer_reference: offer.offer_reference,
       quote_reference: verifiedQuote.value.quote.ops_quote_reference,
@@ -1397,15 +1421,36 @@ export default async function TecknaPage({
             : fieldFailure.step,
         confirmedTerminalFailure: terminalRejection,
         rotateSubmissionAttempt:
+          publicCode === "order_confirmation_invalid" ||
+          publicCode === "dynamic_price_consent_required" ||
           publicCode === "idempotency_mismatch" ||
           publicCode === "idempotency_retry_failed",
         requiresQuoteRefresh: publicCode === "offer",
       });
     }
 
+    const portalSeed = {
+      submissionAttemptId,
+      email,
+      firstName: firstName || null,
+      lastName: lastName || null,
+      companyName: companyName || null,
+      phone,
+      customerType,
+      address,
+      postalCode,
+      city,
+      facilityId: facilityId || null,
+      meteringPointId: null,
+      offerReference: offer.offer_reference,
+      productCode: offer.product_code ?? null,
+      contractName: offer.name,
+      authenticatedUserId: linkedAuthUserId,
+    };
     if (!result.checkout.thank_you_ready) {
       const pendingUpdate = {
-        submissionAttemptId, status: 'submitting' as const,
+        submissionAttemptId, status: 'submitting' as const, portalSeed: pendingPortalSeed(portalSeed),
+        opsCustomerNumber: result.customer_number ?? undefined,
         opsApplicationNumber: result.application_number ?? null,
         opsApplicationReference: result.application_reference ?? null,
         opsResultSnapshot: result.raw ?? null,
@@ -1485,22 +1530,7 @@ export default async function TecknaPage({
 
     const portalOnboarding = await ensureCustomerPortalOnboarding({
       application: result,
-      submissionAttemptId,
-      email,
-      firstName: firstName || null,
-      lastName: lastName || null,
-      companyName: companyName || null,
-      phone,
-      customerType,
-      address,
-      postalCode,
-      city,
-      facilityId: facilityId || null,
-      meteringPointId: null,
-      offerReference: offer.offer_reference,
-      productCode: offer.product_code ?? null,
-      contractName: offer.name,
-      authenticatedUserId: linkedAuthUserId,
+      ...portalSeed,
     }, { queueOnly: true }).catch((error) => {
       console.error(
         "[website signup] non-blocking portal onboarding failed after successful OPS application",

@@ -95,6 +95,7 @@ export type OpsSwitchStatusDto = WebsiteApiComponents['schemas']['SwitchStatus']
 
 
 export type OpsPublicContract = {
+  dynamicPriceRequired?: boolean;
   offer_reference: string;
   energy_direction: OpsEnergyDirection;
   channel: 'website';
@@ -269,6 +270,9 @@ export type OpsCustomerApplicationInput = {
   metering_point?: OpsMeteringPointInput | null;
   contract: OpsContractInput;
   legal_bundle_version: string;
+  consents?: Partial<import('@/lib/website/dynamicPriceConsent').DynamicConsents> & {
+    order_confirmation?: import('@/lib/website/orderTerms').OrderConfirmation;
+  };
   legal_acceptances: OpsConsentInput;
   customer_portal_user_id?: string;
   auth_user_id?: string;

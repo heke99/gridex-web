@@ -11,6 +11,8 @@ type SubmissionProofRow = {
   external_customer_id: string
   ops_customer_number: string | null
   ops_application_number: string | null
+  signed_at: string | null
+  signature_snapshot_sha256: string | null
 }
 
 type PortalClaimJob = {
@@ -207,7 +209,7 @@ export async function resumePortalOnboardingFromResultProof(input: {
   if (
     resultState.status !== 'verified' ||
     !resultState.submissionAttemptId ||
-    !resultState.result.customerNumber
+    (!resultState.result.customerNumber && resultState.result.checkout?.thank_you_ready !== false)
   ) {
     return { status: 'invalid', message: 'invalid_or_expired_checkout_result' }
   }
@@ -218,7 +220,7 @@ export async function resumePortalOnboardingFromResultProof(input: {
   const submissionAttemptId = resultState.submissionAttemptId
   const { data: submissionData, error: submissionError } = await supabaseService
     .from('website_application_submissions')
-    .select('submission_attempt_id,user_id,status,external_customer_id,ops_customer_number,ops_application_number')
+    .select('submission_attempt_id,user_id,status,external_customer_id,ops_customer_number,ops_application_number,signed_at,signature_snapshot_sha256')
     .eq('submission_attempt_id', submissionAttemptId)
     .maybeSingle()
   if (submissionError) throw new Error(`Portal claim submission read failed: ${submissionError.message}`)
@@ -232,7 +234,12 @@ export async function resumePortalOnboardingFromResultProof(input: {
   if (
     !submission.external_customer_id ||
     !submission.ops_customer_number ||
-    submission.ops_customer_number !== resultState.result.customerNumber
+    (resultState.result.customerNumber != null && submission.ops_customer_number !== resultState.result.customerNumber) ||
+    (resultState.result.checkout?.thank_you_ready === false && (
+      !submission.ops_application_number || submission.ops_application_number !== resultState.result.applicationNumber ||
+      !submission.signed_at || !Number.isFinite(Date.parse(submission.signed_at)) ||
+      !/^[a-f0-9]{64}$/i.test(submission.signature_snapshot_sha256 ?? '')
+    ))
   ) {
     return { status: 'blocked', message: 'submission_customer_identity_mismatch' }
   }
@@ -338,7 +345,7 @@ export async function resumePortalOnboardingFromResultProof(input: {
       externalCustomerId: submission.external_customer_id,
       email,
       metadata: {
-        source: 'verified_checkout_portal_claim',
+        source: 'website_portal_onboarding_reconciliation',
         submission_attempt_id: submissionAttemptId,
         application_number: submission.ops_application_number,
       },

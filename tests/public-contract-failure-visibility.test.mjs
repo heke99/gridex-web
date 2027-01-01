@@ -389,6 +389,7 @@ const legalCalls = []
 let legalRateAllowed = false
 let legalRateSource = 'shared'
 const legalModules = {
+  '@/lib/website/orderConfirmation': { reviewForBundle: () => null },
   'next/server': { NextResponse: Response },
   '@/lib/website/checkoutRateLimit': { checkoutRateLimitResponse },
   '@/lib/security/rateLimit': {
@@ -444,5 +445,5 @@ assert.deepEqual(legalCalls, ['quota', 'quota'])
 legalRateAllowed = true
 const legalResponse = await legalRequest('?offer_reference=%20valid%20')
 assert.equal(legalResponse.status, 200)
-assert.deepEqual(await legalResponse.json(), { data: { offer_reference: 'valid' } })
+assert.deepEqual(await legalResponse.json(), { data: { offer_reference: 'valid', orderReview: null } })
 assert.deepEqual(legalCalls, ['quota', 'quota', 'quota', 'valid'])

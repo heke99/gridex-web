@@ -1,3 +1,4 @@
+import { checkoutRateLimitResponse } from '@/lib/website/checkoutRateLimit'
 import { NextResponse } from 'next/server'
 import { supabaseService } from '@/lib/supabase/service'
 import { checkRateLimit, clientIpFromHeaders } from '@/lib/security/rateLimit'
@@ -84,10 +85,11 @@ export async function POST(req: Request) {
       windowMs: 15 * 60 * 1000,
     })
     if (!rate.allowed) {
-      return NextResponse.json(
-        { error: 'För många meddelanden på kort tid. Vänta en stund och försök igen.' },
-        { status: 429 }
-      )
+      const { code, init } = checkoutRateLimitResponse(rate)
+      const message = code === 'rate_limit_unavailable'
+        ? 'Kundservice är tillfälligt otillgänglig. Försök igen om en stund.'
+        : 'För många försök. Vänta en stund och försök igen.'
+      return NextResponse.json({ error: message, code }, init)
     }
 
     const userAgent = h.get('user-agent')

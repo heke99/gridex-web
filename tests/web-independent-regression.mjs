@@ -58,7 +58,7 @@ test('recovery hides only account existence, never delivery and rate-limit failu
 });
 test('support rejects excess input before RPC and preserves the complete allowed message',async()=>{
  let calls=0;
- const h=harness('app/api/support/public/route.ts',{'next/server':{NextResponse},'@/lib/api/webBoundary':webBoundary,'@/lib/supabase/service':{supabaseService:{rpc:async(_,args)=>{calls++;assert.equal(args.p_message.length,4000);return {data:'ticket',error:null}}}},'@/lib/security/rateLimit':{clientIpFromHeaders:()=>null,checkRateLimit:async()=>({allowed:true})},'@/lib/ops/client':{hashIp:()=>null},'node:crypto':nodeCrypto},{Headers});
+ const h=harness('app/api/support/public/route.ts',{'@/lib/website/checkoutRateLimit':{checkoutRateLimitResponse:assert.fail},'next/server':{NextResponse},'@/lib/api/webBoundary':webBoundary,'@/lib/supabase/service':{supabaseService:{rpc:async(_,args)=>{calls++;assert.equal(args.p_message.length,4000);return {data:'ticket',error:null}}}},'@/lib/security/rateLimit':{clientIpFromHeaders:()=>null,checkRateLimit:async()=>({allowed:true})},'@/lib/ops/client':{hashIp:()=>null},'node:crypto':nodeCrypto},{Headers});
  const payload={client_operation_id:webcrypto.randomUUID(),name:'Test',email:'test@example.invalid',subject:'Test',message:'A'.repeat(4001)};
  const request=()=>new Request('https://gridex.se/api/support/public',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://gridex.se'},body:JSON.stringify(payload)});
  assert.equal((await h.exports.POST(request())).status,400);assert.equal(calls,0);
@@ -234,7 +234,7 @@ test('dashboard retry re-fetches without a write; only confirmed repair retries 
 test('signup starts catalogue, checkout and Auth reads together and isolates their failures', async () => {
   const file = 'app/(public)/teckna-avtal/page.tsx'
   const source = fs.readFileSync(resolve(root, file), 'utf8')
-  const boundaries = Object.fromEntries([...source.matchAll(/from "([^"]+)"/g)].map(([, name]) => [name, {}]))
+  const boundaries = Object.fromEntries([...source.matchAll(/from ["']([^"']+)["']/g)].map(([, name]) => [name, {}]))
   const reads = Object.fromEntries(['catalogue', 'checkout', 'auth'].map(key => [key, Promise.withResolvers()]))
   const started = []
   const start = key => {
@@ -255,6 +255,12 @@ test('signup starts catalogue, checkout and Auth reads together and isolates the
     '@/lib/content/faq': { checkoutFaqItems: [] },
   })
   const h = harness(file, boundaries, { console: { error() {} } })
+  boundaries['next/navigation'] = { redirect: url => { throw new Error(url) } }
+  for (const key of ['offer','checkout']) {
+    const direct = harness(file, boundaries)
+    await assert.rejects(direct.render({ searchParams: Promise.resolve({ [key]: ['one','two'] }) }), /invalid_link/)
+    assert.deepEqual(started, [])
+  }
   const page = h.render({ searchParams: Promise.resolve({ checkout: 'synthetic-link' }) })
   await new Promise(resolve => setImmediate(resolve))
   try {
