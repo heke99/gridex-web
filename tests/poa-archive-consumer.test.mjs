@@ -102,9 +102,58 @@ for (const query of ['limit=0', 'limit=101', 'limit=1&limit=2', 'cursor=' + 'a'.
   })
 }
 
-test('closed response validation rejects private storage metadata', async t => {
-  setup(t, async () => { const x = listing(); x.data[0].storage_path = 'private/path'; return Response.json(x) })
-  await assert.rejects(() => client.listPoaArchives({ userId: user }), e => e.status === 502)
+// Ops API document 2027-01-01.2 adds these three fields to each item in the list.
+const newListFields = { contract_reference: 'contract_synthetic', facility_reference: null, signed_scopes: ['supplier_switch'] }
+for (const [version, added] of [['2026-12-29.1', {}], ['2027-01-01.2', newListFields]]) {
+  test('customer list and page work against Ops API document ' + version, async t => {
+    setup(t, async () => { const x = listing(); Object.assign(x.data[0], added); return Response.json(x) })
+    assert.deepEqual(await client.listPoaArchives({ userId: user }), listing())
+    const response = await listRoute.GET(new Request('https://gridex.synthetic.invalid/api/web/customer/powers-of-attorney/evidence'))
+    assert.equal(response.status, 200)
+    assert.deepEqual(Object.keys((await response.json()).data[0]).sort(), Object.keys(summary).sort())
+    const html = renderToStaticMarkup(await ArchiveDocuments({ data: loadPoaArchiveDocuments() }))
+    assert.ok(html.includes('Verifikationsnummer: ' + reference)); assert.ok(!html.includes('kan inte hämtas just nu'))
+  })
+}
+
+test('unknown fields at every level are dropped and never reach the customer', async t => {
+  const extend = value => {
+    value.storage_path = 'private/path'
+    for (const row of [value.data].flat()) row.storage_path = 'private/path'
+    if (value.page) value.page.storage_path = 'private/path'
+    return value
+  }
+  setup(t, async url => Response.json(extend(new URL(url).pathname === listPath ? listing() : detail())))
+  const list = await listRoute.GET(new Request('https://gridex.synthetic.invalid/api/web/customer/powers-of-attorney/evidence'))
+  assert.equal(list.status, 200); assert.ok(!(await list.text()).includes('private/path'))
+  const single = await read(); assert.equal(single.status, 200)
+  const body = await single.json(); assert.ok(!JSON.stringify(body).includes('private/path'))
+  assert.deepEqual(body.data.signed_scopes, ['facility_information_lookup'])
+})
+
+for (const [name, change] of [
+  ['missing field', x => { delete x.data[0].consent_status }],
+  ['wrong type', x => { x.data[0].consent_status = 1 }],
+  ['unknown status', x => { x.data[0].archive_status = 'approved' }],
+  ['bad checksum', x => { x.data[0].archived_sha256 = 'abc' }],
+  ['foreign link', x => { x.data[0].download_url = 'https://other.invalid/file' }],
+  ['list is not a list', x => { x.data = {} }],
+  ['item is not an object', x => { x.data = [null] }],
+  ['too many items', x => { x.data = Array.from({ length: 101 }, () => ({ ...x.data[0] })) }],
+  ['missing page', x => { delete x.page }],
+  ['bad page limit', x => { x.page.limit = 101 }],
+  ['unsupported response version', x => { x.contract_schema_version = '2099-01-01.1' }],
+]) {
+  test('known list requirements still apply next to new fields: ' + name, async t => {
+    setup(t, async () => { const x = listing(); Object.assign(x.data[0], newListFields); change(x); return Response.json(x) })
+    await assert.rejects(() => client.listPoaArchives({ userId: user }), e => e.status === 502)
+  })
+}
+
+test('known detail requirements still apply next to new fields', async t => {
+  const invalid = detail(); invalid.data.new_field = true; invalid.data.signed_scopes = 'supplier_switch'
+  setup(t, async () => Response.json(invalid))
+  assert.equal((await read()).status, 502)
 })
 
 test('cursor is passed opaquely and metadata links are rewritten to the local authenticated proxy', async t => {
