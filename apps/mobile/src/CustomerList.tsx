@@ -7,7 +7,8 @@ export function ContractSummary({row,theme:t}:{row:CustomerRow;theme:MobileTheme
  const dates = [ ['Önskat startdatum',row.requestedStartDate], ['Bekräftat startdatum',row.confirmedStartDate], ['Faktiskt startdatum',row.actualStartDate] ] as const;
  const prices = [ [row.priceModel==='mixed'?'Fast del':'Fast energipris',row.fixedPrice,'öre/kWh'], ['Påslag',row.markup,'öre/kWh'], ['Rörlig avgift',row.variableFee,'öre/kWh'],
   ['Månadsavgift',row.monthlyFee,'kr/mån'], ['Fakturaavgift',row.invoiceFee,'kr/faktura'],
-  ['Bindningstid',row.bindingMonths,'månader'], ['Uppsägningstid',row.noticeMonths,'månader'] ] as const;
+  ['Bindningstid',row.bindingMonths,'månader'], 
+  typeof row.noticeDays==='number' ? ['Uppsägningstid',row.noticeDays,row.noticeDays===1?'dag':'dagar'] : ['Uppsägningstid',row.noticeMonths,'månader'] ] as const;
  const label = row.lifecycle === 'current' ? 'Gällande avtal' : row.lifecycle === 'upcoming' ? 'Kommande avtal' : row.lifecycle === 'ended' ? 'Avslutat avtal' : row.lifecycle === 'unconfirmed' ? 'Leveransstatus behöver bekräftas' : null;
  return <View style={{gap:6}}>
   {label && <Text style={{color:t.text}}>{label}</Text>}

@@ -62,3 +62,13 @@ for (const resource of ['sites', 'invoices']) {
     assert.deepEqual((await response.json()).data[resource], []);
   });
 }
+
+test('notice in days is sent alone so installed apps never show zero months', () => {
+  const contract = terms => normalizeResource('contracts', { data: [{ contract_reference: 'contract-1', status: 'active', ...terms }] })[0];
+  const days = contract({ notice_days: 14, notice_months: 0 });
+  assert.equal(days.noticeDays, 14); assert.equal(Object.hasOwn(days, 'noticeMonths'), false);
+  for (const notice_months of [0, 1]) {
+    const months = contract({ notice_months });
+    assert.equal(months.noticeMonths, notice_months); assert.equal(Object.hasOwn(months, 'noticeDays'), false);
+  }
+});

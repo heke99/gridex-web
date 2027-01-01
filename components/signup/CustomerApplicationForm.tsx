@@ -20,7 +20,7 @@ import { invoiceContactErrors } from "@/lib/website/invoiceContact";
 import type { PublicLegalRequirement } from "@/lib/website/publicContractContract";
 import { lockedLegalDocumentLinks } from "@/lib/website/lockedLegalDocumentLinks";
 import type { WebsiteCustomerType } from "@/lib/website/customerType";
-import { websitePriceOptionTermRows } from "@/lib/website/priceOptionTerms";
+import { QUOTE_NOTICE_MISSING, quoteLacksNoticeDays, websitePriceOptionTermRows } from "@/lib/website/priceOptionTerms";
 import { CUSTOMER_MARKET_SETTLEMENT_NOTICE, CUSTOMER_PRODUCTION_SETTLEMENT_NOTICE, isMarketSettledContract } from "@/lib/website/customerFacingCopy";
 import type { WebsiteConsumptionProfile } from "@/lib/website/consumptionEstimator";
 import {
@@ -382,8 +382,11 @@ export default function CustomerApplicationForm({
     authenticatedEmail && form.email.trim() && authenticatedEmail.toLowerCase() !== form.email.trim().toLowerCase(),
   );
   const legalRefreshBlocked = Boolean(submissionState.legalRefresh?.blockedVersion && submissionState.legalRefresh.blockedVersion === legalBundle.bundleVersion);
+  const noticeMissing = Boolean(pricingPreview && selectedContract && quoteLacksNoticeDays({
+    notice_period_days: selectedContract.noticePeriodDays, price_options: selectedContract.priceOptions ?? [],
+  }, pricingPreview));
   const hasPricingPreview = Boolean(
-    !legalRefreshBlocked && quoteValid &&
+    !legalRefreshBlocked && quoteValid && !noticeMissing &&
     (!pricingPreview?.legal_bundle_version || pricingPreview.legal_bundle_version === legalBundle.bundleVersion) &&
     pricingPreview?.pricing_token &&
     (pricingPreview.contract.offer_reference ?? pricingPreview.contract.slug) === selectedContract?.offerReference,
@@ -419,7 +422,7 @@ export default function CustomerApplicationForm({
 
   function validateDetails(): boolean {
     const next = invoiceContactErrors(form, separateInvoiceEmail, separateBillingAddress);
-    if (!selectedContract || !hasPricingPreview) next.pricing = "Välj ett avtal och hämta priset innan du fortsätter.";
+    if (!selectedContract || !hasPricingPreview) next.pricing = noticeMissing ? QUOTE_NOTICE_MISSING : "Välj ett avtal och hämta priset innan du fortsätter.";
     if (!legalReady && !legalBundle.powerOfAttorneyUnavailable) next.legal = "Avtalets juridiska underlag är inte komplett. Välj ett annat avtal eller kontakta kundservice.";
     if (!form.first_name.trim()) next.first_name = customerType === 'business' ? "Ange firmatecknarens förnamn." : "Ange ditt förnamn.";
     if (!form.last_name.trim()) next.last_name = customerType === 'business' ? "Ange firmatecknarens efternamn." : "Ange ditt efternamn.";
@@ -550,6 +553,7 @@ export default function CustomerApplicationForm({
                 Ändra pris eller adress
               </button>
             </div>
+            {noticeMissing && <p role="alert" className="mt-3 font-semibold">{QUOTE_NOTICE_MISSING}</p>}
           </div>
 
           {customerType === 'business' ? (
@@ -730,7 +734,7 @@ export default function CustomerApplicationForm({
                   <ReviewRow label="Typ" value={publicContractTypeLabel(selectedContract?.type)} />
                   {activeDisplay?.rows.filter((row) =>
                     !['binding_period_months', 'automatic_renewal', 'price_option_terms_notice'].includes(row.key) &&
-                    !((pricingPreview?.price_option_terms?.notice_days != null || pricingPreview?.price_option_terms?.notice_months != null)
+                    !((noticeMissing || pricingPreview?.price_option_terms?.notice_days != null || pricingPreview?.price_option_terms?.notice_months != null)
                       && ['notice_period_days', 'notice_period_months'].includes(row.key))
                   ).map((row) => <ReviewRow key={row.key} label={row.label} value={row.formatted} />)}
                   {pricingPreview?.price_option_terms && websitePriceOptionTermRows(pricingPreview.price_option_terms).map(({ label, value }) => (
@@ -739,6 +743,7 @@ export default function CustomerApplicationForm({
                   {pricingPreview && !pricingPreview.price_option_terms && (
                     <ReviewRow label="Bindning och förlängning" value="Se avtalsdokumenten för det sparade prisunderlaget." />
                   )}
+                  {noticeMissing && <ReviewRow label="Uppsägningstid" value="Hämta ett nytt pris" />}
                   <ReviewRow label="Elområde" value={quoteContext.price_area_code} />
                   <ReviewRow label={selectedContract?.energyDirection === "production" ? "Årsproduktion" : "Årsförbrukning"} value={`${(quoteContext.consumption_profile?.annual_kwh ?? quoteContext.estimated_monthly_kwh * 12).toLocaleString('sv-SE', { maximumFractionDigits: 0 })} kWh/år`} />
                   <ReviewRow label={selectedContract?.energyDirection === "production" ? "Produktionsunderlag" : "Förbrukningsunderlag"} value={selectedContract?.energyDirection === "production" ? "Angiven årsproduktion" : consumptionSourceLabel(quoteContext.consumption_profile)} />

@@ -31,15 +31,28 @@ export function verifiedPriceOptionTerms(
   const terms = {
     binding_months: option.binding_months,
     ...(option.notice_days != null ? { notice_days: option.notice_days }
-      : (contract.notice_period_days != null || contract.price_options?.some(item => item.notice_days != null || item.notice_months !== option.notice_months)) && option.notice_months != null ? { notice_months: option.notice_months } : {}),
+      : contract.price_options?.some(item => item.notice_days != null || item.notice_months !== option.notice_months) && option.notice_months != null ? { notice_months: option.notice_months } : {}),
     auto_renew_enabled: option.auto_renew_enabled,
     renewal_term_months: option.renewal_term_months,
   }
   if ((option.notice_days != null && option.notice_months !== 0) ||
     !isWebsitePriceOptionTerms(terms) ||
     (contract.binding_period_months != null && contract.binding_period_months !== terms.binding_months) ||
+    (contract.notice_period_days != null && contract.notice_period_days !== option.notice_days) ||
     (contract.automatic_renewal != null && contract.automatic_renewal !== terms.auto_renew_enabled)) return null
   return terms
+}
+
+export const QUOTE_NOTICE_MISSING = 'Priset behöver räknas om så att rätt uppsägningstid visas. Gå tillbaka till prissteget och hämta ett nytt pris.'
+
+/** A saved quote without a notice period cannot prove acceptance of a notice period in days. */
+export function quoteLacksNoticeDays(
+  contract: Pick<OpsPublicContract, 'notice_period_days' | 'price_options'>,
+  quote: { price_option_reference?: string | null; price_option_terms?: WebsitePriceOptionTerms },
+): boolean {
+  const option = contract.price_options?.find(item => item.price_option_reference === quote.price_option_reference)
+  return (contract.notice_period_days ?? option?.notice_days) != null &&
+    quote.price_option_terms?.notice_days == null && quote.price_option_terms?.notice_months == null
 }
 
 export function websiteCatalogPriceTerms(contract: OpsPublicContract) {

@@ -8,6 +8,7 @@ import { createWebsiteCheckoutContext, prepareWebsiteCheckoutHandoff, readWebsit
 import { checkoutHandoffContext } from '@/lib/website/checkoutHandoffContext'
 import { MAX_WEBSITE_PRICING_TOKEN_LENGTH } from '@/lib/website/pricingQuote'
 import { validateCanonicalWebsiteQuote } from '@/lib/website/canonicalQuoteValidation'
+import { QUOTE_NOTICE_MISSING } from '@/lib/website/priceOptionTerms'
 import { buildPublicContractDisplay } from '@/lib/website/publicContractDisplay'
 import { parseRequestedStartSelection, PAST_REQUESTED_START_MESSAGE } from '@/lib/website/requestedStart'
 import {
@@ -131,6 +132,9 @@ async function handlePost(req: Request) {
       location,
     }, { signal, audit: 'checkout-context' }))
     if (!verified.ok) {
+      if (verified.reason === 'quote_notice_missing') {
+        return NextResponse.json({ error: QUOTE_NOTICE_MISSING, code: verified.reason }, { status: 409 })
+      }
       return NextResponse.json({ error: 'Prisunderlaget kunde inte kontrolleras automatiskt. Försök igen.' }, { status: 409 })
     }
     if (

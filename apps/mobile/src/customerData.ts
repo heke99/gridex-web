@@ -46,7 +46,7 @@ const fields: Record<Resource, string[]> = {
   support: ['title', 'description', 'status', 'createdAt', 'updatedAt'],
 };
 const contractText = ['requestedStartDate', 'confirmedStartDate', 'actualStartDate', 'facilityReference', 'lifecycle', 'energyDirection', 'priceModel', 'priceArea', 'autoRenew'];
-const contractNumbers = ['monthlyFee', 'invoiceFee', 'fixedPrice', 'markup', 'variableFee', 'bindingMonths', 'noticeMonths'];
+const contractNumbers = ['monthlyFee', 'invoiceFee', 'fixedPrice', 'markup', 'variableFee', 'bindingMonths', 'noticeDays', 'noticeMonths'];
 
 export function electricityInvoicePeriod(start: unknown, end: unknown): {periodStart?: string; periodEnd?: string} {
   const date = (value: unknown) => {

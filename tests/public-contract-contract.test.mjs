@@ -396,3 +396,15 @@ for (const days of [0, -1, 366, 1.5]) {
   assert.equal(verifiedPriceOptionTerms({}, { ...TEST_PRICE_OPTION, notice_months: 0, notice_days: days }), null)
 }
 assert.equal(verifiedPriceOptionTerms({}, { ...TEST_PRICE_OPTION, notice_days: 14 }), null)
+
+// Days on the offer block a price option that only has months or other days, as for binding time.
+const monthOption = { ...TEST_PRICE_OPTION, notice_months: 1 }, dayOption = daysOffer.price_options[0]
+assert.equal(verifiedPriceOptionTerms({ notice_period_days: 14 }, monthOption), null)
+assert.equal(verifiedPriceOptionTerms({ notice_period_days: 30 }, dayOption), null)
+assert.equal(verifiedPriceOptionTerms({ notice_period_days: 14 }, dayOption).notice_days, 14)
+assert.ok(verifiedPriceOptionTerms({}, monthOption))
+const blockedDays = buildPublicContractDisplay({ ...daysOffer, notice_period_days: 14, price_options: [monthOption] })
+assert.equal(blockedDays.onlineReady, false)
+assert.ok(blockedDays.rows.every(row => !row.key.startsWith('notice_period')))
+const mixedDisplay = buildPublicContractDisplay({ ...daysOffer, price_options: [monthOption, { ...dayOption, price_option_reference: 'other_option' }] })
+assert.equal(mixedDisplay.rows.find(row => row.key === 'price_option_terms_notice').label, 'Bindning, uppsägning och förlängning')

@@ -546,7 +546,7 @@ export function buildPublicContractPresentation(contract: OpsPublicContract): Pu
 
   addNumberRow(rows, 'binding_period_months', 'Bindningstid', terms.bindingMonths, 'months')
   addAutomaticRenewalRow(rows, terms.autoRenew)
-  if (terms.varyByOption) addTextRow(rows, 'price_option_terms_notice', 'Bindning och förlängning', 'Visas för ditt prisalternativ')
+  if (terms.varyByOption) addTextRow(rows, 'price_option_terms_notice', 'Bindning, uppsägning och förlängning', 'Visas för ditt prisalternativ')
 
   if (!usesPublishedComponents && Object.keys(contract.pricing_visibility ?? {}).length > 0) {
     const aliases: Record<string, string[]> = {
