@@ -13,6 +13,8 @@ test('standalone export runs outside repository and excludes customer/config fil
     const destination = join(directory, 'standalone');
     await exportMobileFoundation(destination);
     assert.deepEqual((await readdir(destination)).sort(), ['README.md', 'package.json', 'src', 'test']);
+    const exportedSource = await readdir(join(destination, 'src'));
+    for (const file of ['customerDetails.ts', 'invoiceAdjustments.ts']) assert.ok(exportedSource.includes(file), file);
     const childEnv = { ...process.env };
     delete childEnv.NODE_TEST_CONTEXT;
     const { stdout } = await promisify(execFile)(process.execPath, ['--test', '--test-reporter=tap', 'test/brand.test.mjs'], { cwd: destination, env: childEnv });

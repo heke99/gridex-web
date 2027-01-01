@@ -1,6 +1,6 @@
 export type InvoiceLine = { reference: string; description: string | null; quantity: number | null; unitPrice: number | null; amountExVat: number | null; vatAmount: number | null; amountIncVat: number | null };
 export type InvoiceDocument = { reference: string; title: string | null; type: string | null; available: boolean };
-export type InvoiceDetail = {
+export type InvoiceDetail = import('./invoiceAdjustments').InvoiceAdjustments & {
   reference: string; number: string | null; status: string | null; currency: string | null;
   amount: number | null; amountExVat?: number | null; vatAmount?: number | null; dueDate: string | null; paidAt?: string | null; issuedAt: string | null; periodStart: string | null; periodEnd: string | null;
   lines: InvoiceLine[]; documents: InvoiceDocument[];

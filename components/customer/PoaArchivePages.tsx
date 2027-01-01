@@ -1,5 +1,6 @@
 'use client'
 
+import { powerOfAttorneyScopeLabel, powerOfAttorneyStatusLabel } from '@/packages/mobile-foundation/src/customerDetails'
 import type { PoaArchiveList } from '@/lib/ops/client/poaArchive'
 import { useDocumentSectionPage, validDocumentCursor } from './useDocumentSectionPage'
 
@@ -50,7 +51,13 @@ export default function PoaArchivePages({ initialPage, initialCursor, documentCu
         const download = item.archive_status === 'archived_unverified' ? item.download_url : null
         return (
           <article key={item.power_of_attorney_reference} className="rounded-3xl border border-white/10 bg-black/30 p-6">
-            <h3 className="font-medium">Fullmakt för anläggningsuppgifter</h3>
+            <h3 className="font-medium">Fullmakt</h3>
+            <dl className="mt-2 space-y-1 break-words text-sm text-white/75">
+              {item.consent_status && <div><dt className="inline">Status </dt><dd className="inline">{powerOfAttorneyStatusLabel(item.consent_status)}</dd></div>}
+              {item.signed_scopes && <div><dt className="inline">Omfattning vid godkännandet </dt><dd className="inline">{item.signed_scopes.map(powerOfAttorneyScopeLabel).join(', ') || 'Inga befogenheter'}</dd></div>}
+              {item.contract_reference && <div><dt className="inline">Avtal </dt><dd className="inline">{item.contract_reference}</dd></div>}
+              {item.facility_reference && <div><dt className="inline">Anläggning </dt><dd className="inline">{item.facility_reference}</dd></div>}
+            </dl>
             {item.verification_reference ? (
               <p className="mt-2 break-all text-xs text-white/60">Verifikationsnummer: {item.verification_reference}</p>
             ) : null}

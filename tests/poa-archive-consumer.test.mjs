@@ -343,3 +343,64 @@ test('aborting a PDF download stops OPS body reading after the first chunk', asy
   assert.equal(pulls, 2)
   assert.equal(calls, 1)
 })
+
+test('archive scope belongs to the displayed contract and is never inferred from the file title', async () => {
+  const x = listing()
+  Object.assign(x.data[0], newListFields, { facility_reference: 'site-one', consent_status: 'revoked' })
+  const html = renderToStaticMarkup(await ArchiveDocuments({ data: Promise.resolve(x) }))
+  assert.match(html, /Leverantörsbyte/)
+  assert.match(html, /Återkallad/)
+  assert.match(html, /contract_synthetic/)
+  assert.match(html, /site-one/)
+  assert.doesNotMatch(html, /Inhämtning av anläggningsuppgifter/)
+})
+
+test('verified native archive page to PDF, fresh assertion, integrity headers and error paths', async t => {
+  const { GET: list } = await import('../app/api/mobile/customer/archive/route.ts')
+  const { GET: download } = await import('../app/api/mobile/customer/archive/[id]/route.ts')
+  const { parseCustomerRows } = await import('../apps/mobile/src/customerData.ts')
+  const base = 'https://mobile.example.invalid/api/mobile/customer/archive'
+  const headers = {authorization:'Bearer synthetic-archive-token'}
+  const params = {params:Promise.resolve({id:reference})}
+  const assertions = new Set()
+  process.env.GRIDEX_MOBILE_API_ENABLED = 'true'
+  t.after(() => { delete process.env.GRIDEX_MOBILE_API_ENABLED })
+  setup(t, async (url, init) => {
+    const target = new URL(url)
+    const h = new Headers(init.headers)
+    assert.equal(h.get('x-gridex-customer-portal-user-id'),user)
+    const assertion = h.get('x-gridex-customer-assertion')
+    assert.ok(assertion && !assertions.has(assertion))
+    assertions.add(assertion)
+    if (target.pathname === listPath) {
+      assert.equal(target.searchParams.get('cursor'), 'page+/=')
+      const x = listing()
+      Object.assign(x.data[0], newListFields)
+      return Response.json(x)
+    }
+    assert.equal(target.pathname, listPath + '/' + reference)
+    assert.equal(target.searchParams.get('format'), 'pdf')
+    return pdfResponse()
+  })
+  assert.equal((await list(new Request(base))).status,401)
+  assert.equal((await list(new Request(base+'?userId=unexpected',{headers}))).status,400)
+  const result = await list(new Request(base+'?cursor=page%2B%2F%3D',{headers}))
+  assert.equal(result.status,200)
+  const body = await result.json()
+  assert.doesNotMatch(JSON.stringify(body),/download_url|api\/v1|signer_ip|authorization/)
+  const [entry] = parseCustomerRows('archive',body)
+  assert.equal(entry.scope,'supplier_switch')
+  assert.equal(entry.contractReference,'contract_synthetic')
+  assert.equal(entry.digest,hash)
+  const get = () => download(new Request(base+'/'+encodeURIComponent(entry.verification),{headers}),params)
+  const response = await get()
+  assert.equal(response.status,200)
+  assert.match(response.headers.get('cache-control'), /private.*no-store/)
+  assert.equal(response.headers.get('x-gridex-verification-reference'),entry.verification)
+  assert.equal(response.headers.get('x-gridex-document-sha256'),entry.digest)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),pdf)
+  assert.equal(assertions.size,2)
+  globalThis.__poaArchiveTestUser = null
+  assert.equal((await get()).status,401)
+  assert.equal(assertions.size,2)
+})

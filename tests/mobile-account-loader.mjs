@@ -13,6 +13,21 @@ const chargingPushStubs = {
 };
 
 export async function resolve(specifier, context, next) {
+  if (context.parentURL?.endsWith('/archivePdf.ts')) {
+    if (specifier === 'expo-file-system') return { url: moduleUrl(`
+      export const Paths = { cache:'file:///cache' };
+      export class File {
+        constructor(path, name) { this.uri = path + '/' + name; }
+        create() { this.exists = true; }
+        write(bytes) { globalThis.__mobileFixture.pdf = bytes; }
+        delete() { this.exists = false; globalThis.__mobileFixture.pdf = null; }
+      }`), shortCircuit: true };
+    if (specifier === 'expo-sharing') return { url: moduleUrl(`
+      export const isAvailableAsync = async () => true;
+      export const shareAsync = (...args) => globalThis.__mobileFixture.share(...args);
+    `), shortCircuit: true };
+    if (specifier === 'expo-crypto') return { url: moduleUrl("export const randomUUID = () => 'synthetic';"), shortCircuit: true };
+  }
   if (chargingPushView(context.parentURL)) {
     if (specifier === 'react-native') return { url: moduleUrl(`
       export const ActivityIndicator='ActivityIndicator', Image='Image', InputAccessoryView='InputAccessoryView', Pressable='Pressable',

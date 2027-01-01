@@ -3,7 +3,7 @@ import { formatCustomerDate } from '../../../packages/mobile-foundation/src/cust
 import { contractStatusLabel, customerDocumentStatusLabel, customerInvoiceStatusLabel, customerSiteStatusLabel, customerSupportStatusLabel, powerOfAttorneyStatusLabel, statusLabel } from '../../../packages/mobile-foundation/src/customerDetails';
 import { chargingInvoiceStatusLabels } from '../../../packages/mobile-foundation/src/chargingInvoices';
 const statusLabels: Partial<Record<Resource, (status: string) => string>> = {
- contracts: contractStatusLabel, sites: customerSiteStatusLabel, support: customerSupportStatusLabel, documents: customerDocumentStatusLabel, powers: powerOfAttorneyStatusLabel,
+ contracts: contractStatusLabel, sites: customerSiteStatusLabel, support: customerSupportStatusLabel, documents: customerDocumentStatusLabel, powers: powerOfAttorneyStatusLabel, archive: powerOfAttorneyStatusLabel,
  notifications: status => status === 'read' ? 'Läst' : status === 'unread' ? 'Oläst' : 'Lässtatus saknas',
 };
 /** Unknown codes get a neutral text. A code is never shown to the customer. */
@@ -20,7 +20,8 @@ const searchFields: Partial<Record<Resource, string[]>> = {
  support: ['title', 'description'],
  contracts: ['name'],
  sites: ['address', 'postalCode', 'city', 'facilityId'],
- documents: ['title', 'type'],
+ documents: ['title', 'type', 'contractReference'],
+ archive: ['verification', 'contractReference', 'facilityReference'],
  notifications: ['title', 'message'],
 };
 

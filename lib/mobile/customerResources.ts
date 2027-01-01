@@ -1,3 +1,4 @@
+import { invoiceAdjustments } from '../../packages/mobile-foundation/src/invoiceAdjustments'
 import { customerContractPriceModel, customerContractProjections } from '../customerPortal/contractProjection';
 import { projectInvoicePeriod } from '../../packages/customer-backend/projection.mjs';
 
@@ -41,6 +42,7 @@ export function normalizeResource(resource: Resource, payload: unknown): Row[] {
         facilityId: text(row, 'facility_id'), priceArea: text(row, 'price_area'), status: text(row, 'status') };
     }
     return { reference, number: text(row, 'invoice_number'), status: text(row, 'status'),
+      ...invoiceAdjustments(row, 'ops'),
       amount: typeof row.amount_inc_vat === 'number' && Number.isFinite(row.amount_inc_vat) ? row.amount_inc_vat : null,
       currency: text(row, 'currency'), dueDate: text(row, 'due_date'), paidAt: text(row, 'paid_at'),
       ...projectInvoicePeriod(row.period_start, row.period_end) };

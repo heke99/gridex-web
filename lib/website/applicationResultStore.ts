@@ -6,6 +6,7 @@ import {
   randomBytes,
 } from 'node:crypto'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
+import { signedCheckout } from './checkoutReceipt'
 import type { OpsCustomerApplicationResult } from '@/lib/ops/client/types'
 import { scopedSupabaseService } from '@/lib/supabase/service'
 import { websiteServerSigningKeyring } from '@/lib/website/serverTokenSecret'
@@ -84,6 +85,11 @@ export type WebsiteApplicationResultReadState =
 const TOKEN_VERSION = 'wr1'
 const CHECKOUT_KEY_TOKEN_VERSION = 'wr2'
 const RESULT_TTL_MS = 24 * 60 * 60_000
+/** Use the initial POST receipt until the first refresh. Older links refresh immediately. */
+export function receiptRefreshDelay(expiresAt: string, now = Date.now()) {
+  const age = now - (Date.parse(expiresAt) - RESULT_TTL_MS)
+  return Number.isFinite(age) && age >= 0 ? Math.max(0, 15_000 - age) : 0
+}
 const RECEIPT_STORAGE_TIMEOUT_MS = 2_500
 const MAX_TOKEN_LENGTH = 12_000
 type ResultTokenVersion = typeof TOKEN_VERSION | typeof CHECKOUT_KEY_TOKEN_VERSION
@@ -133,12 +139,18 @@ function validPublicResult(value: unknown): value is WebsiteApplicationPublicRes
     typeof row.applicationNumber === 'string' &&
     row.applicationNumber.trim().length > 0 &&
     (row.energyDirection === 'consumption' || row.energyDirection === 'production') &&
+    (!row.checkout || row.checkout.application?.application_number === row.applicationNumber) &&
     ((row.checkout?.thank_you_ready === false && ['processing', 'action_required'].includes(row.checkout.page_state)) || (
     row.status === 'accepted' &&
     typeof row.customerNumber === 'string' &&
     row.customerNumber.trim().length > 0 &&
     row.contractStatus === 'signed' &&
-    row.workflowState === 'canonical_data_committed' &&
+    (row.checkout ? signedCheckout(row.checkout) &&
+      row.checkout.application.status === 'accepted' &&
+      Date.parse(row.checkout.agreement.signed_at ?? '') === Date.parse(row.signedAt ?? '') &&
+      row.checkout.agreement.signature_snapshot_sha256 === row.signatureSnapshotSha256 &&
+      (row.workflowState == null || ['canonical_data_committed', 'accepted'].includes(row.workflowState))
+      : row.workflowState === 'canonical_data_committed') &&
     typeof row.signatureSnapshotSha256 === 'string' &&
     /^[a-f0-9]{64}$/i.test(row.signatureSnapshotSha256) &&
     typeof row.signedAt === 'string' &&

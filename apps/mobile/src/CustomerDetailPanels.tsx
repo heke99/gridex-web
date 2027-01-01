@@ -1,3 +1,4 @@
+import { invoiceAdjustmentLines } from '../../../packages/mobile-foundation/src/invoiceAdjustments'
 import { formatCustomerDate, formatCustomerDateTime } from '../../../packages/mobile-foundation/src/customerDate';
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -12,6 +13,8 @@ export function InvoicePanel({ invoice, theme: t, busy, openDocument, back }: { 
     <Pressable accessibilityRole="button" disabled={busy} onPress={back} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: t.accent }}>← Alla fakturor</Text></Pressable>
     <Text accessibilityRole="header" style={[text, { fontSize: 22 }]}>Faktura {invoice.number ?? invoice.reference}</Text>
     <Text style={text}>Totalt inklusive moms: {amount(invoice.amount, invoice.currency)}</Text>
+    {invoiceAdjustmentLines(invoice, invoice.status, invoice.paidAt, invoice.amount).map(line =>
+      <Text key={line.label} style={text}>{line.label}: {amount(line.amount, invoice.currency)}</Text>)}
     {invoice.amountExVat != null && <Text style={muted}>Totalt exklusive moms: {amount(invoice.amountExVat, invoice.currency)}</Text>}
     {invoice.vatAmount != null && <Text style={muted}>Moms: {amount(invoice.vatAmount, invoice.currency)}</Text>}
     <Text style={muted}>Status: {customerInvoiceStatusLabel(invoice.status)}</Text>

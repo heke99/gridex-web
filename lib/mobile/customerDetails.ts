@@ -1,3 +1,4 @@
+import { invoiceAdjustments } from '../../packages/mobile-foundation/src/invoiceAdjustments'
 import type { InvoiceDetail, SupportCase, SupportDetail } from '../../packages/mobile-foundation/src/customerDetails';
 
 export const record = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -32,9 +33,10 @@ export function documentAllowsLookup(row: Record<string, unknown>, origins: read
   const status = text(row, 'status')
   if (status && ['revoked', 'deleted', 'withdrawn', 'draft', 'pending', 'unpublished', 'unavailable'].includes(status)) return false
   // A list can omit the link pending a fresh lookup. Explicit null means no link.
-  if (invoiceAttachment && row.secure_url === null) return false
+  if (!origins.length) return false
+  if (Object.hasOwn(row, 'secure_url')) return approvedDocumentUrl(row.secure_url, origins) !== null
   if (status && ['available', 'published', 'sent', 'signed', 'released'].includes(status)) return true
-  return (!status && invoiceAttachment && !Object.hasOwn(row, 'secure_url')) || approvedDocumentUrl(row.secure_url, origins) !== null
+  return !status && invoiceAttachment
 }
 
 function invoiceData(payload: unknown, expected: string) {
@@ -49,6 +51,7 @@ export function invoiceDetail(payload: unknown, expected: string, origins: reado
   if (!Array.isArray(lines)) throw new Error('Invalid invoice lines');
   return {
     reference: expected, number: text(invoice, 'invoice_number'), status: text(invoice, 'status'), currency: text(invoice, 'currency'),
+    ...invoiceAdjustments(invoice, 'ops'),
     amount: amount(invoice, 'amount_inc_vat'), amountExVat: amount(invoice, 'amount_ex_vat'), vatAmount: amount(invoice, 'vat_amount'),
     dueDate: text(invoice, 'due_date'), paidAt: text(invoice, 'paid_at'), issuedAt: text(invoice, 'issued_at'), periodStart: text(invoice, 'period_start'), periodEnd: text(invoice, 'period_end'),
     lines: lines.map(value => { const line = record(value); return { reference: reference(line, 'line_reference'), description: text(line, 'description'), quantity: amount(line, 'quantity'), unitPrice: amount(line, 'unit_price'), amountExVat: amount(line, 'amount_ex_vat'), vatAmount: amount(line, 'vat_amount'), amountIncVat: amount(line, 'amount_inc_vat') }; }),

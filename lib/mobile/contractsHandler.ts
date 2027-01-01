@@ -6,13 +6,13 @@ export type MobileContract = { reference: string; name: string | null; status: s
 type Dependencies = {
   enabled: () => boolean;
   authenticate: (token: string, signal: AbortSignal) => Promise<string | null>;
-  contracts: (subject: string, token: string, cursor: string | undefined, signal: AbortSignal) => Promise<unknown[] | { items: unknown[]; page: { hasMore: boolean | null; nextCursor: string | null } }>;
+  contracts: (subject: string, token: string, cursor: string | undefined, signal: AbortSignal) => Promise<Response | unknown[] | { items: unknown[]; page: { hasMore: boolean | null; nextCursor: string | null } }>;
 };
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers });
 
 /** No customer identifiers are accepted from the device, including query strings. */
-export function createContractsHandler(deps: Dependencies, resource: 'contracts' | 'sites' | 'invoices' | 'invoiceDetail' | 'invoiceDocument' | 'support' | 'supportDetail' | 'profile' | 'notifications' | 'documents' | 'powers' | 'acceptances' | 'customerDocument' = 'contracts', allowCursor = false) {
+export function createContractsHandler(deps: Dependencies, resource: 'contracts' | 'sites' | 'invoices' | 'invoiceDetail' | 'invoiceDocument' | 'support' | 'supportDetail' | 'profile' | 'notifications' | 'documents' | 'powers' | 'acceptances' | 'customerDocument' | 'archive' = 'contracts', allowCursor = false) {
   return async (request: Request): Promise<Response> => {
     if (!deps.enabled()) return reply(404, { error: 'Mobilanslutningen är inte aktiverad.' });
     const query = new URL(request.url).searchParams;
@@ -29,6 +29,7 @@ export function createContractsHandler(deps: Dependencies, resource: 'contracts'
       const subject = await withAbort(deps.authenticate(match[1], signal), signal);
       if (!subject) return reply(401, { error: 'Din inloggning behöver förnyas.' });
       const contracts = await withAbort(deps.contracts(subject, match[1], query.get('cursor') ?? undefined, signal), signal);
+      if (contracts instanceof Response) return contracts
       return reply(200, { data: { [resource]: Array.isArray(contracts) ? contracts : contracts.items }, ...(!Array.isArray(contracts) ? { page: contracts.page } : {}) });
     } catch (error) {
       if (request.signal.aborted) return new Response(null, { status: 499, headers });

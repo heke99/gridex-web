@@ -69,7 +69,7 @@ export function mobileFeatureForResource(resource: string): MobileFeature | unde
     case 'invoiceDetail': case 'invoiceDocument': return 'invoices';
     case 'supportDetail': return 'support';
     case 'notifications': return 'inbox';
-    case 'powers': case 'acceptances': case 'customerDocument': return 'documents';
+    case 'powers': case 'archive': case 'acceptances': case 'customerDocument': return 'documents';
     default: return mobileFeatures.find(feature => feature === resource);
   }
 }

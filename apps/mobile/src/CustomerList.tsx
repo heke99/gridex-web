@@ -37,6 +37,7 @@ export function CustomerList({resource,rows,theme:t,children,partial=false}:{par
   contracts: 'Sök avtal',
   sites: 'Sök adress eller anläggnings-ID',
   documents: 'Sök dokument',
+  archive: 'Sök verifikationsnummer, avtal eller anläggning',
   notifications: 'Sök meddelanden',
  };
  const searchLabel = searchLabels[resource];

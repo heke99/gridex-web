@@ -3,6 +3,16 @@ import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
 
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === './customerRuntime' && context.parentURL?.endsWith('/lib/mobile/poaArchive.ts')) {
+    const source = `
+      export const authenticateMobile = async token => token === 'synthetic-archive-token' && globalThis.__poaArchiveTestUser;
+      export const mobileIdentity = async userId => ({ userId });
+    `
+    return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
+  }
+  if (specifier === 'next/cache.js' && context.parentURL?.endsWith('/configRuntime.ts')) {
+    return { url: 'data:text/javascript,export const unstable_cache = (read) => read', shortCircuit: true }
+  }
   if (specifier === 'next/navigation' && context.parentURL?.endsWith('/useDocumentSectionPage.ts')) {
     const source = 'export const useRouter=()=>({refresh(){}}); export const useSearchParams=()=>null;'
     return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }

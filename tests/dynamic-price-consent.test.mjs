@@ -50,7 +50,7 @@ test('risktext före en egen obligatorisk ruta, aldrig ärvd från andra godkän
   visit(form)
   const code = ['dynamicPriceRequired', 'consentScope', 'consents', 'dynamicAccepted', 'allConsentsAccepted', 'submitDisabled']
     .map(name => `const ${name} = ${declarations[name]};`).join('\n')
-  const script = ts.transpileModule(`function review(selectedContract, consentState, quoteContext) {
+  const script = ts.transpileModule(`function review(selectedContract, consentState, quoteContext, customerType = 'private', companySignerAuthorized = false) {
     ${code}
     return { consentScope, submitDisabled, element: (${section}) }
   }`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -76,6 +76,8 @@ test('risktext före en egen obligatorisk ruta, aldrig ärvd från andra godkän
   result.element.props.children.at(-1).props.children[0].props.onChange({ target: { checked: true } })
   Object.assign(current.values, change)
   assert.equal(review(offer, current, quote).submitDisabled, false)
+  assert.equal(review(offer, current, quote, 'business', false).submitDisabled, true)
+  assert.equal(review(offer, current, quote, 'business', true).submitDisabled, false)
   assert.equal(review(offer, current, { quote_attempt_id: 'new' }).submitDisabled, true)
   assert.equal(review({ ...offer, dynamicPriceRequired: false }, current, quote).element, false)
 })

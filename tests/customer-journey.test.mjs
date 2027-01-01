@@ -22,6 +22,7 @@ import { NextRequest } from 'next/server'
 import { proxy } from '../proxy.ts'
 import { OpsError } from '../lib/ops/errors.ts'
 
+process.env.GRIDEX_MOBILE_DOCUMENT_ORIGINS = 'https://files.example.test'
 let state
 
 function renderWithAsyncSections(element) {
@@ -952,4 +953,28 @@ test('the web notification inbox can reach an older unread message through the v
   const invalid = await listNotifications(new Request('https://gridex.invalid/api/web/customer/notifications?cursor=one&cursor=two'))
   assert.equal(invalid.status, 400)
   assert.deepEqual(calls, [null, null, 'next+=/', 'next+=/'])
+})
+
+test('web invoice list separates production and credits, preserves zero and hides paid debt', async () => {
+  const {default: invoices} = await import('../app/dashboard/invoices/page.tsx')
+  const item = { invoice_reference:'invoice_synthetic_issued', invoice_number:'TEST-issued', status:'issued',
+    amount_inc_vat:125, currency:'SEK', amount_to_pay:25, credited_amount:25, remaining_amount:0 }
+  state.resource = async (identity, resource) => {
+    assert.equal(identity.userId, state.user.id)
+    assert.equal(resource, 'invoices')
+    return { data:[item] }
+  }
+  const read = async () => (await renderWithAsyncSections(await invoices({searchParams:Promise.resolve({})})))
+    .replace(/<[^>]+>/g,' ').replace(/\s+/g,' ')
+  const first = await read()
+  assert.match(first,/Belopp inklusive moms 125/)
+  assert.match(first,/Efter produktionsersättning 25/)
+  assert.match(first,/Krediterat 25/)
+  assert.match(first,/Att betala 0/)
+  item.remaining_amount = null
+  assert.doesNotMatch(await read(),/Att betala/)
+  item.remaining_amount = 25
+  item.credited_amount = 0
+  item.status = 'paid'
+  assert.doesNotMatch(await read(),/Att betala/)
 })

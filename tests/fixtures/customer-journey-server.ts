@@ -27,6 +27,7 @@ export const supabaseService = { from: query }
 export const loadUserPermissionsWithClient = async () => []
 const invoiceRows = ['issued', 'sent', 'paid', 'overdue', 'cancelled', 'credited', 'unknown'].map(status => ({
   invoice_reference: 'invoice_synthetic_' + status, invoice_number: 'TEST-' + status, status, currency: 'SEK',
+  ...(status === 'issued' ? {amount_inc_vat: 125, amount_to_pay: 25, credited_amount: 25, remaining_amount: 0} : {}),
   paid_at: status === 'paid' ? '2026-11-30T23:30:00Z' : null,
 }))
 export const fetchOpsCustomerResource = async (identity: { userId: string }, resource: string, reference?: string, cursor?: string) => {

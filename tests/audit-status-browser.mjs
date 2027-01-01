@@ -12,11 +12,13 @@ try {
    applications++
    const signed = applications > 1
    return route.fulfill({ json: { data: {
-    status: signed ? 'completed' : 'processing', stage: 'test', missing_customer_action: false, updated_at: null,
+    application_number: 'APP-AUDIT', status: signed ? 'completed' : 'processing', stage: 'test', missing_customer_action: false, updated_at: null,
     customer_number: signed ? 'CUSTOMER-AUDIT' : null,
     requested_start_date: '2026-12-05', confirmed_start_date: signed ? '2026-12-14' : null,
     checkout: {
-     page_state: 'processing', customer_action_required: false,
+     outcome: signed ? 'agreement_signed' : 'application_received', thank_you_ready: signed,
+     application: { application_number: 'APP-AUDIT' },
+     page_state: signed ? 'success' : 'processing', customer_action_required: false,
      agreement: {
       status: signed ? 'signed' : null, contract_number: signed ? 'CONTRACT-AUDIT' : null,
       signed_at: signed ? '2026-11-22T23:30:00Z' : null,
@@ -75,7 +77,9 @@ try {
   if (n === 1) return route.fulfill({ status: 429, headers: { 'Retry-After': application ? '240' : httpDate }, json: {} })
   if (n === 2) return route.fulfill({ status: 503, json: {} })
   return route.fulfill({ json: { data: application
-   ? { status: 'completed', stage: 'test', missing_customer_action: false, updated_at: null }
+   ? { application_number:'APP-AUDIT',status: 'completed', stage: 'test', missing_customer_action: false, updated_at: null,
+       checkout:{ application:{application_number:'APP-AUDIT'}, outcome:'agreement_signed',thank_you_ready:true,page_state:'success',
+         agreement:{status:'signed',signed_at:'2026-11-22T23:30:00Z'},confirmation_email:{expected:false,status:'not_expected'} } }
    : { status: 'completed', label: 'Bytet klart i testet', message: 'Klart', updated_at: null, terminal: true },
   } })
  })

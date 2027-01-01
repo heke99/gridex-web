@@ -82,9 +82,13 @@ Resource failures are independent, so unavailable invoices do not block site/sup
 
 Profile phone edits, notification read status, customer documents, powers of
 attorney and legal acceptances use the same verified customer boundary.
-Consumption remains fail-closed until OPS publishes authoritative delivery windows
-and metering revision metadata; its controlled error is not positive consumption
-functionality or a release qualification.
+Consumption uses the published consumption contract. Without verified delivery
+windows or current meter revisions the app shows an unavailable state.
+The Gridex archive uses authenticated routes under `/api/mobile/customer/archive`.
+It verifies the reference and SHA-256 before opening the native share sheet,
+then removes the temporary file. This requires a new native build containing
+`expo-file-system` and `expo-sharing`. Never roll these changes out to an older
+binary through an incompatible OTA update.
 
 ## Server configuration and safety
 

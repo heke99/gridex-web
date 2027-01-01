@@ -6,6 +6,9 @@ import { assertPoaArchiveRequest, readPoaArchiveResponse, POA_ARCHIVE_PATH } fro
 export type PoaArchiveSummary = {
   power_of_attorney_reference: string
   verification_reference: string | null
+  contract_reference?: string | null
+  facility_reference?: string | null
+  signed_scopes?: ('supplier_switch' | 'facility_information_lookup')[]
   consent_status: string | null
   archive_status: 'missing' | 'incomplete_evidence' | 'archived_unverified' | 'unavailable'
   archived_sha256: string | null
@@ -35,13 +38,19 @@ export function poaArchiveDownloadPath(item: Pick<PoaArchiveSummary, 'download_u
     ? `/api/web/customer/powers-of-attorney/evidence/${encodeURIComponent(item.verification_reference)}?format=pdf` : null
 }
 
-export async function listPoaArchives(identity: OpsPortalIdentity, query: PoaArchiveQuery = {}): Promise<PoaArchiveList> {
+export async function listPoaArchives(identity: OpsPortalIdentity, query: PoaArchiveQuery = {}, signal?: AbortSignal): Promise<PoaArchiveList> {
+  signal?.throwIfAborted()
   const search = new URLSearchParams()
   if (query.limit !== undefined) search.set('limit', String(query.limit))
   if (query.cursor !== undefined) search.set('cursor', query.cursor)
   const path = `${POA_ARCHIVE_PATH}${search.size ? `?${search}` : ''}`
-  const response = await opsRequest(path, { headers: headers(identity) }, { validateRequest: h => assertPoaArchiveRequest(path, h) })
+  const response = await opsRequest(path, { headers: headers(identity), signal }, { validateRequest: h => assertPoaArchiveRequest(path, h) })
+  signal?.throwIfAborted()
   const result = readPoaArchiveResponse(response.payload, 'list') as PoaArchiveList
+  if (result.page.returned !== result.data.length || result.page.has_more !== Boolean(result.page.next_cursor) ||
+      (result.page.has_more && result.page.next_cursor === query.cursor)) {
+    throw new OpsError('Fullmaktssidan kunde inte verifieras.', 502, { code: 'poa_archive_response_invalid' })
+  }
   if (result.data.some(item => item.verification_reference !== null && !validReference(item.verification_reference))) {
     throw new OpsError('Fullmaktens referens kunde inte verifieras.', 502, { code: 'poa_archive_response_invalid', retryable: false })
   }

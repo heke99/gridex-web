@@ -178,6 +178,8 @@ export type OpsWebsitePowerOfAttorneyInput = {
   scope: OpsPowerOfAttorneyScope[];
   signerName: string;
   signerIdentityNumber: string;
+  signerRole?: string;
+  signerAuthorityConfirmed?: true;
   method: OpsPowerOfAttorneyMethod;
   acceptedAt?: string | null;
   textVersionId: string;
@@ -371,8 +373,7 @@ export type AcceptedOpsCustomerApplicationResult = OpsCustomerApplicationResult 
   contract_status: 'signed'
   signed_at: string
   signature_snapshot_sha256: string
-  workflow_state: 'canonical_data_committed'
-  communication: OpsCustomerApplicationCommunication
+  workflow_state?: 'canonical_data_committed' | 'accepted' | null
 }
 
 export type OpsAuthorizationProbeResult = {

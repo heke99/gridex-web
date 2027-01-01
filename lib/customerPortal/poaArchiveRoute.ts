@@ -1,3 +1,4 @@
+import { poaPdfResponse } from './poaPdfResponse'
 import { getPortalSession } from '@/lib/customerPortal/service'
 import { listPoaArchives, readPoaArchive, poaArchiveDownloadPath } from '@/lib/ops/client/poaArchive'
 import { customerApiErrorResponse } from '@/lib/customerPortal/apiErrors'
@@ -20,7 +21,7 @@ export async function customerPoaArchiveListResponse(request: Request) {
     const result = await listPoaArchives({ userId: user.id }, {
       ...(rawLimit !== null ? { limit: Number(rawLimit) } : {}),
       ...(params.has('cursor') ? { cursor: params.get('cursor')! } : {}),
-    })
+    }, request.signal)
     return privateJsonResponse({ ...result, data: result.data.map(item => ({ ...item, download_url: poaArchiveDownloadPath(item) })) })
   } catch (error) {
     return customerApiErrorResponse(error, { logLabel: 'POA archive list', fallbackMessage: 'Fullmakterna kunde inte hämtas just nu.' })
@@ -43,24 +44,7 @@ export async function customerPoaArchiveDetailResponse(request: Request, referen
         download_url: typeof result.value.data.download_url === 'string' ? result.value.data.download_url : null,
       }) },
     })
-    // Complete digest/reference validation happens before response creation.
-    let index = 0
-    let offset = 0
-    const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({ pull(controller) {
-      request.signal.throwIfAborted()
-      const chunk = result.chunks[index]
-      const end = Math.min(offset + 64 * 1024, chunk.byteLength)
-      controller.enqueue(chunk.subarray(offset, end))
-      offset = end
-      if (offset === chunk.byteLength) {
-        index++
-        offset = 0
-        if (index === result.chunks.length) controller.close()
-      }
-    } })
-    return new Response(stream, { headers: { ...PRIVATE_NO_STORE_HEADERS, 'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="fullmakt-${result.reference}.pdf"`,
-      'X-Gridex-Document-SHA256': result.sha256, 'X-Gridex-Verification-Reference': result.reference } })
+    return poaPdfResponse(result, request.signal)
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499, headers: PRIVATE_NO_STORE_HEADERS })
     return customerApiErrorResponse(error, { logLabel: 'POA archive detail', fallbackMessage: 'Fullmakten kunde inte hämtas just nu.' })

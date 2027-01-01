@@ -63,3 +63,69 @@ test('mobile opens the chosen document version and rejects an unrelated newer ve
  assert.deepEqual(visited,[null,'old-page']);
  assert.equal((await open('unavailable')).status,503);
 });
+
+test('invoice adjustments survive the web detail and native list/detail roundtrip without local settlement', async () => {
+ const {invoiceDetail} = await import('../lib/mobile/customerDetails.ts');
+ const {normalizeResource} = await import('../lib/mobile/customerResources.ts');
+ const {invoiceAdjustmentLines} = await import('../packages/mobile-foundation/src/invoiceAdjustments.ts');
+ const {parseInvoiceDetail,invoiceDetailListRow} = await import('../apps/mobile/src/detailData.ts');
+ for(const [fields, expected] of [
+   [{amount_to_pay:0,remaining_amount:0,credited_amount:0},0],
+   [{amount_to_pay:75,remaining_amount:15,credited_amount:60},15],
+   [{amount_to_pay:35},35],
+   [{remaining_amount:null,credited_amount:null},undefined],
+   [{amount_to_pay:20,remaining_amount:null,credited_amount:null},undefined],
+   [{},undefined],
+ ]) {
+   const invoice={invoice_reference:'one',amount_inc_vat:125,status:'issued',currency:'SEK',...fields};
+   const [list]=parseCustomerRows('invoices',{data:{invoices:normalizeResource('invoices',{data:[invoice]})}});
+   const web=invoiceDetail({data:{invoice,documents:[],lines:[]}},'one',[]);
+   const native=parseInvoiceDetail({data:{invoiceDetail:[web]}},'one');
+   for(const row of [list,web,native,invoiceDetailListRow(native,list)]) {
+     assert.equal(row.amount,125);
+     const due=(status,paidAt)=>invoiceAdjustmentLines(row,status,paidAt,row.amount).find(line=>line.label==='Att betala')?.amount;
+     assert.equal(due('issued'),expected);
+     assert.equal(due('paid'),undefined);
+     assert.equal(due('sent','2026-12-01'),undefined);
+     assert.equal(due('cancelled'),undefined);
+   }
+ }
+ assert.throws(()=>normalizeResource('invoices',{data:[{invoice_reference:'one',amount_to_pay:-1}]}));
+});
+
+test('app preserves a recorded revocation and document binding including legacy responses',()=>{
+ const [poa]=parseCustomerRows('powers',{data:{powers:extraRows('powers',{data:[{power_of_attorney_reference:'p',scopes:['supplier_switch'],revoked_at:'2026-12-25T13:00:00Z'}]})}});
+ assert.equal(poa.revokedAt,'2026-12-25T13:00:00Z');
+ assert.equal(poa.scope,'supplier_switch');
+ const [doc]=parseCustomerRows('documents',{data:{documents:extraRows('documents',{data:[{document_reference:'d',contract_reference:'c'}]})}});
+ assert.equal(doc.contractReference,'c');
+});
+
+test('file actions require configured origins, without hiding metadata-only listings with a fresh lookup',async()=>{
+ const {documentAllowsLookup}=await import('../lib/mobile/customerDetails.ts');
+ const published={status:'published'};
+ const origins=['https://files.example.test'];
+ assert.equal(documentAllowsLookup(published,[]),false);
+ assert.equal(documentAllowsLookup(published,origins),true);
+ assert.equal(documentAllowsLookup({...published,secure_url:null},origins),false);
+ assert.equal(documentAllowsLookup({...published,secure_url:'https://other.invalid/file'},origins),false);
+ assert.equal(documentAllowsLookup({...published,secure_url:origins[0]+'/file'},origins),true);
+});
+
+test('native archive verifies bytes, reference and metadata before opening a file', async () => {
+  const { verifiedArchiveBytes, archivePdfPath } = await import('../apps/mobile/src/archivePdf.ts');
+  const { createHash } = await import('node:crypto');
+  const pdf = Buffer.from('%PDF-1.7 synthetic');
+  const reference = 'archive:one';
+  const hash = createHash('sha256').update(pdf).digest('hex');
+  const response = (bytes=pdf, type='application/pdf') => new Response(bytes, { headers: {
+    'content-type': type, 'x-gridex-document-sha256': hash, 'x-gridex-verification-reference': reference,
+  } });
+  assert.equal(archivePdfPath('/archive', reference), '/archive/archive%3Aone');
+  assert.throws(() => archivePdfPath('/archive', '../other'));
+  assert.deepEqual(Buffer.from(await verifiedArchiveBytes(response(), reference, hash)), pdf);
+  await assert.rejects(verifiedArchiveBytes(response(), reference, '0'.repeat(64)));
+  await assert.rejects(verifiedArchiveBytes(response(), reference+'wrong', hash));
+  await assert.rejects(verifiedArchiveBytes(response(Buffer.from('different')), reference, hash));
+  await assert.rejects(verifiedArchiveBytes(response(pdf, 'text/html'), reference, hash));
+});
