@@ -24,9 +24,9 @@ export function OrderButton({ review, disabled, choice }: { review: OrderReview 
             <p>Fast inmatningspris {receipt.price_model.fixedOrePerKwh?.replace(".", ",")} öre/kWh exklusive moms</p>
           )}
           {Number(receipt.price_model.adjustmentOrePerKwh) !== 0 && (
-            <p>{receipt.price_model.adjustmentOrePerKwh.startsWith("-") ? "Avdrag" : "Tillägg"} {receipt.price_model.adjustmentOrePerKwh.replace(/^-/, "").replace(".", ",")} öre/kWh</p>
+            <p>{receipt.price_model.adjustmentOrePerKwh.startsWith("-") ? "Avdrag" : "Tillägg"} {receipt.price_model.adjustmentOrePerKwh.replace(/^-/, "").replace(".", ",")} öre/kWh exklusive moms</p>
           )}
-          <p>Månadsavgift {receipt.price_model.monthlyFeeSekExVat.replace(".", ",")} kr exklusive moms</p>
+          <p>Månadsavgift {receipt.price_model.monthlyFeeSekExVat.replace(".", ",")} kr per månad exklusive moms</p>
           {Number(receipt.price_model.monthlyFeeSekExVat) > 0 && receipt.price_model.monthlyFeePartialMonth && (
             <p>{receipt.price_model.monthlyFeePartialMonth === "per_day"
               ? "För en del av en månad beräknas avgiften per dag."

@@ -282,10 +282,15 @@ test('integration console renders only permitted operations and performs no diag
   const {outputText}=ts.transpileModule(await readFile(new URL('../app/admin/integrations/page.tsx',import.meta.url),'utf8'),{
     fileName:'page.tsx',compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
   })
-  let diagnostics=0
+  let diagnostics=0, missingPortal={count:2}
   const db=globalThis.__adminBoundary.client, from=db.from
   db.from=table=>{
     if(table==='user_roles') return from()
+    if(table==='checkout_missing_portal_jobs') return {select(column,options) {
+      assert.equal(column,'submission_attempt_id')
+      assert.deepEqual(options,{head:true,count:'exact'})
+      return missingPortal
+    }}
     const sample={id:user.id,created_at:'2026-03-29T11:00:00Z',status:'failed',signup_order_id:'demo'}
     return {select(){return this},order(){return this},limit(){return this},in(){return this},lte(){return this},
       count:1,maybeSingle:async()=>({data:null}),returns:async()=>({data:table==='integration_sync_jobs' ? [] : [sample]})}
@@ -313,8 +318,15 @@ test('integration console renders only permitted operations and performs no diag
   ]){
     permissions=['admin.access',grant]
     const html=renderToStaticMarkup(await page.default())
+    assert.match(html,/Signerade avtal utan köad koppling till Mina sidor \(2\)/)
     assert.deepEqual([...html.matchAll(/control-(\w+)/g)].map(match=>match[1]),expected)
   }
+  missingPortal={count:0}
+  assert.doesNotMatch(renderToStaticMarkup(await page.default()), /Signerade avtal utan köad/)
+  missingPortal={error:{message:'hidden database details'}}
+  const unavailable=renderToStaticMarkup(await page.default())
+  assert.match(unavailable,/Det gick inte att kontrollera om signerade avtal/)
+  assert.doesNotMatch(unavailable,/hidden database details/)
 })
 
 test('agreement history reads projected columns in two stages without requiring a PostgREST relationship',async t=>{

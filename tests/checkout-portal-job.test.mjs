@@ -69,7 +69,9 @@ test('signaturbevis och portaljobb sparas tillsammans exakt en gång', async () 
   } finally { await db.close() }
 })
 
-test('avbrutna ansökningar gallras även i kön utan att röra väntande och signerade avtal', async () => {
+for (const corrected of [false,true]) test(corrected
+  ? 'bara ett uttryckligen avbrutet eller avslutat avtal gallras, även i kön'
+  : 'äldre migrering gallrade även avslag utan avslutat avtal', async () => {
   const db = new PGlite()
   try {
     const run = await setup(db, true)
@@ -82,10 +84,10 @@ test('avbrutna ansökningar gallras även i kön utan att röra väntande och si
       [app,status,code,{ application_number: app, ...receipt },seed])
       await db.query('insert into website_submission_reconciliation_jobs values ($1,$2)', [row.rows[0].submission_attempt_id,payload])
     }
-    const check = async (app, keep) => {
+    const check = async (app, keep, keepQueued = keep) => {
       const result = await db.query(`select portal_seed, payload from website_application_submissions
         join website_submission_reconciliation_jobs using (submission_attempt_id) where ops_application_number=$1`,[app])
-      assert.deepEqual(result.rows,[{ portal_seed: keep ? seed : null, payload: keep ? payload : {status:'submitting'} }],app)
+      assert.deepEqual(result.rows,[{ portal_seed: keep ? seed : null, payload: keepQueued ? payload : {status:'submitting'} }],app)
     }
     const sync = async (time, receipt) => (await db.query(`select gridex_sync_website_submission_status(
       'pending',$1,$2,$3,null,$4,null,$5) as ok`,
@@ -99,6 +101,18 @@ test('avbrutna ansökningar gallras även i kön utan att röra väntande och si
     await add('wrong',{ status:'rejected', application_number:'another' })
     await add('pending',{ status:'accepted', next_step:'waiting_company_approval' })
     await run(purge)
+    if (corrected) {
+      await run('20270105100000_preserve_checkout_portal_after_switch_rejection')
+      for (const [app,receipt] of [['validation',{stage:'validation_failed'}],['switch',{status:'cancelled'}],
+        ['refused',{status:'rejected'}],['cancelled',{next_step:'contract_cancelled'}],
+        ['ended',{contract_status:'terminated'}],['expired',{contract_status:'expired'}],
+        ['signed_then_cancelled',{signed_at:'2027-01-01',contract_status:'cancelled'}],
+        ['unrelated',{application_number:'other',contract_status:'cancelled'}]]) await add(app,receipt)
+      await add('local_retry',{},'failed','idempotent_failed')
+      for (const app of ['validation','switch','refused','signed_then_cancelled','unrelated','local_retry']) await check(app,true)
+      for (const app of ['cancelled','ended','expired']) await check(app,false)
+    }
+    // Before the correction, these were already purged. The migration cannot recreate the data.
     for (const app of ['local','rejected']) await check(app,false)
     for (const app of ['unknown','signed','uncertain','wrong','pending']) await check(app,true)
 
@@ -114,10 +128,69 @@ test('avbrutna ansökningar gallras även i kön utan att röra väntande och si
       where ops_application_number='pending'`,[seed,wait])
     await db.query('update website_submission_reconciliation_jobs set payload=$1',[payload])
     await check('pending',false)
-    await check('local',false)
+    await check('local',false,corrected)
     await check('signed',true)
     await add('late',{ status:'rejected' })
-    await check('late',false)
+    await check('late',corrected)
     assert.equal((await db.query("select has_function_privilege('authenticated','gridex_checkout_aborted(website_application_submissions)','execute') as allowed")).rows[0].allowed,false)
+  } finally { await db.close() }
+})
+
+test('ett nekat byte förstör inte underlaget inför en senare signering', async () => {
+  const db = new PGlite()
+  try {
+    const run = await setup(db, true)
+    await run(purge)
+    const signed = { application_number: 'again', customer_number: 'K-1', status: 'accepted', stage: 'canonical_data_committed',
+      signed_at: '2027-01-03T02:00:00Z', contract_status: 'signed', signature_snapshot_sha256: 'a'.repeat(64),
+      checkout: { thank_you_ready: true, page_state: 'success' } }
+    const notices = []
+    const attempt = '11111111-1111-4111-8111-111111111111'
+    const seed = { submissionAttemptId: attempt, email: 'sample@example.invalid', offerReference: 'offer' }
+    const sync = async (time, receipt) => (await db.query(`select gridex_sync_website_submission_status(
+      'again',$1,$2,$3,$4,$5,$6,$7) as ok`,
+    [time,receipt.status,receipt.stage,receipt.customer_number,receipt.contract_status,receipt.supplier_switch_status,receipt])).rows[0].ok
+    const confirm = async () => (await db.query(
+      "select gridex_confirm_checkout_status_readback($1,'again',$2) as ok", [attempt,signed.signed_at],
+      { onNotice: notice => { if (notice.severity === 'WARNING') notices.push(notice.message) } })).rows[0].ok
+    const insert = async () => db.query(`insert into website_application_submissions
+      (submission_attempt_id,ops_application_number,status,portal_seed,external_customer_id,offer_reference)
+      values ($1,'again','submitting',$2,'external','offer')`,[attempt,seed])
+    const rejected = { application_number:'again', status:'rejected', supplier_switch_status:'rejected',
+      stage:'validation_failed', contract_status:'pending' }
+
+    // Reproduce a missing seed from the previous release, then migrate forward.
+    await insert()
+    await sync('2027-01-02',rejected)
+    assert.equal((await db.query('select portal_seed from website_application_submissions')).rows[0].portal_seed,null)
+    await run('20270105100000_preserve_checkout_portal_after_switch_rejection')
+    assert.deepEqual((await db.query("select gridex_checkout_aborted(s) as aborted from website_application_submissions s")).rows,[{aborted:false}])
+    const alerts = async () => (await db.query('select ops_application_number from checkout_missing_portal_jobs')).rows
+    assert.deepEqual(await alerts(),[])
+    await sync(signed.signed_at,signed)
+    assert.equal(await confirm(),true)
+    assert.equal(await confirm(),false)
+    assert.deepEqual(notices,['checkout_portal_seed_missing'])
+    assert.deepEqual(await alerts(),[{ops_application_number:'again'}])
+    assert.deepEqual((await db.query('select status from website_application_submissions')).rows,[{status:'accepted'}])
+    assert.deepEqual((await db.query('select * from portal_onboarding_jobs')).rows,[])
+    await db.query("insert into portal_onboarding_jobs(submission_attempt_id,application_number,customer_number,external_customer_id,status,email,payload) values($1,'again','K-1','external','pending','sample@example.invalid','{}')",[attempt])
+    assert.deepEqual(await alerts(),[])
+    await db.exec('delete from portal_onboarding_jobs; delete from website_application_submissions')
+
+    await insert()
+    await db.query('insert into website_submission_reconciliation_jobs values ($1,$2)', [attempt,{portalSeed:seed}])
+    await sync('2027-01-02',rejected)
+    assert.equal(await sync('2027-01-01',{...rejected,contract_status:'cancelled'}),false)
+    assert.deepEqual((await db.query(`select portal_seed, payload->'portalSeed' as queued
+      from website_application_submissions join website_submission_reconciliation_jobs using(submission_attempt_id)`)).rows,[{portal_seed:seed,queued:seed}])
+    await sync(signed.signed_at,signed)
+    assert.equal(await confirm(),true)
+    assert.equal(await confirm(),false)
+    assert.deepEqual((await db.query('select status,customer_number from portal_onboarding_jobs')).rows,[{status:'pending',customer_number:'K-1'}])
+    assert.deepEqual(await alerts(),[])
+    assert.equal(notices.length,1)
+    assert.deepEqual((await db.query(`select rolname from pg_roles where rolname in ('service_role','anon','authenticated')
+      and has_table_privilege(oid,'checkout_missing_portal_jobs','select')`)).rows,[{rolname:'service_role'}])
   } finally { await db.close() }
 })

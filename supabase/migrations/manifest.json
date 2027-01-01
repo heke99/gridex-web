@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at": "2027-01-01T10:08:36.300Z",
-  "migration_count": 86,
+  "generated_at": "2027-01-01T13:08:48.376Z",
+  "migration_count": 87,
   "version_collisions": [],
   "migrations": [
     {
@@ -433,6 +433,11 @@
       "file": "20270104100000_purge_aborted_checkout_portal_seed.sql",
       "version": "20270104100000",
       "sha256": "cc95f95c79b7f9b11641fd3816caabcef91298aea55bfeb141b46696be45b050"
+    },
+    {
+      "file": "20270105100000_preserve_checkout_portal_after_switch_rejection.sql",
+      "version": "20270105100000",
+      "sha256": "215f7ed2955b75e31e68233100be6720fa4e42e2a8aea9b3e7fd45de2d4e88fa"
     }
   ]
 }

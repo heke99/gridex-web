@@ -69,7 +69,7 @@ const render = (review, choice = emptyChoice) => renderToStaticMarkup(React.crea
 
 test('villkor, avdrag, exempel och tom ruta före rätt betalningsknapp', () => {
   const html = render(reviewForBundle(bundle(terms)))
-  for (const text of [receipt.terms_text, 'Avdrag 2 öre/kWh', receipt.examples, receipt.optional_payment, payment_obligation.text]) {
+  for (const text of [receipt.terms_text, 'Avdrag 2 öre/kWh exklusive moms', receipt.examples, receipt.optional_payment, payment_obligation.text]) {
     assert.ok(html.slice(0,html.indexOf('<button')).includes(text))
   }
   assert.match(html, /name="optional_payment"/)
@@ -88,7 +88,7 @@ test('visar fast inmatningspris och månadsavgift exakt före beställningen', (
   }
   const html = render(reviewForBundle(bundle(fixed))).split('<button')[0]
   assert.match(html, /Fast inmatningspris 12,345678 öre\/kWh exklusive moms/)
-  assert.match(html, /Månadsavgift 20,50 kr exklusive moms/)
+  assert.match(html, /Månadsavgift 20,50 kr per månad exklusive moms/)
   assert.match(html, /beräknas avgiften per dag/)
   assert.doesNotMatch(html, /Tillägg|Avdrag|optional_payment/)
   model.monthlyFeePartialMonth = 'full'
@@ -96,9 +96,11 @@ test('visar fast inmatningspris och månadsavgift exakt före beställningen', (
   const zero = render(reviewForBundle(bundle(fixed)))
   assert.match(zero, /Fast inmatningspris 0 öre\/kWh/)
   assert.match(zero, /Hela avgiften gäller/)
+  model.adjustmentOrePerKwh = '1.25'
+  assert.match(render(reviewForBundle(bundle(fixed))), /Tillägg 1,25 öre\/kWh exklusive moms/)
   const spot = render(reviewForBundle(bundle(terms)))
   assert.doesNotMatch(spot, /Fast inmatningspris/)
-  assert.match(spot, /Månadsavgift 0 kr exklusive moms/)
+  assert.match(spot, /Månadsavgift 0 kr per månad exklusive moms/)
   for (const key of ['fixedOrePerKwh', 'monthlyFeeSekExVat']) {
     for (const missing of [undefined, '', '-1', 'inte ett pris']) {
       const bad = structuredClone(fixed)
