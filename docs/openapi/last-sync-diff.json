@@ -1,17 +1,17 @@
 {
-  "synced_at": "2027-01-01T08:26:58.132Z",
-  "contract_version": "2026-12-29.1",
+  "synced_at": "2027-01-01T11:05:58.623Z",
+  "contract_version": "2027-01-01.2",
   "runtime_contract_version": "2026-10-09.1",
   "release_manifest": {
-    "release_version": "2026-12-29.1",
-    "website_openapi_version": "2026-12-29.1",
-    "customer_portal_openapi_version": "2026-12-29.1",
-    "staff_openapi_version": "2026-12-29.1",
+    "release_version": "2027-01-01.2",
+    "website_openapi_version": "2027-01-01.2",
+    "customer_portal_openapi_version": "2027-01-01.2",
+    "staff_openapi_version": "2027-01-01.2",
     "runtime_contract_version": "2026-10-09.1",
-    "guide_version": "2026-12-29.1",
+    "guide_version": "2027-01-01.2",
     "released_at": "2026-12-01T17:00:00.000Z",
     "generated_at": "2026-12-01T17:00:00.000Z",
-    "build_commit": "fee62ce707b84eb512408b11b0a63882002adbd3",
+    "build_commit": "178f668b951769f891bd78b0197c8fb2a277b277",
     "compatibility_classification": "backward-compatible",
     "deprecated_features": [
       {
@@ -39,68 +39,104 @@
     "specifications": {
       "staff": {
         "contract_name": "staff-v1",
-        "contract_version": "2026-12-29.1",
+        "contract_version": "2027-01-01.2",
         "url": "https://app.gridex.se/api/v1/openapi/staff-v1.json",
-        "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-29.1/staff-v1.json",
-        "sha256": "bec2e69091ffc064d253d8695764e96fc63e93e6de5405b275375890d17cd2ed",
+        "immutable_url": "https://app.gridex.se/api/v1/openapi/2027-01-01.2/staff-v1.json",
+        "sha256": "2a8524ff17565d204f05ce4f4357d9cb5b314441e7f4e264d34d8b863eeb125b",
         "compatibility": "backward-compatible"
       },
       "website": {
         "contract_name": "website-integration-v1",
-        "contract_version": "2026-12-29.1",
+        "contract_version": "2027-01-01.2",
         "url": "https://app.gridex.se/api/v1/openapi/website-integration-v1.json",
-        "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-29.1/website-integration-v1.json",
-        "sha256": "81f00170c135d9319ef0f4ea47da2575710f226e15dd1d268ab2785e544479ed",
+        "immutable_url": "https://app.gridex.se/api/v1/openapi/2027-01-01.2/website-integration-v1.json",
+        "sha256": "e4901acb98ed4eb289531a1605459ea5a860c9124d86c64a06d92395ba222cc5",
         "compatibility": "backward-compatible"
       },
       "customer_portal": {
         "contract_name": "customer-portal-v1",
-        "contract_version": "2026-12-29.1",
+        "contract_version": "2027-01-01.2",
         "url": "https://app.gridex.se/api/v1/openapi/customer-portal-v1.json",
-        "immutable_url": "https://app.gridex.se/api/v1/openapi/2026-12-29.1/customer-portal-v1.json",
-        "sha256": "670e76ea2199749d46f01981170a6e5445aabaec880cd3bf3f32db52a197cb13",
+        "immutable_url": "https://app.gridex.se/api/v1/openapi/2027-01-01.2/customer-portal-v1.json",
+        "sha256": "4734dbc31f0bc8322f655d263124e5e3e6aa9db4755d25492daf2aebc5899340",
         "compatibility": "backward-compatible"
       }
     }
   },
   "specifications": {
     "website-integration-v1.json": {
-      "sha256": "81f00170c135d9319ef0f4ea47da2575710f226e15dd1d268ab2785e544479ed",
+      "sha256": "e4901acb98ed4eb289531a1605459ea5a860c9124d86c64a06d92395ba222cc5",
       "semantic_diff": {
         "previous_version": "2026-12-29.1",
-        "next_version": "2026-12-29.1",
-        "added_paths": [],
+        "next_version": "2027-01-01.2",
+        "added_paths": [
+          "/api/v1/openapi/2027-01-01.2/website-integration-v1.json",
+          "/api/v1/openapi/2027-01-01.2/customer-portal-v1.json"
+        ],
         "removed_paths": [],
-        "changed_paths": [],
+        "changed_paths": [
+          "/api/v1/openapi/2027-01-01.2/website-integration-v1.json",
+          "/api/v1/openapi/2027-01-01.2/customer-portal-v1.json"
+        ],
         "added_schemas": [],
         "removed_schemas": [],
-        "changed_schemas": []
+        "changed_schemas": [
+          "PublicContract",
+          "ContractPriceOption",
+          "PowerOfAttorneyInput",
+          "OpenApiReleaseManifest",
+          "OpenApiReleaseSpecification"
+        ]
       }
     },
     "customer-portal-v1.json": {
-      "sha256": "670e76ea2199749d46f01981170a6e5445aabaec880cd3bf3f32db52a197cb13",
+      "sha256": "4734dbc31f0bc8322f655d263124e5e3e6aa9db4755d25492daf2aebc5899340",
       "semantic_diff": {
         "previous_version": "2026-12-29.1",
-        "next_version": "2026-12-29.1",
-        "added_paths": [],
+        "next_version": "2027-01-01.2",
+        "added_paths": [
+          "/api/v1/openapi/2027-01-01.2/customer-portal-v1.json"
+        ],
         "removed_paths": [],
-        "changed_paths": [],
-        "added_schemas": [],
+        "changed_paths": [
+          "/api/v1/customer/documents",
+          "/api/v1/customer/invoices/{id}",
+          "/api/v1/customer/portal-bundle",
+          "/api/v1/customer/powers-of-attorney",
+          "/api/v1/openapi/2027-01-01.2/customer-portal-v1.json"
+        ],
+        "added_schemas": [
+          "PortalDocument",
+          "PortalPowerOfAttorney"
+        ],
         "removed_schemas": [],
-        "changed_schemas": []
+        "changed_schemas": [
+          "CustomerContract",
+          "OpenApiReleaseManifest",
+          "OpenApiReleaseSpecification",
+          "PortalDocument",
+          "PortalPowerOfAttorney"
+        ]
       }
     },
     "staff-v1.json": {
-      "sha256": "bec2e69091ffc064d253d8695764e96fc63e93e6de5405b275375890d17cd2ed",
+      "sha256": "2a8524ff17565d204f05ce4f4357d9cb5b314441e7f4e264d34d8b863eeb125b",
       "semantic_diff": {
         "previous_version": "2026-12-29.1",
-        "next_version": "2026-12-29.1",
-        "added_paths": [],
+        "next_version": "2027-01-01.2",
+        "added_paths": [
+          "/api/v1/openapi/2027-01-01.2/staff-v1.json"
+        ],
         "removed_paths": [],
-        "changed_paths": [],
+        "changed_paths": [
+          "/api/v1/openapi/2027-01-01.2/staff-v1.json"
+        ],
         "added_schemas": [],
         "removed_schemas": [],
-        "changed_schemas": []
+        "changed_schemas": [
+          "OpenApiReleaseManifest",
+          "OpenApiReleaseSpecification"
+        ]
       }
     },
     "customer-consumption-v1.json": {
@@ -117,16 +153,22 @@
       }
     },
     "poa-archive-v1.json": {
-      "sha256": "1cd1e2bbf1aaa66dda40852480e9fc93095b0f903569ee2569e649ab26f74f7c",
+      "sha256": "6c3ee41aed34352958305e6436bb3b9d8e1851b98dd89a6cc91761c3b7f5a445",
       "semantic_diff": {
         "previous_version": "2026-12-29.1",
-        "next_version": "2026-12-29.1",
-        "added_paths": [],
+        "next_version": "2027-01-01.2",
+        "added_paths": [
+          "/api/v1/openapi/2027-01-01.2/poa-archive-v1.json"
+        ],
         "removed_paths": [],
-        "changed_paths": [],
+        "changed_paths": [
+          "/api/v1/openapi/2027-01-01.2/poa-archive-v1.json"
+        ],
         "added_schemas": [],
         "removed_schemas": [],
-        "changed_schemas": []
+        "changed_schemas": [
+          "CustomerPoaArchiveSummary"
+        ]
       }
     }
   }

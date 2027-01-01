@@ -229,6 +229,7 @@ export default function CustomerApplicationForm({
 }: Props) {
   const [step, setStep] = useState<0 | 1>(0);
   const [submissionAttemptId, setSubmissionAttemptId] = useState(() => crypto.randomUUID());
+  const [optionalPayment, setOptionalPayment] = useState<{ scope: string; buttonValue: string } | null>(null);
   const [companySignerAuthorized, setCompanySignerAuthorized] = useState(false);
   const [differentEmailConfirmed, setDifferentEmailConfirmed] = useState(false);
   const [separateInvoiceEmail, setSeparateInvoiceEmail] = useState(false);
@@ -377,6 +378,13 @@ export default function CustomerApplicationForm({
 
   const dynamicPriceRequired = selectedContract?.dynamicPriceRequired === true;
   const consentScope = `${dynamicPriceRequired ? DYNAMIC_PRICE_RISK_VERSION : "standard"}:${selectedContract?.offerReference ?? selectedValue}:${legalBundle.bundleVersion ?? "missing"}:${quoteContext.quote_attempt_id}`;
+  const orderScope = JSON.stringify([consentScope, customerType, submissionState.orderRefresh]);
+  function changeOptionalPayment(buttonValue: string | null) {
+    // A changed choice needs its own attempt. Never replace an unresolved one.
+    if (submissionState.keepPendingAttempt || readPendingCheckoutAttempt()) return;
+    rotateSubmissionAttempt();
+    setOptionalPayment(buttonValue === null ? null : { scope: orderScope, buttonValue });
+  }
   const consents = consentState.scope === consentScope ? consentState.values : {};
   const authenticatedEmailMismatch = Boolean(
     authenticatedEmail && form.email.trim() && authenticatedEmail.toLowerCase() !== form.email.trim().toLowerCase(),
@@ -835,7 +843,12 @@ export default function CustomerApplicationForm({
           <div className="grid gap-4 md:grid-cols-[auto_1fr] md:items-center">
             <button type="button" onClick={() => { setErrors({}); setStep(0); }} className="h-12 rounded-2xl border border-white/10 px-6 text-sm font-semibold text-white">Tillbaka</button>
             <div className="text-sm text-gray-400">Avtalet registreras som signerat när de låsta dokumentversionerna har verifierats.</div>
-            <OrderSubmit key={JSON.stringify([consentScope, customerType, submissionState.orderRefresh])}
+            <OrderSubmit key={orderScope}
+              choice={{
+                acceptedFor: optionalPayment?.scope === orderScope ? optionalPayment.buttonValue : null,
+                locked: Boolean(pendingAttempt || submissionState.keepPendingAttempt),
+                onChange: changeOptionalPayment,
+              }}
               reference={needsOrderReview(customerType, selectedContract?.energyDirection) ? selectedContract?.offerReference ?? "" : null}
               disabled={submitDisabled} />
           </div>

@@ -4,20 +4,41 @@ import { useEffect, useState } from "react";
 import { useFormStatus } from "react-dom";
 import type { OrderReview } from "@/lib/website/orderTerms";
 
-export function OrderButton({ review, disabled }: { review: OrderReview | null; disabled: boolean }) {
+type PaymentChoice = {
+  acceptedFor: string | null;
+  locked: boolean;
+  onChange: (buttonValue: string | null) => void;
+};
+
+export function OrderButton({ review, disabled, choice }: { review: OrderReview | null; disabled: boolean; choice: PaymentChoice }) {
   const { pending } = useFormStatus();
   const receipt = review?.production_receipt_terms;
+  const accepted = review !== null && choice.acceptedFor === review.buttonValue;
   return (
     <div className="space-y-4">
       {receipt && (
         <section className="space-y-2 whitespace-pre-line">
           <h3 className="font-bold">Villkor för överskottsel</h3>
           <p>{receipt.terms_text}</p>
-          <p>{receipt.price_model.adjustmentOrePerKwh.startsWith("-") ? "Avdrag" : "Tillägg"} {receipt.price_model.adjustmentOrePerKwh.replace(/^-/, "").replace(".", ",")} öre/kWh</p>
+          {receipt.price_model.kind === "fixed" && (
+            <p>Fast inmatningspris {receipt.price_model.fixedOrePerKwh?.replace(".", ",")} öre/kWh exklusive moms</p>
+          )}
+          {Number(receipt.price_model.adjustmentOrePerKwh) !== 0 && (
+            <p>{receipt.price_model.adjustmentOrePerKwh.startsWith("-") ? "Avdrag" : "Tillägg"} {receipt.price_model.adjustmentOrePerKwh.replace(/^-/, "").replace(".", ",")} öre/kWh</p>
+          )}
+          <p>Månadsavgift {receipt.price_model.monthlyFeeSekExVat.replace(".", ",")} kr exklusive moms</p>
+          {Number(receipt.price_model.monthlyFeeSekExVat) > 0 && receipt.price_model.monthlyFeePartialMonth && (
+            <p>{receipt.price_model.monthlyFeePartialMonth === "per_day"
+              ? "För en del av en månad beräknas avgiften per dag."
+              : "Hela avgiften gäller även för en del av en månad."}</p>
+          )}
           {receipt.examples && <p>{receipt.examples}</p>}
           {receipt.optional_payment && (
             <label className="flex items-start gap-3">
-              <input type="checkbox" name="optional_payment" value={receipt.sha256} autoComplete="off" />
+              <input type="checkbox" name="optional_payment" value={receipt.sha256} autoComplete="off"
+                checked={accepted} disabled={pending || choice.locked}
+                onChange={(event) => choice.onChange(event.target.checked ? review.buttonValue : null)} />
+              {choice.locked && accepted && <input type="hidden" name="optional_payment" value={receipt.sha256} />}
               <span>{receipt.optional_payment} (frivilligt)</span>
             </label>
           )}
@@ -34,7 +55,7 @@ export function OrderButton({ review, disabled }: { review: OrderReview | null; 
 }
 
 // The parent remounts this step for every new quote, offer or rejected attempt.
-export function OrderSubmit({ reference, disabled }: { reference: string | null; disabled: boolean }) {
+export function OrderSubmit({ reference, disabled, choice }: { reference: string | null; disabled: boolean; choice: PaymentChoice }) {
   const [review, setReview] = useState<OrderReview | null | "loading" | "error">(reference === null ? null : "loading");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -59,5 +80,5 @@ export function OrderSubmit({ reference, disabled }: { reference: string | null;
   if (review === "error") return <p role="alert">Villkoren kunde inte hämtas.{" "}
     <button className="underline" type="button" onClick={() => { setReview("loading"); setRetry(n => n + 1); }}>Försök igen</button>
   </p>;
-  return <OrderButton review={review} disabled={disabled} />;
+  return <OrderButton review={review} disabled={disabled} choice={choice} />;
 }

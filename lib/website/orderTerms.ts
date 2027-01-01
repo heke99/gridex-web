@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+const price = z.string().regex(/^\d{1,7}(?:\.\d{1,6})?$/)
+const adjustment = z.string().regex(/^-?\d{1,7}(?:\.\d{1,6})?$/)
 const word = z.string().refine(value => Boolean(value.trim()))
 export const paymentVersion = 'payment_obligation_v1'
 export const publicTerms = z.strictObject({
@@ -10,9 +12,9 @@ export const publicTerms = z.strictObject({
     terms_text: word, examples: word.optional(), optional_payment: word.optional(),
     price_model: z.strictObject({
       kind: z.enum(['quarter_hour', 'fixed']), negativePrice: z.enum(['floor_zero', 'pay_negative_spot_only']),
-      adjustmentOrePerKwh: word, monthlyFeeSekExVat: word, fixedOrePerKwh: word.optional(),
+      adjustmentOrePerKwh: adjustment, monthlyFeeSekExVat: price, fixedOrePerKwh: price.optional(),
       monthlyFeePartialMonth: z.enum(['per_day', 'full']).optional(), sharedUnusedCompensated: z.boolean().optional(),
-    }),
+    }).refine(model => model.kind !== 'fixed' || model.fixedOrePerKwh !== undefined),
   }).refine(value => value.price_model.negativePrice === 'pay_negative_spot_only'
     ? Boolean(value.examples && value.optional_payment) : value.optional_payment === undefined).optional(),
 })

@@ -55,13 +55,19 @@ test('ingen frivillig betalning utan erbjudande', async () => {
   form.set('optional_payment', receipt.sha256)
   assert.equal(await read(fixed, form), null)
 })
-test('villkor, avdrag, exempel och tom ruta före rätt betalningsknapp', () => {
+function loadButton() {
   const code = ts.transpileModule(readFileSync('components/signup/OrderSubmit.tsx', 'utf8'), {
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText
   const exports = {}
   runInNewContext(code, { exports, React, require: () => ({ useFormStatus: () => ({ pending: false }) }) })
-  const render = review => renderToStaticMarkup(React.createElement(exports.OrderButton, { review }))
+  return exports.OrderButton
+}
+const OrderButton = loadButton()
+const emptyChoice = { acceptedFor: null, locked: false, onChange: assert.fail }
+const render = (review, choice = emptyChoice) => renderToStaticMarkup(React.createElement(OrderButton, { review, choice }))
+
+test('villkor, avdrag, exempel och tom ruta före rätt betalningsknapp', () => {
   const html = render(reviewForBundle(bundle(terms)))
   for (const text of [receipt.terms_text, 'Avdrag 2 öre/kWh', receipt.examples, receipt.optional_payment, payment_obligation.text]) {
     assert.ok(html.slice(0,html.indexOf('<button')).includes(text))
@@ -71,4 +77,76 @@ test('villkor, avdrag, exempel och tom ruta före rätt betalningsknapp', () => 
   assert.ok(html.includes('>' + payment_obligation.button + '</button>'))
   assert.match(html, /<button[^>]+name="payment_obligation"/)
   assert.doesNotMatch(render(null), /payment_obligation|optional_payment/)
+})
+
+test('visar fast inmatningspris och månadsavgift exakt före beställningen', () => {
+  const fixed = structuredClone(terms)
+  delete fixed.production_receipt_terms.optional_payment
+  const model = fixed.production_receipt_terms.price_model = {
+    kind: 'fixed', negativePrice: 'floor_zero', fixedOrePerKwh: '12.345678', adjustmentOrePerKwh: '0',
+    monthlyFeeSekExVat: '20.50', monthlyFeePartialMonth: 'per_day',
+  }
+  const html = render(reviewForBundle(bundle(fixed))).split('<button')[0]
+  assert.match(html, /Fast inmatningspris 12,345678 öre\/kWh exklusive moms/)
+  assert.match(html, /Månadsavgift 20,50 kr exklusive moms/)
+  assert.match(html, /beräknas avgiften per dag/)
+  assert.doesNotMatch(html, /Tillägg|Avdrag|optional_payment/)
+  model.monthlyFeePartialMonth = 'full'
+  model.fixedOrePerKwh = '0'
+  const zero = render(reviewForBundle(bundle(fixed)))
+  assert.match(zero, /Fast inmatningspris 0 öre\/kWh/)
+  assert.match(zero, /Hela avgiften gäller/)
+  const spot = render(reviewForBundle(bundle(terms)))
+  assert.doesNotMatch(spot, /Fast inmatningspris/)
+  assert.match(spot, /Månadsavgift 0 kr exklusive moms/)
+  for (const key of ['fixedOrePerKwh', 'monthlyFeeSekExVat']) {
+    for (const missing of [undefined, '', '-1', 'inte ett pris']) {
+      const bad = structuredClone(fixed)
+      bad.production_receipt_terms.price_model[key] = missing
+      assert.throws(() => reviewForBundle(bundle(bad)))
+    }
+  }
+})
+
+test('ändrat frivilligt val byter försök direkt efter avslag, aldrig under en oklar leverans', () => {
+  const path = 'components/signup/CustomerApplicationForm.tsx'
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true)
+  const form = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === 'CustomerApplicationForm')
+  const get = name => form.body.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(source)
+  let attempt = 1, saved = null, pending = null
+  const submissionState = { keepPendingAttempt: false }
+  const change = runInNewContext(ts.transpileModule(get('rotateSubmissionAttempt') + '\n' + get('changeOptionalPayment'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText + '\nchangeOptionalPayment', {
+    crypto: { randomUUID: () => attempt + 1 }, setSubmissionAttemptId: next => { attempt = next },
+    readPendingCheckoutAttempt: () => pending, submissionState, orderScope: 'offert',
+    setOptionalPayment: value => { saved = value },
+  })
+  const review = reviewForBundle(bundle(terms))
+  function inputs(node) {
+    if (!React.isValidElement(node)) return []
+    return node.type === 'input' ? [node.props] : React.Children.toArray(node.props.children).flatMap(inputs)
+  }
+  const fields = (current = review) => inputs(OrderButton({ review: current, choice: {
+    acceptedFor: saved?.buttonValue ?? null, locked: !!pending, onChange: change,
+  } }))
+  assert.equal(fields()[0].checked, false)
+  fields()[0].onChange({ target: { checked: true } })
+  assert.equal(attempt, 2)
+  assert.equal(fields()[0].checked, true)
+  assert.equal(attempt, 2, 'oförändrat val behåller försöket')
+  assert.equal(fields({ ...review, buttonValue: 'andra villkor' })[0].checked, false)
+  pending = 'unresolved'
+  assert.equal(fields()[0].disabled, true)
+  assert.equal(fields().find(input => input.type === 'hidden').value, receipt.sha256)
+  fields()[0].onChange({ target: { checked: false } })
+  assert.equal(attempt, 2)
+  pending = null
+  submissionState.keepPendingAttempt = true
+  fields()[0].onChange({ target: { checked: false } })
+  assert.equal(attempt, 2, 'ett okänt utfall skyddas även utan webbläsarlagring')
+  submissionState.keepPendingAttempt = false
+  fields()[0].onChange({ target: { checked: false } })
+  assert.equal(attempt, 3)
+  assert.equal(fields()[0].checked, false)
 })
