@@ -1,7 +1,6 @@
 {
-  "live_sync_verified": false,
-  "verified_at": null,
-  "reason": "Prepared offline from Ops 5d8a1b0bc85828ef9e03988712c4f0bdc81d5287. Live sync required after release.",
+  "live_sync_verified": true,
+  "verified_at": "2027-01-01T08:26:58.132Z",
   "contract_version": "2026-12-29.1",
   "runtime_contract_version": "2026-10-09.1",
   "specifications": {
