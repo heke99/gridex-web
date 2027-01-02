@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation'
 import { createSupportTicketAction, submitSupportTicket } from '@/app/dashboard/support/actions'
 import { supportCategories } from '@/packages/mobile-foundation/src/supportCategories'
 
-export default function CreateSupportForm({ requestId, account, invoice, contract }: {
+export default function CreateSupportForm({ requestId, account, invoice, contract, termination = false }: {
+  termination?: boolean
   requestId: string
   account: string
   invoice?: { reference: string; number: string | null } | null
@@ -53,7 +54,10 @@ export default function CreateSupportForm({ requestId, account, invoice, contrac
       <input type="hidden" name="facility_reference" value={contract.facilityReference} />
     </>}
     <div>
-      <h2 className="text-lg font-semibold">Skapa nytt ärende</h2>
+      <h2 className="text-lg font-semibold">{termination ? 'Begär uppsägning' : 'Skapa nytt ärende'}</h2>
+      {termination && <p className="mt-2 text-sm text-cyan-100">
+        Du skickar en begäran till kundservice. Ett mottaget ärende är ingen bekräftelse på att avtalet har upphört. Kundservice återkommer med besked om slutdatum.
+      </p>}
       {invoice && <p className="mt-1 text-sm text-cyan-100">Gäller faktura {invoice.number ?? invoice.reference}</p>}
       {contract && <div className="mt-2 space-y-1 text-sm text-cyan-100">
         <p>Avtal {contract.name}</p>
@@ -65,7 +69,7 @@ export default function CreateSupportForm({ requestId, account, invoice, contrac
       <div className="grid gap-4 md:grid-cols-3">
         <label className="md:col-span-2">
           <span className="mb-2 block text-xs text-white/60">Ämne</span>
-          <input name="subject" maxLength={180} required className="h-11 w-full rounded-xl border border-white/10 bg-black/40 px-3" />
+          <input name="subject" defaultValue={termination ? 'Begäran om uppsägning av elavtal' : undefined} maxLength={180} required className="h-11 w-full rounded-xl border border-white/10 bg-black/40 px-3" />
         </label>
         <div>
           <label htmlFor={categoryId} className="mb-2 block text-xs text-white/60">Kategori</label>
@@ -77,16 +81,18 @@ export default function CreateSupportForm({ requestId, account, invoice, contrac
       </div>
       <label className="block">
         <span className="mb-2 block text-xs text-white/60">Beskrivning</span>
-        <textarea name="description" maxLength={contract ? 7400 : invoice ? 7700 : 8000} required
+        <textarea name="description" defaultValue={termination ? 'Jag vill säga upp elavtalet ovan. Bekräfta vilket datum avtalet upphör.' : undefined}
+          maxLength={contract ? 7400 : invoice ? 7700 : 8000} required
           className="min-h-[140px] w-full rounded-2xl border border-white/10 bg-black/40 px-3 py-3" />
       </label>
       {contract && <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" name="confirm_contract" value="yes" required /> Jag bekräftar att ärendet gäller avtalet och anläggningen ovan.
+        <input type="checkbox" name="confirm_contract" value="yes" required />
+        {termination ? 'Jag vill begära uppsägning av avtalet för anläggningen ovan.' : 'Jag bekräftar att ärendet gäller avtalet och anläggningen ovan.'}
       </label>}
     </fieldset>
     {error && <p role="alert" className="text-sm text-amber-100">{error}</p>}
     <button disabled={pending} className="h-11 w-full rounded-xl bg-white px-4 text-sm font-semibold text-black disabled:opacity-50 sm:w-auto">
-      {pending ? 'Skickar…' : retry ? 'Försök skicka igen' : 'Skapa ärende'}
+      {pending ? 'Skickar…' : retry ? 'Försök skicka igen' : termination ? 'Skicka begäran' : 'Skapa ärende'}
     </button>
   </form>
 }

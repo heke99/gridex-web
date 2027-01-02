@@ -93,6 +93,9 @@ export default async function DashboardContractsPage({ searchParams }: { searchP
               <Link prefetch={false} href={`/dashboard/contracts/prisunderlag?${referenceQuery}`} className="underline">Prisunderlag vid teckningen</Link>
               <Link prefetch={false} href={`/dashboard/documents?${referenceQuery}`} className="underline">Visa avtalsdokument</Link>
               <Link prefetch={false} href={`/dashboard/support?${referenceQuery}`} className="underline">Få hjälp med avtalet</Link>
+              {site && contract.lifecycle !== 'ended' && overview?.verifiedCustomerAccess && (
+                <Link prefetch={false} href={`/dashboard/support?${referenceQuery}&request=termination`} className="underline">Begär uppsägning</Link>
+              )}
             </div>
           </article>
         )})}

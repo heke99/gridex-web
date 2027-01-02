@@ -76,7 +76,11 @@ test('upstream acceptance followed by local failure retries with unchanged OPS k
 })
 test('a stale privacy worker cannot complete or fail a replacement lease', async () => {
   const state = fixture(); state.stealLease = true
-  await assert.rejects(processPortalWriteOutbox(1), /concurrent worker/)
+  assert.deepEqual(await processPortalWriteOutbox(1), { processed: 1, completed: 0, failed: 0, lost: 1 })
+  assert.equal(state.rpcCalls.length, 1)
+  assert.equal(state.rpcCalls[0].args.p_attempt, 1)
+  assert.notEqual(state.rpcCalls[0].args.p_locked_at, state.row.last_attempt_at)
+  assert.equal(state.row.last_error_code, undefined)
   assert.equal(state.row.attempt_count, 2)
   assert.equal(state.row.status, 'processing')
 })

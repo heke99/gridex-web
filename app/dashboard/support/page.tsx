@@ -93,7 +93,7 @@ async function SupportSectionHistory({ identity, reference, fallbackHref, cursor
     initial={page} initialCursor={cursor ?? null} fallbackHref={fallbackHref} />
 }
 
-type SupportParams = { status?: string; invoice?: string | string[]; contract?: string | string[]; cursor?: string | string[]; case?: string | string[]; message_cursor?: string | string[]; attachment_cursor?: string | string[] }
+type SupportParams = { status?: string; request?: string | string[]; invoice?: string | string[]; contract?: string | string[]; cursor?: string | string[]; case?: string | string[]; message_cursor?: string | string[]; attachment_cursor?: string | string[] }
 
 export default async function DashboardSupportPage({ searchParams }: { searchParams?: Promise<SupportParams> }) {
   const session = await getPortalSession()
@@ -112,7 +112,9 @@ export default async function DashboardSupportPage({ searchParams }: { searchPar
     facilityReference: context.site.site_reference,
     facility: [context.site.address, context.site.city].filter(Boolean).join(', ') || context.site.facility_id || context.site.site_reference,
   } : null
-  const contextUnavailable = params.contract !== undefined && !contract
+  const termination = params.request === 'termination'
+  const contextUnavailable = (params.contract !== undefined || termination) && !contract
+  const ended = termination && context?.contract.lifecycle === 'ended'
   const createTicketRequestId = randomUUID()
 
   return (
@@ -134,7 +136,8 @@ export default async function DashboardSupportPage({ searchParams }: { searchPar
       {contextUnavailable && <p role="status" className="text-sm text-amber-100">
         Avtalet och anläggningen kunde inte verifieras. <Link href="/dashboard/contracts" className="underline">Öppna Mina avtal</Link> eller <Link href="/dashboard/support" className="underline">skapa ett allmänt ärende</Link>.
       </p>}
-      {!contextUnavailable && <CreateSupportForm key={createTicketRequestId} requestId={createTicketRequestId} account={user.id} invoice={invoice} contract={contract} />}
+      {ended && <p role="status">Avtalet är redan avslutat. <Link href="/dashboard/support" className="underline">Kontakta kundservice</Link> om uppgifterna inte stämmer.</p>}
+      {!contextUnavailable && !ended && <CreateSupportForm termination={termination} key={createTicketRequestId} requestId={createTicketRequestId} account={user.id} invoice={invoice} contract={contract} />}
 
       <Suspense fallback={<p role="status">Hämtar ärenden…</p>}>
         <SupportHistory identity={identity} params={params} />

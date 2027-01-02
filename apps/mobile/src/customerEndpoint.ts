@@ -27,12 +27,16 @@ export function chargingInitialInvoiceWebUrl(origin: string, account: string, or
  return new URL(`${path}/faktura?${new URLSearchParams({account})}`,customerEndpoint(origin,'contracts')).href;
 }
 
-export function contractWebUrl(origin: string, action: 'signup' | 'contracts' | 'support' | 'documents', contractReference?: string): string {
- const paths = { signup: '/teckna', contracts: '/dashboard/contracts', support: '/dashboard/support', documents: '/dashboard/documents' };
+export function contractWebUrl(origin: string, action: 'signup' | 'contracts' | 'support' | 'documents' | 'termination', contractReference?: string): string {
+ const paths = { signup: '/teckna', contracts: '/dashboard/contracts', support: '/dashboard/support', termination: '/dashboard/support', documents: '/dashboard/documents' };
  const url = new URL(paths[action], customerEndpoint(origin, 'contracts'));
  if (contractReference !== undefined) {
   if (action === 'signup' || !/^[A-Za-z0-9_-]{1,240}$/.test(contractReference)) throw new Error('Invalid contract reference');
   url.searchParams.set('contract', contractReference);
+ }
+ if (action === 'termination') {
+  if (!contractReference) throw new Error('Missing contract reference');
+  url.searchParams.set('request', 'termination');
  }
  return url.href;
 }
