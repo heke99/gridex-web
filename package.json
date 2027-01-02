@@ -78,7 +78,7 @@
     "test:poa-archive": "node --experimental-strip-types --experimental-loader ./tests/poa-archive-loader.mjs tests/poa-archive-consumer.test.mjs",
     "test:admin-context": "node --experimental-strip-types --experimental-loader ./tests/admin-context-loader.mjs tests/admin-context-boundary.test.mjs && node --test tests/cis-action-decisions.test.mjs",
     "test:invoice-intake": "node --experimental-strip-types --experimental-loader ./tests/invoice-intake-loader.mjs tests/invoice-intake-validation.test.mjs",
-    "test:customer-journey": "node --experimental-strip-types --experimental-loader ./tests/customer-journey-loader.mjs tests/customer-journey.test.mjs",
+    "test:customer-journey": "node --experimental-strip-types --experimental-loader ./tests/customer-journey-loader.mjs tests/customer-journey.test.mjs && node --experimental-strip-types --experimental-loader ./tests/portal-customer-flow-loader.mjs tests/portal-customer-flow.test.mjs",
     "test:customer-journey:browser": "node tests/run-customer-journey-browser.mjs",
     "test:energy-area": "node --experimental-strip-types --experimental-loader ./tests/typescript-alias-loader.mjs tests/energy-area-lookup.test.mjs && node --experimental-strip-types --experimental-loader ./tests/typescript-alias-loader.mjs tests/admin-pricing-postal.test.mjs",
     "test:area:browser": "node tests/run-area-browser.mjs",

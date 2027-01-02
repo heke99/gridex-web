@@ -101,7 +101,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
     try { await Linking.openURL(moveOutWebUrl(customerWebOrigin, facilityReference)); }
     catch { setLinkError('Flyttanmälan kunde inte öppnas på webben.'); }
   };
-  const openContractWeb = async (action: 'support' | 'documents', reference: string) => {
+  const openContractWeb = async (action: 'support' | 'documents' | 'termination', reference: string) => {
     setLinkError('');
     try { await Linking.openURL(contractWebUrl(customerWebOrigin!, action, reference)); }
     catch { setLinkError('Avtalssidan kunde inte öppnas på webben.'); }
@@ -223,6 +223,10 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
             <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openContractWeb('support', row.reference)} style={{ minHeight: 48, justifyContent: 'center' }}>
               <Text style={{ color: t.accent }}>Få hjälp att byta avtalet</Text>
             </Pressable>
+            {row.lifecycle !== 'ended' && Boolean(row.facilityReference) && <Pressable accessibilityRole="link" disabled={a.busy}
+              onPress={() => void openContractWeb('termination', row.reference)} style={{ minHeight: 48, justifyContent: 'center' }}>
+              <Text style={{ color: t.accent }}>Begär uppsägning på webben</Text>
+            </Pressable>}
             <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openContractWeb('documents', row.reference)} style={{ minHeight: 48, justifyContent: 'center' }}>
               <Text style={{ color: t.accent }}>Visa avtalsdokument på webben</Text>
             </Pressable>
