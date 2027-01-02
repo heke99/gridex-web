@@ -17,6 +17,7 @@ import AttachmentUpload from '@/components/support/AttachmentUpload'
 import CustomerSupportHistory from '@/components/support/CustomerSupportHistory'
 import { readSupportHistory, supportMessagePage, type SupportHistoryPage, type SupportSection } from '@/lib/support/customerHistory'
 import {
+  previewTermination,
   fetchOpsCustomerSupportCase,
   listOpsCustomerSupportCases,
   validSupportReference,
@@ -116,6 +117,9 @@ export default async function DashboardSupportPage({ searchParams }: { searchPar
   const contextUnavailable = (params.contract !== undefined || termination) && !contract
   const ended = termination && context?.contract.lifecycle === 'ended'
   const createTicketRequestId = randomUUID()
+  const notice = termination && contract && !ended
+    ? await previewTermination(identity, contract.reference, contract.facilityReference, 'notice-preview:' + randomUUID()).catch(() => null)
+    : null
 
   return (
     <div className="space-y-6">
@@ -137,7 +141,10 @@ export default async function DashboardSupportPage({ searchParams }: { searchPar
         Avtalet och anläggningen kunde inte verifieras. <Link href="/dashboard/contracts" className="underline">Öppna Mina avtal</Link> eller <Link href="/dashboard/support" className="underline">skapa ett allmänt ärende</Link>.
       </p>}
       {ended && <p role="status">Avtalet är redan avslutat. <Link href="/dashboard/support" className="underline">Kontakta kundservice</Link> om uppgifterna inte stämmer.</p>}
-      {!contextUnavailable && !ended && <CreateSupportForm termination={termination} key={createTicketRequestId} requestId={createTicketRequestId} account={user.id} invoice={invoice} contract={contract} />}
+      {termination && contract && !ended && !notice && <p role="alert">Vi kan inte kontrollera din uppsägning just nu. Läs in sidan igen eller kontakta kundservice.</p>}
+      {notice?.status === 'confirmed' && <p role="status">Uppsägningen är registrerad. Avtalets slutdatum är {notice.end_date}.</p>}
+      {notice?.status === 'case' && <p role="status">Du har redan ett ärende för avtalet. <Link className="underline" href={'/dashboard/support?case=' + notice.case_reference + '#' + notice.case_reference}>Öppna uppsägningsärendet</Link></p>}
+      {!contextUnavailable && !ended && (!termination || notice?.status === 'available' || notice?.status === 'needs_review' || notice?.status === 'legacy') && <CreateSupportForm notice={notice} termination={termination} key={createTicketRequestId} requestId={createTicketRequestId} account={user.id} invoice={invoice} contract={contract} />}
 
       <Suspense fallback={<p role="status">Hämtar ärenden…</p>}>
         <SupportHistory identity={identity} params={params} />

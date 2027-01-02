@@ -1,6 +1,7 @@
 import {spawnSync,execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 const checks=[
+ ['customer-moves',['--experimental-strip-types','--experimental-loader','./tests/mobile-moves-loader.mjs','--test','tests/mobile-moves.test.mjs']],
  ['charging-schedule-and-prices',['--experimental-strip-types','--test','tests/energy-plan.test.mjs']],
  ['distribution-config-and-device-tooling',['--experimental-strip-types','--test','tests/mobile-app-export.test.mjs','tests/mobile-device-smoke.test.mjs']],
  ['retail-prices',['--experimental-strip-types','--experimental-loader','./tests/mobile-account-loader.mjs','--test','tests/retail-prices.test.mjs','tests/retail-ui.test.mjs']],

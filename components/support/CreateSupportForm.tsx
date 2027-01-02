@@ -5,13 +5,15 @@ import { useRouter } from 'next/navigation'
 import { createSupportTicketAction, submitSupportTicket } from '@/app/dashboard/support/actions'
 import { supportCategories } from '@/packages/mobile-foundation/src/supportCategories'
 
-export default function CreateSupportForm({ requestId, account, invoice, contract, termination = false }: {
+export default function CreateSupportForm({ requestId, account, invoice, contract, notice, termination = false }: {
+  notice?: import('@/lib/ops/client/customerSupport').TerminationReceipt | null
   termination?: boolean
   requestId: string
   account: string
   invoice?: { reference: string; number: string | null } | null
   contract?: { reference: string; name: string; facility: string; facilityReference: string } | null
 }) {
+  const direct = notice?.status === 'available' || notice?.status === 'needs_review'
   const router = useRouter()
   const categoryId = useId()
   const attempt = useRef<FormData | null>(null)
@@ -55,7 +57,12 @@ export default function CreateSupportForm({ requestId, account, invoice, contrac
     </>}
     <div>
       <h2 className="text-lg font-semibold">{termination ? 'Begär uppsägning' : 'Skapa nytt ärende'}</h2>
-      {termination && <p className="mt-2 text-sm text-cyan-100">
+      {direct && <input type="hidden" name="termination_action" value={notice.status === 'available' ? 'confirm' : 'review'} />}
+      {notice?.status === 'available' && <>
+        <input type="hidden" name="expected_end_date" value={notice.end_date} />
+        <p className="mt-2 text-sm text-cyan-100">Avtalet upphör {notice.end_date} om du bekräftar uppsägningen.</p>
+      </>}
+      {termination && notice?.status !== 'available' && <p className="mt-2 text-sm text-cyan-100">
         Du skickar en begäran till kundservice. Ett mottaget ärende är ingen bekräftelse på att avtalet har upphört. Kundservice återkommer med besked om slutdatum.
       </p>}
       {invoice && <p className="mt-1 text-sm text-cyan-100">Gäller faktura {invoice.number ?? invoice.reference}</p>}
@@ -66,6 +73,7 @@ export default function CreateSupportForm({ requestId, account, invoice, contrac
       </div>}
     </div>
     <fieldset disabled={pending || retry} className="space-y-4">
+      {!direct && <>
       <div className="grid gap-4 md:grid-cols-3">
         <label className="md:col-span-2">
           <span className="mb-2 block text-xs text-white/60">Ämne</span>
@@ -85,14 +93,15 @@ export default function CreateSupportForm({ requestId, account, invoice, contrac
           maxLength={contract ? 7400 : invoice ? 7700 : 8000} required
           className="min-h-[140px] w-full rounded-2xl border border-white/10 bg-black/40 px-3 py-3" />
       </label>
+      </>}
       {contract && <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" name="confirm_contract" value="yes" required />
-        {termination ? 'Jag vill begära uppsägning av avtalet för anläggningen ovan.' : 'Jag bekräftar att ärendet gäller avtalet och anläggningen ovan.'}
+        {notice?.status === 'available' ? 'Jag bekräftar uppsägningen med slutdatum ' + notice.end_date + '.' : termination ? 'Jag vill begära uppsägning av avtalet för anläggningen ovan.' : 'Jag bekräftar att ärendet gäller avtalet och anläggningen ovan.'}
       </label>}
     </fieldset>
     {error && <p role="alert" className="text-sm text-amber-100">{error}</p>}
     <button disabled={pending} className="h-11 w-full rounded-xl bg-white px-4 text-sm font-semibold text-black disabled:opacity-50 sm:w-auto">
-      {pending ? 'Skickar…' : retry ? 'Försök skicka igen' : termination ? 'Skicka begäran' : 'Skapa ärende'}
+      {pending ? 'Skickar…' : retry ? 'Försök skicka igen' : notice?.status === 'available' ? 'Bekräfta uppsägning' : termination ? 'Skicka begäran' : 'Skapa ärende'}
     </button>
   </form>
 }

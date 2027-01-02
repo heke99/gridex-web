@@ -8,6 +8,7 @@ import type { MobileBrand } from '../../../packages/mobile-foundation/src/brand'
 import {CustomerList,ContractSummary} from './CustomerList';
 import { customerRowStatus } from './listTools';
 import { CustomerInvoiceList } from './CustomerInvoiceList';
+import { CustomerMoveForm } from './CustomerMoveForm';
 import { PhoneEditor } from './PhoneEditor';
 import { CustomerExtraPanel } from './CustomerExtraPanel';
 import { useCustomerAccount } from './useCustomerAccount';
@@ -195,6 +196,8 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
         {(Object.keys(labels) as Resource[]).filter(key => key !== 'archive' || brand.id === 'gridex').map(resource => <Pressable key={resource} accessibilityRole="button" accessibilityState={{ selected: listResource === resource, disabled: a.navigationBlocked }} disabled={a.navigationBlocked} onPress={() => void a.switchView(resource)} style={{ minHeight: 48, padding: 10, borderWidth: 1, borderColor: listResource === resource ? t.accent : t.muted, borderRadius: 10 }}><Text style={{ color: t.text }}>{labels[resource]}</Text></Pressable>)}
       </View>
       {!paused && <>
+      {a.resource === 'contracts' && a.account && a.rows && !a.bindingProblem &&
+        <CustomerMoveForm key={a.account} theme={t} busy={a.busy} submit={a.submitMove} />}
       {a.resource === 'notifications' && a.rows && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: !unread }} onPress={() => setUnread(false)} style={button}><Text style={{ color: t.accentText }}>Alla</Text></Pressable>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: unread }} onPress={() => setUnread(true)} style={button}><Text style={{ color: t.accentText }}>Olästa</Text></Pressable>
@@ -236,6 +239,7 @@ export function CustomerAccess({ brand, consumption = false, charging = false, c
           <Text style={{ color: t.muted }}>{[row.postalCode, row.city].filter(Boolean).join(' ')}</Text>
           <Text style={{ color: t.muted }}>Anläggning: {row.facilityId ?? 'Uppgift saknas'}</Text>
           <Text style={{ color: t.muted }}>Elområde: {row.priceArea ?? 'Uppgift saknas'}</Text>
+          {a.account && !a.bindingProblem && <CustomerMoveForm key={a.account + row.reference} theme={t} busy={a.busy} submit={a.submitMove} facility={row.reference} />}
           <Pressable accessibilityRole="link" disabled={a.busy} onPress={() => void openMoveOutWeb(row.reference)} style={{ minHeight: 48, justifyContent: 'center' }}>
             <Text style={{ color: t.accent }}>Flyttanmälan och kvitton på webben</Text>
           </Pressable>

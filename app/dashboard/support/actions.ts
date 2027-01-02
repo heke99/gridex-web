@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { CustomerPortalAccessError, getOpsPortalIdentityForUser, getPortalInvoiceDetail, getPortalSession, getVerifiedContractContext } from '@/lib/customerPortal/service'
-import { createOpsCustomerSupportCase, sendOpsCustomerSupportMessage, validSupportReference } from '@/lib/ops/client/customerSupport'
+import { customerTermination, previewTermination, createOpsCustomerSupportCase, sendOpsCustomerSupportMessage, validSupportReference } from '@/lib/ops/client/customerSupport'
 import { isOpsError } from '@/lib/ops/errors'
 import { checkRateLimit } from '@/lib/security/rateLimit'
 import { isSupportCategory } from '@/packages/mobile-foundation/src/supportCategories'
@@ -31,12 +31,14 @@ async function createSupportTicket(formData: FormData) {
   const rate = await checkRateLimit(`support-ticket:${user.id}`, { limit: 10, windowMs: 15 * 60 * 1000 })
   if (!rate.allowed) throw new SupportFormError('För många ärenden på kort tid. Vänta en stund och försök igen.')
 
+  const action = pick(formData, 'termination_action')
+  if (action && (action !== 'confirm' && action !== 'review' || !formAccount)) throw new SupportFormError('Kontrollera uppsägningen.')
   const title = pick(formData, 'subject')
   const message = pick(formData, 'description')
   const invoiceReference = pick(formData, 'invoice_reference')
   const contractReference = pick(formData, 'contract_reference')
   const category = contractReference ? 'contract' : invoiceReference ? 'invoice' : pick(formData, 'category') || 'general'
-  if (!title || !message || title.length > 180 || message.length > (contractReference ? 7400 : invoiceReference ? 7700 : 8000) || !isSupportCategory(category)) throw new SupportFormError('Kontrollera ämne, kategori och beskrivning.')
+  if ((!action && (!title || !message)) || title.length > 180 || message.length > (contractReference ? 7400 : invoiceReference ? 7700 : 8000) || !isSupportCategory(category)) throw new SupportFormError('Kontrollera ämne, kategori och beskrivning.')
   if (invoiceReference && !/^[A-Za-z0-9_-]{1,240}$/.test(invoiceReference)) throw new SupportFormError('Ogiltig fakturareferens.')
   if (contractReference && (invoiceReference || pick(formData, 'confirm_contract') !== 'yes')) throw new SupportFormError('Bekräfta vilket avtal ärendet gäller.')
   const intentId = requestId(formData)
@@ -47,6 +49,23 @@ async function createSupportTicket(formData: FormData) {
   if (contractReference && (!siteReference || siteReference !== pick(formData, 'facility_reference') || !/^[A-Za-z0-9_-]{1,240}$/.test(siteReference))) {
     throw new SupportFormError('Avtalet och anläggningen kunde inte verifieras. Öppna ärendet från Mina avtal igen.')
   }
+  if (action) {
+    if (!siteReference || contract?.contract.lifecycle === 'ended' || invoiceReference) throw new SupportFormError('Öppna ett aktivt avtal.')
+    const end = pick(formData, 'expected_end_date')
+    if (action === 'confirm' && !/^\d{4}-\d{2}-\d{2}$/.test(end)) throw new SupportFormError('Hämta ett nytt slutdatum.')
+    const receipt = await customerTermination(identity, contractReference, siteReference,
+      action === 'confirm' ? {action,expected_end_date:end} : {action:'review'}, 'notice-submit:' + intentId)
+    revalidatePath('/dashboard/support')
+    revalidatePath('/dashboard/contracts')
+    if (receipt.status === 'case') return '/dashboard/support?case=' + receipt.case_reference + '#' + receipt.case_reference
+    if (receipt.status !== 'confirmed') throw new SupportFormError('Villkoren har ändrats. Läs in sidan igen.')
+    return '/dashboard/support?' + new URLSearchParams({request:'termination', contract:contractReference})
+  }
+  if (siteReference && title === 'Begäran om uppsägning av elavtal') {
+    const prior = await previewTermination(identity, contractReference, siteReference, 'notice-check:' + intentId)
+    if (prior.status === 'case') return '/dashboard/support?case=' + prior.case_reference + '#' + prior.case_reference
+    if (prior.status !== 'legacy') throw new SupportFormError('Öppna avtalet på nytt för att bekräfta uppsägningen.')
+  }
   const context = siteReference ? `Avtalsreferens ${contractReference}\nAnläggningsreferens ${siteReference}\n\n` : invoice ? `Fakturareferens ${invoice.reference}\n\n` : ''
   const result = await createOpsCustomerSupportCase(identity, { title, message: context + message, category }, `portal-support-create:${user.id}:${intentId}`)
   const reference = result?.data?.case_reference
@@ -54,6 +73,7 @@ async function createSupportTicket(formData: FormData) {
 
   revalidatePath('/dashboard/support')
   revalidatePath('/dashboard')
+  if (siteReference && title === 'Begäran om uppsägning av elavtal') return '/dashboard/support?case=' + reference + '#' + reference
   return `/dashboard/support?${new URLSearchParams({ status: 'created', case: reference })}#${reference}`
 }
 
@@ -67,6 +87,7 @@ export async function submitSupportTicket(formData: FormData): Promise<{ ok: tru
   } catch (error) {
     if (error instanceof SupportFormError) return { ok: false, error: error.message, retrySame: false }
     if (error instanceof CustomerPortalAccessError) return { ok: false, error: 'Logga in igen i en annan flik och försök skicka på nytt här.', retrySame: true }
+    if (isOpsError(error) && error.code === 'termination_date_changed') return {ok:false, error:'Slutdatumet har ändrats. Läs in sidan igen och bekräfta det nya datumet.', retrySame:false}
     if (isOpsError(error) && error.status === 409) return { ok: false, error: 'Ärendet behöver kontrolleras. Se dina tidigare ärenden innan du skickar ett nytt.', retrySame: true }
     return { ok: false, error: 'Vi kunde inte bekräfta att ärendet skickades. Försök skicka samma ärende igen.', retrySame: true }
   }

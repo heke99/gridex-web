@@ -730,6 +730,12 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       }), controller.signal);
       if (attempt !== generation.current || controller.signal.aborted) return null;
       if (response.status === 401) { clear(); await signOut(); throw new Error('login'); }
+      if ((suffix === 'move-in' || suffix === 'move-out') && [400, 409, 422].includes(response.status)) {
+        setError(response.status === 409
+          ? suffix === 'move-in' ? 'Teckningen är inte tillgänglig. Kontrollera kundkontot och försök igen.' : 'Kontrollera anläggningen och tidigare kvitton innan du gör en ny anmälan.'
+          : 'Kontrollera flyttdatumet och försök igen.');
+        return null;
+      }
       if (suffix === 'profile' && (response.status === 400 || response.status === 422)) { setError('Kontrollera telefonnumrets format.'); return null; }
       if (suffix.startsWith('support') && [400, 403, 404, 409, 422].includes(response.status)) {
         const failure = await abortable(response.json(), controller.signal).catch(() => null);
@@ -791,6 +797,20 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
       return {payload:body.data as Record<string,unknown>,epoch:attempt};
     } catch { if (attempt === generation.current) { if (controller.signal.aborted) clearDetails(); setError('Kunde inte bekräfta att ändringen sparats. Försök igen med samma innehåll för att undvika dubbletter.'); } return null; }
     finally { clearTimeout(timeout); if (wantsLogout.current) await signOut(); inFlight.current = false; setBusy(false); if (needsRestore.current && AppState.currentState === 'active') setRestoreTick(v => v + 1); }
+  };
+  const submitMove = async (date: string, facility?: string) => {
+    const owner = verifiedAccount.current;
+    if (!owner || (facility !== undefined && (!facility || resource !== 'sites' || !rows?.some(row => row.reference === facility)))) return null;
+    const result = await submitWrite(facility ? 'move-out' : 'move-in', facility ? { date, facilityReference: facility } : { date }, data => {
+      if (data.date !== date || (facility
+        ? data.facilityReference !== facility || !(data.status === 'pending' ||
+          (data.status === 'submitted' && typeof data.reference === 'string' && data.reference.trim() && data.reference.length <= 240))
+        : data.status !== 'checkout_required')) throw new Error('Unconfirmed move');
+    });
+    if (!result || result.epoch !== generation.current || owner !== verifiedAccount.current || AppState.currentState !== 'active') return null;
+    if (!facility) return 'checkout_required';
+    return result.payload.status === 'pending' ? 'Anmälan väntar på kvitto. Försök igen med samma uppgifter.'
+      : 'Utflyttning anmäld för ' + date + '. Kvitto ' + result.payload.reference + '.';
   };
   const submitSupport = async (title: string, message: string, reference?: string, category?: SupportCategory, invoiceReference?: string) => {
     const suffix = reference ? `support/${encodeURIComponent(reference)}/messages` : 'support';
@@ -1032,5 +1052,5 @@ export function useCustomerAccount(brand: string, consumption = false, customerL
     setSupportDrafts(previous => ({ ...previous, [key]: draft }));
     queueSupportDraft(brand, account, key, draft);
   };
-  return { configured: Boolean(client), authenticated, signedOut, restore: authenticated || signedOut || logoutFailed ? null : restore, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, openArchive, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
+  return { configured: Boolean(client), authenticated, signedOut, restore: authenticated || signedOut || logoutFailed ? null : restore, account, updatePush, resolvePushTarget, busy, navigationBlocked: busy && !readingList, logoutFailed, rows, invoice, support, resource, error: error || (consumption ? '' : listError), bindingProblem, active, linkNotice, login, select, switchView, retry, openDocument, openArchive, submitMove, submitSupport, supportDrafts, saveSupportDraft, updatePhone, markNotificationRead, openNotificationTarget, nextCursor, loadMore, logout, readConsumption, planEnergy, readCharging, readChargingOrders, readChargingInvoices, readChargingVehicles, readChargingFleetCosts, readChargingFleetVehicleCosts, readChargingFleetUnassignedCosts, readChargingHomeSettlements, readChargingDetail, consumptionPreference, setConsumptionPreference };
 }

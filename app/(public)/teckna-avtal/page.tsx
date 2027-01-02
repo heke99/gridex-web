@@ -586,6 +586,12 @@ export default async function TecknaPage({
     restoredCheckout,
     getCurrentPortalAuth(),
   ]);
+  // Datumet från appen är enbart ett förval. Den vanliga offerten, villkoren
+  // och kundens underskrift krävs även för den nya adressen.
+  const moveStart = !params.checkout && !params.offer && typeof rawParams.inflytt === "string"
+    ? parseRequestedStartSelection({ mode: "specific_date", requestedDate: rawParams.inflytt })
+    : null;
+  const moveInDate = moveStart?.ok ? moveStart.value.requestedDate : null;
   const requestedOffer = params.offer?.trim() || null;
   const requestedOfferExists = requestedOffer
     ? contracts.some((contract) => contract.offer_reference === requestedOffer)
@@ -619,13 +625,14 @@ export default async function TecknaPage({
   );
   const signupOptions = contracts.map(toSignupContractOption);
   const selectedValue = selectedContract?.offer_reference ?? "";
-  const signupReturnPath = `/teckna-avtal${params.checkout ? `?checkout=${encodeURIComponent(params.checkout)}` : params.offer ? `?offer=${encodeURIComponent(params.offer)}` : ''}`;
+  const signupReturnPath = `/teckna-avtal${params.checkout ? `?checkout=${encodeURIComponent(params.checkout)}` : params.offer ? `?offer=${encodeURIComponent(params.offer)}` : moveInDate ? `?inflytt=${moveInDate}` : ''}`;
   const pageError =
     errorText(params.error) ??
     (params.checkout && !checkoutContext
       ? "Checkout-länken kunde inte återställas. Öppna prissteget igen för att återuppta teckningen."
       : null) ??
-    (savedStartExpired ? PAST_REQUESTED_START_MESSAGE : null) ??
+    (savedStartExpired || (moveStart?.ok === false && moveStart.code === "requested_start_date_past") ? PAST_REQUESTED_START_MESSAGE : null) ??
+    (moveStart?.ok === false ? "Välj ett giltigt inflyttningsdatum." : null) ??
     (checkoutContext && !checkoutContextUsable ? errorText("price_changed") : null) ??
     (requestedOffer && !requestedOfferExists ? errorText("offer") : null);
   const canSubmit =
@@ -1726,6 +1733,7 @@ export default async function TecknaPage({
         contractsLoadError={loadError}
         initialSelectedValue={selectedValue}
         initialCustomerType={initialCustomerType}
+        initialMoveInDate={moveInDate}
         authenticatedEmail={currentAuth?.email ?? null}
         authenticationRequired={currentAuth === null}
         authenticationReturnPath={signupReturnPath}

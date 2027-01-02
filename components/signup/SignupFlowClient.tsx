@@ -49,6 +49,7 @@ type Props = {
   action: (state: SignupSubmissionState, formData: FormData) => Promise<SignupSubmissionState>;
   initialPricingPreview?: WebsitePricingPreview | null;
   initialQuoteContext?: WebsitePricingQuoteContext | null;
+  initialMoveInDate?: string | null;
 };
 
 export default function SignupFlowClient({
@@ -65,6 +66,7 @@ export default function SignupFlowClient({
   action,
   initialPricingPreview = null,
   initialQuoteContext = null,
+  initialMoveInDate = null,
 }: Props) {
   const router = useRouter();
   const [refreshedContract, setRefreshedContract] = useState<SignupContractOption | null>(null);
@@ -175,6 +177,7 @@ export default function SignupFlowClient({
         onQuoteContextChange={updateQuoteContext}
         initialPricingPreview={initialPricingPreview}
         initialQuoteContext={initialQuoteContext}
+        initialMoveInDate={initialMoveInDate}
         onContinue={pricingPreview && quoteContext ? continueToDetails : undefined}
         resetSignal={calculatorResetSignal}
       />

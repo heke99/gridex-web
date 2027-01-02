@@ -191,3 +191,50 @@ export async function sendOpsCustomerSupportMessage(
     body: JSON.stringify({ message: input.message }),
   }) as OpsCustomerSupportMessageResponse
 }
+
+export type TerminationReceipt =
+  | {status:'available'|'confirmed'; end_date:string}
+  | {status:'case'; case_reference:string}
+  | {status:'needs_review'|'legacy'}
+
+export async function customerTermination(identity: OpsPortalIdentity, contract: string, facility: string,
+  intent: {action:'preview'|'review'} | {action:'confirm';expected_end_date:string}, key: string): Promise<TerminationReceipt> {
+  const headers = writeHeaders(key)
+  const payload = await opsCustomerFetch('/api/v1/customer/termination', identity, {
+    method:'POST', headers, body: JSON.stringify({contract_reference:contract,facility_reference:facility,...intent}),
+  }) as {data?:Record<string,unknown>}
+  const row=payload?.data
+  if (row?.status === 'case' && validSupportReference(row.case_reference) && row.case_reference.startsWith('support_case_')) {
+    return {status:'case',case_reference:row.case_reference}
+  }
+  if (row?.status === 'needs_review' && intent.action === 'preview') return {status:'needs_review'}
+  if ((row?.status === 'available' || row?.status === 'confirmed') && typeof row.end_date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(row.end_date) && Number.isFinite(Date.parse(row.end_date)) &&
+    new Date(row.end_date).toISOString().slice(0,10) === row.end_date) {
+    return {status:row.status,end_date:row.end_date}
+  }
+  throw new OpsError('Slutdatumet kunde inte verifieras.',502)
+}
+
+export async function previewTermination(identity: OpsPortalIdentity, contract: string, facility: string, key: string): Promise<TerminationReceipt> {
+  try {
+    return await customerTermination(identity,contract,facility,{action:'preview'},key)
+  } catch (error) {
+    // Only clients without the optional grant may use the previous support workflow.
+    if (!(error instanceof OpsError && error.status===403 && error.code==='api_scope_missing')) throw error
+  }
+  const seen = new Set<string>()
+  let cursor: string|undefined
+  do {
+    const {data,page}=await listOpsCustomerSupportCases(identity,{limit:100,...(cursor?{cursor}:{})})
+    const open=data.find(item=>item.status!=='closed' && item.status!=='resolved' &&
+      item.title==='Begäran om uppsägning av elavtal' &&
+      item.description?.startsWith(`Avtalsreferens ${contract}\nAnläggningsreferens ${facility}\n\n`))
+    if(open && validSupportReference(open.case_reference)) return {status:'case',case_reference:open.case_reference}
+    if(!page.has_more) return {status:'legacy'}
+    if(!page.next_cursor || seen.has(page.next_cursor)) throw new OpsError('Ofullständig ärendehistorik.',502)
+    cursor=page.next_cursor
+    seen.add(cursor)
+  } while(cursor)
+  throw new OpsError('Ärendehistoriken kunde inte verifieras.',502)
+}

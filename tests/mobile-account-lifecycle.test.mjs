@@ -2161,3 +2161,54 @@ test('archive opens only the selected account’s verified PDF and removes the c
     delete fixture.pdf;
   }
 });
+
+test('move-out binds the receipt to the current account, site and date', async () => {
+  const unmount = await mount('move-owner')
+  const date = '2028-03-05'
+  handler = async () => Response.json({ data: { sites: [{ reference: 'home', address: 'Provvägen', postalCode: null, city: null, facilityId: null, priceArea: null, status: null }] } })
+  await act(async () => { await current.select('sites') })
+  let calls = 0
+  handler = async (url, init) => {
+    if (init.method !== 'POST') {
+      assert.equal(url, 'https://tenant.test/api/mobile/customer/contracts')
+      return Response.json({ data: { contracts: [] } })
+    }
+    calls++
+    assert.equal(url, 'https://tenant.test/api/mobile/customer/move-out')
+    assert.deepEqual(JSON.parse(init.body), { date, facilityReference: 'home' })
+    assert.equal(init.headers.Authorization, 'Bearer remembered-token')
+    assert.ok(init.headers['Idempotency-Key'])
+    return Response.json({ data: { accepted: true, status: 'submitted', date, facilityReference: calls === 1 ? 'other' : 'home', reference: 'receipt-ok' } })
+  }
+  await act(async () => assert.equal(await current.submitMove(date, 'not-owned'), null))
+  assert.equal(calls, 0)
+  await act(async () => assert.equal(await current.submitMove(date, 'home'), null))
+  await act(async () => assert.match(await current.submitMove(date, 'home'), /receipt-ok/))
+  session.user.id = 'other-owner'
+  await act(async () => assert.equal(await current.submitMove(date, 'home'), null))
+  assert.equal(calls, 2)
+  await unmount()
+})
+
+test('move-in form requires a valid date and opens only the configured checkout', async () => {
+  const { CustomerMoveForm } = await import('../apps/mobile/src/CustomerMoveForm.tsx')
+  const unmount = await mount('move-owner')
+  const opened = []
+  globalThis.__customerAppLinkFixture = { open: href => opened.push(href) }
+  handler = async (url, init) => {
+    assert.equal(url, 'https://tenant.test/api/mobile/customer/move-in')
+    assert.deepEqual(JSON.parse(init.body), { date: '2028-03-05' })
+    return Response.json({ data: { accepted: true, status: 'checkout_required', date: '2028-03-05', url: 'https://other.invalid' } })
+  }
+  let view
+  await act(async () => { view = Renderer.create(React.createElement(CustomerMoveForm, { theme: gridexBrand.theme, submit: current.submitMove })) })
+  await act(async () => view.root.findByType('Pressable').props.onPress())
+  await act(async () => view.root.findByType('TextInput').props.onChangeText('2028-02-31'))
+  assert.equal(view.root.findAllByType('Pressable')[1].props.disabled, true)
+  await act(async () => view.root.findByType('TextInput').props.onChangeText('2028-03-05'))
+  await act(async () => view.root.findAllByType('Pressable')[1].props.onPress())
+  assert.deepEqual(opened, ['https://customer-web.test/teckna-avtal?inflytt=2028-03-05'])
+  await act(async () => view.unmount())
+  delete globalThis.__customerAppLinkFixture
+  await unmount()
+})

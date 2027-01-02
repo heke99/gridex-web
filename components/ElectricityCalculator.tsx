@@ -63,6 +63,7 @@ type Props = {
   onQuoteContextChange?: (context: WebsitePricingQuoteContext | null) => void;
   initialPricingPreview?: WebsitePricingPreview | null;
   initialQuoteContext?: WebsitePricingQuoteContext | null;
+  initialMoveInDate?: string | null;
   customerType?: WebsiteCustomerType;
   onCustomerTypeChange?: (value: WebsiteCustomerType) => void;
   showCustomerTypeSelector?: boolean;
@@ -189,6 +190,7 @@ export default function ElectricityCalculator({
   onQuoteContextChange,
   initialPricingPreview = null,
   initialQuoteContext = null,
+  initialMoveInDate = null,
   customerType: controlledCustomerType,
   onCustomerTypeChange,
   showCustomerTypeSelector = false,
@@ -248,11 +250,11 @@ export default function ElectricityCalculator({
   const [internalSelectedValue, setInternalSelectedValue] = useState(initialValue);
   const [internalCustomerType, setInternalCustomerType] = useState<WebsiteCustomerType>("private");
   const [requestedStartMode, setRequestedStartMode] = useState<RequestedStartMode>(
-    initialQuoteContext?.requested_start_mode ?? initialPricingPreview?.requested_start_mode ?? "earliest_possible",
+    initialQuoteContext?.requested_start_mode ?? initialPricingPreview?.requested_start_mode ?? (initialMoveInDate ? "specific_date" : "earliest_possible"),
   );
   const [requestedStartDate, setRequestedStartDate] = useState(
     initialQuoteContext?.requested_start_date ??
-      (initialPricingPreview?.requested_start_mode === "specific_date" ? initialPricingPreview.start_date : ""),
+      (initialPricingPreview?.requested_start_mode === "specific_date" ? initialPricingPreview.start_date : initialMoveInDate ?? ""),
   );
   const [resolution, setResolutionState] = useState<WebsiteEnergyResolution | null>(
     initialQuoteContext

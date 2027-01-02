@@ -3,6 +3,7 @@ import type { ErrorObject, ValidateFunction } from 'ajv'
 import Ajv2020 from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
 import websiteOpenApi from '@/docs/openapi/website-integration-v1.json'
+import termination from './termination-2027-01-02.1.json'
 import customerPortalOpenApi from '@/docs/openapi/customer-portal-v1.json'
 import consumptionOpenApi from '@/docs/openapi/customer-consumption-v1.json'
 import { OpsError, OpsSchemaError } from '@/lib/ops/errors'
@@ -39,10 +40,16 @@ if (!Object.hasOwn(schemas, 'WebsiteMeteringMethod')) {
 // The release permits an empty object, but checkout must omit consents when nothing was accepted.
 Object.assign(websiteProfile.components.schemas.CustomerApplicationRequest.properties.consents, { minProperties: 1 })
 
+// Exact additive operation from Ops 2027-01-02.1. Leave frozen files intact.
+const customerProfile = withSupportedResponseProfiles(customerPortalOpenApi)
+if (!Object.hasOwn(customerProfile.paths, '/api/v1/customer/termination')) {
+  Object.assign(customerProfile.paths, termination.paths)
+  Object.assign(customerProfile.components.schemas, termination.schemas)
+}
 const documents: Record<ContractName, OpenApiDocument> = {
   'customer-consumption': consumptionOpenApi as OpenApiDocument,
   website: websiteProfile as OpenApiDocument,
-  'customer-portal': withSupportedResponseProfiles(customerPortalOpenApi) as OpenApiDocument,
+  'customer-portal': customerProfile as OpenApiDocument,
 }
 
 const roots: Record<ContractName, string> = {
@@ -67,7 +74,7 @@ const customerPortalAjv = createAjv()
 const consumptionAjv = createAjv()
 consumptionAjv.addSchema(consumptionOpenApi, roots['customer-consumption'])
 websiteAjv.addSchema(websiteProfile, roots.website)
-customerPortalAjv.addSchema(withSupportedResponseProfiles(customerPortalOpenApi), roots['customer-portal'])
+customerPortalAjv.addSchema(customerProfile, roots['customer-portal'])
 
 const ajvs: Record<ContractName, ReturnType<typeof createAjv>> = {
   'customer-consumption': consumptionAjv,

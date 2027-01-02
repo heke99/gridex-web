@@ -117,6 +117,11 @@ function fixture() {
     async scoped(path, identity, init) {
       scoped(identity)
       const url = new URL(path, origin)
+      if (url.pathname.endsWith('/termination')) {
+        if(this.termination) return this.termination(JSON.parse(init.body))
+        const { OpsError } = await import('../lib/ops/errors.ts')
+        throw new OpsError('Not enabled',403,{code:'api_scope_missing'})
+      }
       if (url.pathname.endsWith('/support/cases')) {
         if (init?.method !== 'POST') return { data: tickets, page }
         const data = JSON.parse(init.body)
@@ -269,6 +274,9 @@ test('Mina sidor och appen följer samma kund genom avtal, mätning, faktura, ä
   assert.deepEqual(await submitSupportTicket(confirmed), sent)
   const history = parseCustomerRows('support', await body(await cases(app('support'))))
   assert.equal(history.length, 2)
+  const existing = renderToStaticMarkup(await Support({ searchParams: Promise.resolve(Object.fromEntries(url.searchParams)) }))
+  assert.ok(existing.includes('Öppna uppsägningsärendet'))
+  assert.ok(!existing.includes('name="confirm_contract"'))
   assert.ok(sent.href.includes(history[1].reference))
   assert.equal(history[1].status, 'received')
   assert.ok(history[1].description.includes(agreement.reference))
@@ -308,4 +316,33 @@ test('okänt flyttkvitto visas som väntande och kan läsas om utan att skicka i
   }
   assert.equal(sent, 1)
   assert.equal((await body(await moveHistory())).data[0].status, 'pending')
+})
+
+test('aktivt uppsägningsflöde visar datum, bekräftar bara efter kundens kryss och visar kvittot från Ops', async t => {
+  const state = install(t)
+  await state.client.auth.signInWithPassword({email:user.email})
+  const calls = []
+  state.termination = input => {
+    calls.push(input)
+    assert.equal(input.contract_reference, contract.contract_reference)
+    assert.equal(input.facility_reference, facility)
+    if(input.action === 'confirm') assert.equal(input.expected_end_date,'2030-01-15')
+    return {data:{status:calls.some(c=>c.action==='confirm')?'confirmed':'available',end_date:'2030-01-15'}}
+  }
+  const render = async () => renderToStaticMarkup(await Support({searchParams:Promise.resolve({contract:contract.contract_reference,request:'termination'})}))
+  const html = await render()
+  assert.match(html,/2030-01-15/)
+  const fields = Object.fromEntries([...html.matchAll(/<input[^>]* name="([^"]+)"[^>]* value="([^"]*)"/g)].map(([, key, value]) => [key, value]))
+  delete fields.confirm_contract
+  assert.equal((await submitSupportTicket(form(fields))).ok,false)
+  assert.equal(calls.length,1)
+  const sent = await submitSupportTicket(form({...fields,confirm_contract:'yes'}))
+  assert.equal(sent.ok,true)
+  assert.match(await render(),/Uppsägningen är registrerad.*2030-01-15/)
+  assert.equal(state.tickets.length,0)
+  assert.deepEqual(calls.map(c=>c.action),['preview','confirm','preview'])
+  state.termination=()=>({data:{status:'case',case_reference:'support_case_'+'a'.repeat(32)}})
+  const existing=await render()
+  assert.ok(existing.includes('Öppna uppsägningsärendet'))
+  assert.ok(!existing.includes('name="confirm_contract"'))
 })
